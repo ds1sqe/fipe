@@ -1,4 +1,6 @@
 //! Common operation entries, cancellation checkpoints and retirement debt.
+#![deny(clippy::wildcard_enum_match_arm)]
+
 #[cfg(feature = "native-io")]
 use super::native_io::{
     NativeDebt, NativeJob, NativeState, PhysicalRead, ReadWork,
@@ -352,39 +354,30 @@ impl State {
         let control = work.control.clone();
         let requested = control.borrow().status.requested;
         let deadline = control.borrow().timing.deadline.clone();
-        let mut terminal = requested.map(|cause| match cause {
-            Cause::Deadline => Terminal::TimedOut,
-            Cause::ClockFault(error) => Terminal::ClockFault(error),
-            _ => Terminal::Cancelled,
-        });
-        if terminal.is_none() {
-            if let Some(deadline) = &deadline {
-                match self.clock.is_due(deadline) {
-                    Ok(false) => {}
-                    Ok(true) => terminal = Some(Terminal::TimedOut),
-                    Err(error) => terminal = Some(Terminal::ClockFault(error)),
-                }
-            }
-        }
-        if let Some(terminal) = terminal {
-            self.request_stop(
-                i,
-                match terminal {
-                    Terminal::ClockFault(error) => Cause::ClockFault(error),
-                    _ => Cause::Deadline,
-                },
-            );
+        let cause =
+            requested.or_else(|| match self.clock.is_due(deadline.as_ref()?) {
+                Ok(false) => None,
+                Ok(true) => Some(Cause::Deadline),
+                Err(error) => Some(Cause::ClockFault(error)),
+            });
+        if let Some(cause) = cause {
+            self.request_stop(i, cause);
             let work = &mut self.operations.works[i];
-            let outcome = match terminal {
-                Terminal::TimedOut => WorkOutcome::TimedOut,
-                Terminal::ClockFault(error) => {
-                    let site = &work.status.start;
-                    WorkOutcome::Fault {
-                        fault: site.clock_fault(error),
-                        source: site.source.clone(),
-                    }
+            let (terminal, outcome) = match cause {
+                Cause::Requested | Cause::SiblingFailed | Cause::ScopeExit => {
+                    (Terminal::Cancelled, WorkOutcome::Cancelled)
                 }
-                _ => WorkOutcome::Cancelled,
+                Cause::Deadline => (Terminal::TimedOut, WorkOutcome::TimedOut),
+                Cause::ClockFault(error) => {
+                    let site = &work.status.start;
+                    (
+                        Terminal::ClockFault(error),
+                        WorkOutcome::Fault {
+                            fault: site.clock_fault(error),
+                            source: site.source.clone(),
+                        },
+                    )
+                }
             };
             work.status.terminal = Some(terminal);
             work.status.publications += 1;

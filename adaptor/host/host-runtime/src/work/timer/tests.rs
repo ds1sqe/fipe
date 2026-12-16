@@ -15,6 +15,8 @@ use std::{
     time::Instant,
 };
 
+mod stops;
+
 const WATCHDOG: Duration = Duration::from_secs(5);
 const STEP: Duration = Duration::from_millis(10);
 const TIMER: TimeGroups = TimeGroups {

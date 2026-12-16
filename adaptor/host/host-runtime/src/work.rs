@@ -78,6 +78,55 @@ pub enum Refusal {
     Clock,
     Budget(Dimension),
 }
+
+#[cfg(feature = "runner")]
+#[deny(clippy::wildcard_enum_match_arm)]
+impl Refusal {
+    fn label(self) -> String {
+        match self {
+            Self::Source => "Source",
+            Self::Profile => "Profile",
+            Self::Selection(text) => {
+                let mut label = String::from("Selection(\"");
+                // Quote each character, including combining marks, but keep
+                // apostrophes plain inside the double quotes.
+                for ch in text.chars() {
+                    if ch == '\'' {
+                        label.push(ch);
+                    } else {
+                        label.extend(ch.escape_debug());
+                    }
+                }
+                label.push_str("\")");
+                return label;
+            }
+            Self::Context => "Context",
+            Self::Busy => "Busy",
+            Self::Exhausted => "Exhausted",
+            Self::Limit => "Limit",
+            Self::Name => "Name",
+            Self::Type => "Type",
+            Self::Issuer => "Issuer",
+            Self::Key => "Key",
+            Self::Session => "Session",
+            Self::Grant => "Grant",
+            Self::Closed => "Closed",
+            Self::Setup => "Setup",
+            Self::Association => "Association",
+            Self::Input => "Input",
+            Self::Member => "Member",
+            Self::Range => "Range",
+            Self::Stale => "Stale",
+            Self::Clock => "Clock",
+            Self::Budget(dimension) => {
+                return AccountingError::Budget(dimension).label()
+            }
+        }
+        .into()
+    }
+}
+
+#[deny(clippy::wildcard_enum_match_arm)]
 impl From<AccountingError> for Refusal {
     fn from(error: AccountingError) -> Self {
         match error {
@@ -160,12 +209,13 @@ pub struct Timing {
     pub deadline: Option<Deadline>,
     pub checkpoint: Option<Result<Reading, ClockError>>,
 }
+#[deny(clippy::wildcard_enum_match_arm)]
 impl Site {
     fn clock_fault(&self, error: ClockError) -> Fault {
         Fault {
             span: self.span,
             namespace: self.namespace,
-            reason: value::Reason::Host(format!("{error:?}")),
+            reason: value::Reason::Host(error.label().into()),
         }
     }
 }

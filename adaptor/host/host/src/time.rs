@@ -3,6 +3,8 @@
 //! platform wall clock, each call under the grants of
 //! [`crate::Host::with_time`]. A sleep runs on the engine's timer job:
 //! a plain dispatch blocks on it, `fipe_host_runner::HostRun::dispatch` parks it.
+#![deny(clippy::wildcard_enum_match_arm)]
+
 use crate::answer::constructor;
 use fipe_embed::embed::Reply;
 use fipe_hir::hir::Tables;
@@ -220,10 +222,9 @@ fn reply(
         Ok(value) => Ok(prelude.ok(value)),
         Err(Failure::Fault) => Err(String::from("MalformedInstant")),
         Err(Failure::Error(error)) => {
-            // The engine names each error after its constructor.
-            let label = format!("{error:?}");
-            let error = constructor(tables, "time_types", "Error", &label)
-                .ok_or("the unit names no time_types.Error")?;
+            let error =
+                constructor(tables, "time_types", "Error", error.label())
+                    .ok_or("the unit names no time_types.Error")?;
             Ok(prelude.err(error))
         }
     }

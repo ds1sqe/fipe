@@ -183,8 +183,7 @@ impl Running {
                         outcome = self.reply(result);
                     }
                     Route::Reply(result) => {
-                        outcome =
-                            self.reply(result.map_err(|e| format!("{e:?}")));
+                        outcome = self.reply(result.map_err(Refusal::label));
                     }
                 },
             }

@@ -39,7 +39,41 @@ pub enum DataError {
     Budget(Dimension),
     Failed,
 }
+
+#[cfg(feature = "runner")]
+#[deny(clippy::wildcard_enum_match_arm)]
+impl DataError {
+    pub(crate) fn label(self) -> String {
+        match self {
+            Self::Profile => "Profile",
+            Self::Context => "Context",
+            Self::Type => "Type",
+            Self::Issuer => "Issuer",
+            Self::Key => "Key",
+            Self::Generation => "Generation",
+            Self::Name => "Name",
+            Self::Denied => "Denied",
+            Self::Closed => "Closed",
+            Self::Busy => "Busy",
+            Self::Stale => "Stale",
+            Self::Bounds => "Bounds",
+            Self::DType => "DType",
+            Self::Device => "Device",
+            Self::Alignment => "Alignment",
+            Self::Unsupported => "Unsupported",
+            Self::Overflow => "Overflow",
+            Self::Exhausted => "Exhausted",
+            Self::Budget(dimension) => {
+                return AccountingError::Budget(dimension).label()
+            }
+            Self::Failed => "Failed",
+        }
+        .into()
+    }
+}
+
 type Result<T> = std::result::Result<T, DataError>;
+#[deny(clippy::wildcard_enum_match_arm)]
 fn charge(book: &Book, amounts: &[(Dimension, u64)]) -> Result<Charge> {
     Charge::reserve(book, None, amounts).map_err(|e| match e {
         AccountingError::Budget(d) => DataError::Budget(d),
@@ -65,6 +99,7 @@ pub enum FieldId {
     Counter,
     Tag,
 }
+#[deny(clippy::wildcard_enum_match_arm)]
 impl FieldId {
     #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     fn named(name: &str) -> Result<Self> {
@@ -165,6 +200,7 @@ impl Default for DataLimits {
     }
 }
 impl DataLimits {
+    #[deny(clippy::wildcard_enum_match_arm)]
     pub const fn with(
         mut self,
         dimension: Dimension,
@@ -175,7 +211,15 @@ impl DataLimits {
             Dimension::BackingBytes => 16,
             Dimension::Views => 44,
             Dimension::CopyBytes | Dimension::CopiedBytes => 1024,
-            _ => return Err(DataError::Profile),
+            Dimension::Tasks
+            | Dimension::PhysicalJobs
+            | Dimension::InputBytes
+            | Dimension::OutputBytes
+            | Dimension::HandoffBytes
+            | Dimension::DeliveryBytes
+            | Dimension::InFlightBytes
+            | Dimension::NativeWrittenBytes
+            | Dimension::Requests => return Err(DataError::Profile),
         };
         if ceiling > max || ceiling > self.ledger.ceiling(dimension) {
             return Err(DataError::Profile);

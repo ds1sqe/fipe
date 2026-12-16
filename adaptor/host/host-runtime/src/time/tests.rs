@@ -4,6 +4,23 @@ use fipe_semantic::decl;
 use fipe_session::session;
 
 #[test]
+fn time_replies_use_the_declared_constructor_names() {
+    for (reason, label) in [
+        (Error::Range, "Range"),
+        (Error::Overflow, "Overflow"),
+        (Error::Order, "Order"),
+        (Error::Domain, "Domain"),
+        (Error::Retired, "Retired"),
+        (Error::Denied, "Denied"),
+        (Error::Unavailable, "Unavailable"),
+        (Error::ClockRollback, "ClockRollback"),
+        (Error::Provider, "Provider"),
+    ] {
+        assert_eq!(reason.label(), label);
+    }
+}
+
+#[test]
 fn standard_wall_conversion_checks_both_sides_of_the_epoch() {
     for nanos in [0, 1, i64::MAX.unsigned_abs()] {
         assert_eq!(

@@ -2,6 +2,8 @@
 //!
 //! No scheduler or authority is attached to a source; callers supply current
 //! grants and availability before each operation. All offsets are nanoseconds.
+#![deny(clippy::wildcard_enum_match_arm)]
+
 use fipe_value::value::{
     resource::{ResourceDomain, ResourceRef, ResourceType},
     Value,
@@ -33,6 +35,29 @@ pub enum Error {
     Unavailable,
     ClockRollback,
     Provider,
+}
+
+impl Error {
+    /// The constructor name in a Fipe `time_types.Error` reply.
+    ///
+    /// ```
+    /// use fipe_host_runtime::time::Error;
+    /// assert_eq!(Error::ClockRollback.label(), "ClockRollback");
+    /// ```
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Range => "Range",
+            Self::Overflow => "Overflow",
+            Self::Order => "Order",
+            Self::Domain => "Domain",
+            Self::Retired => "Retired",
+            Self::Denied => "Denied",
+            Self::Unavailable => "Unavailable",
+            Self::ClockRollback => "ClockRollback",
+            Self::Provider => "Provider",
+        }
+    }
 }
 
 /// A malformed checked operand is a boundary fault, never a time error.

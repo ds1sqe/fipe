@@ -56,6 +56,13 @@ immutable terminal text or error is cached per call. Each observer receives
 its own source-located fault at its wait call. Status retains the actual start
 site and separates publication, delivery and physical retirement.
 
+For a native read error, `work.wait` reports the name of the system's
+`std::io::ErrorKind`. Rust 1.98.1 names 39 kinds in stable code. For
+`FilesystemLoop`, `InProgress`, `TooManyOpenFiles` and `Uncategorized`,
+the host translates the kind's `Display` text to the same name a program
+receives today. A new kind in a later Rust version gives `Other` until
+the host names it.
+
 Four endpoint slots and four Work slots (including cached outcomes) are append
 only per session. Four simultaneous observer associations and four outstanding
 physical jobs across resets are allowed. Numeric identities use checked u64

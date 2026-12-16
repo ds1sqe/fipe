@@ -1,4 +1,6 @@
 //! Metadata requests, schema observations and publication.
+#![deny(clippy::wildcard_enum_match_arm)]
+
 use super::registry::{Binding, FieldEntry, Registry, SchemaSlot};
 use super::{
     charge, next, Charge, DataError, Dimension, FieldId, FieldSchema, Need,
@@ -29,6 +31,22 @@ pub enum MetadataError {
     Cancelled,
     Data(DataError),
 }
+
+#[cfg(feature = "runner")]
+impl MetadataError {
+    pub(crate) fn label(self) -> String {
+        match self {
+            Self::Association => "Association",
+            Self::AlreadyTaken => "AlreadyTaken",
+            Self::Unknown => "Unknown",
+            Self::Unavailable => "Unavailable",
+            Self::Cancelled => "Cancelled",
+            Self::Data(error) => return error.label(),
+        }
+        .into()
+    }
+}
+
 impl From<DataError> for MetadataError {
     fn from(error: DataError) -> Self {
         Self::Data(error)

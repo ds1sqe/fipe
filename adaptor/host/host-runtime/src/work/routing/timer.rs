@@ -1,4 +1,6 @@
 //! Sleep routing, pending timer answers and timer cancellation.
+#![deny(clippy::wildcard_enum_match_arm)]
+
 use super::{Association, Observer, Pending, Route, Running};
 use crate::time::Failure;
 use crate::work::interface::Call;
@@ -85,7 +87,7 @@ impl Running {
             match state.clock.is_due(deadline) {
                 Ok(false) => {}
                 Ok(true) => return Route::Encoded(Err("TimedOut".into())),
-                Err(error) => return Route::Encoded(Err(format!("{error:?}"))),
+                Err(error) => return Route::Encoded(Err(error.label().into())),
             }
         }
         if nanos == 0 {
@@ -148,8 +150,10 @@ impl Running {
                 .encode(result.map(|()| Value::Unit).map_err(Failure::from)),
             Some(Terminal::TimedOut) => Err("TimedOut".into()),
             Some(Terminal::Cancelled) => Err("Cancelled".into()),
-            Some(Terminal::ClockFault(error)) => Err(format!("{error:?}")),
-            _ => return Err(Refusal::Association),
+            Some(Terminal::ClockFault(error)) => Err(error.label().into()),
+            Some(
+                Terminal::Text(_) | Terminal::Error(_) | Terminal::Abandoned,
+            ) => return Err(Refusal::Association),
         };
         self.pending = None;
         let work = &mut state.operations.works[i];

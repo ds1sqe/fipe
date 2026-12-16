@@ -1,4 +1,6 @@
 //! Observation replies use the pending call's original Result and Error schema.
+#![deny(clippy::wildcard_enum_match_arm)]
+
 use super::{
     interface::{Call, TimeOp},
     routing::{Route, Running},
@@ -53,18 +55,19 @@ impl TimeReply {
                 .position(|c| c.label == label && c.fields.len() == 1)
         };
         let errors = [
-            (Error::Range, "Range"),
-            (Error::Overflow, "Overflow"),
-            (Error::Order, "Order"),
-            (Error::Domain, "Domain"),
-            (Error::Retired, "Retired"),
-            (Error::Denied, "Denied"),
-            (Error::Unavailable, "Unavailable"),
-            (Error::ClockRollback, "ClockRollback"),
-            (Error::Provider, "Provider"),
+            Error::Range,
+            Error::Overflow,
+            Error::Order,
+            Error::Domain,
+            Error::Retired,
+            Error::Denied,
+            Error::Unavailable,
+            Error::ClockRollback,
+            Error::Provider,
         ]
         .into_iter()
-        .map(|(reason, label)| {
+        .map(|reason| {
+            let label = reason.label();
             error
                 .constructors
                 .iter()

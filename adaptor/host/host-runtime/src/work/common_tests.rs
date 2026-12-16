@@ -5,6 +5,63 @@ use fipe_session::session;
 use fipe_value::value;
 
 #[test]
+fn work_refusals_keep_their_program_labels() {
+    for (reason, label) in [
+        (Refusal::Source, "Source"),
+        (Refusal::Profile, "Profile"),
+        (Refusal::Context, "Context"),
+        (Refusal::Busy, "Busy"),
+        (Refusal::from(AccountingError::Exhausted), "Exhausted"),
+        (Refusal::Limit, "Limit"),
+        (Refusal::Name, "Name"),
+        (Refusal::Type, "Type"),
+        (Refusal::Issuer, "Issuer"),
+        (Refusal::Key, "Key"),
+        (Refusal::Session, "Session"),
+        (Refusal::Grant, "Grant"),
+        (Refusal::Closed, "Closed"),
+        (Refusal::Setup, "Setup"),
+        (Refusal::Association, "Association"),
+        (Refusal::Input, "Input"),
+        (Refusal::Member, "Member"),
+        (Refusal::Range, "Range"),
+        (Refusal::Stale, "Stale"),
+        (Refusal::Clock, "Clock"),
+        (
+            Refusal::from(AccountingError::Budget(Dimension::PhysicalJobs)),
+            "Budget(PhysicalJobs)",
+        ),
+    ] {
+        assert_eq!(reason.label(), label);
+    }
+}
+
+#[test]
+fn selection_replies_quote_the_callers_text() {
+    for (text, label) in [
+        (
+            "io requires native-io",
+            r#"Selection("io requires native-io")"#,
+        ),
+        (
+            "app.work requires native-io",
+            r#"Selection("app.work requires native-io")"#,
+        ),
+        (
+            "app.data requires data",
+            r#"Selection("app.data requires data")"#,
+        ),
+        ("", r#"Selection("")"#),
+        (
+            "a b\tété ' \" \\\n e\u{301}\r\0 42",
+            r#"Selection("a b\tété ' \" \\\n e\u{301}\r\0 42")"#,
+        ),
+    ] {
+        assert_eq!(Refusal::Selection(text).label(), label);
+    }
+}
+
+#[test]
 fn scoped_input_refuses_ordinary_graphs_before_charging_tasks() {
     let mut context = Context::default();
     let checked = context.prepare("{ x => x }").unwrap();

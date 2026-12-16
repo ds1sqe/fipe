@@ -1,4 +1,8 @@
 //! Native endpoints, read jobs and publication.
+#![deny(clippy::wildcard_enum_match_arm)]
+
+mod read_error;
+
 use super::operations::{Completion, Job, Work, WorkKind, LIMIT};
 use super::{
     io, Book, Cancel, Charge, Control, Deadline, Dimension, Drive, Host,
@@ -380,7 +384,12 @@ impl State {
     ) -> Result<Value, String> {
         let n = match &terminal {
             Terminal::Text(text) => text.len() as u64,
-            _ => 0,
+            Terminal::Error(_)
+            | Terminal::Abandoned
+            | Terminal::Cancelled
+            | Terminal::TimedOut
+            | Terminal::ClockFault(_)
+            | Terminal::Timer(_) => 0,
         };
         if let Some(global) = &self.budget {
             let mut charge = Charge::reserve(
@@ -388,7 +397,7 @@ impl State {
                 self.active_scope.as_ref().map(|s| &s.1),
                 &[(Dimension::DeliveryBytes, n), (Dimension::CopiedBytes, n)],
             )
-            .map_err(|e| format!("{e:?}"))?;
+            .map_err(fipe_io::AccountingError::label)?;
             charge.commit(Dimension::DeliveryBytes, n);
             charge.commit(Dimension::CopiedBytes, n);
         }
@@ -908,15 +917,18 @@ impl Host {
     }
 }
 
-#[cfg_attr(not(feature = "runner"), expect(dead_code))]
+#[cfg_attr(not(any(test, feature = "runner")), expect(dead_code))]
 fn terminal_value(terminal: Terminal) -> Result<Value, String> {
     match terminal {
         Terminal::Text(text) => Ok(Value::text(&text)),
-        Terminal::Error(error) => Err(format!("{error:?}")),
+        Terminal::Error(error) => Err(read_error::label(error).into()),
         Terminal::Abandoned => Err("Abandoned".into()),
         Terminal::Cancelled => Err("Cancelled".into()),
         Terminal::TimedOut => Err("TimedOut".into()),
-        Terminal::ClockFault(error) => Err(format!("{error:?}")),
+        Terminal::ClockFault(error) => Err(error.label().into()),
         Terminal::Timer(_) => unreachable!("read terminal"),
     }
 }
+
+#[cfg(test)]
+mod tests;

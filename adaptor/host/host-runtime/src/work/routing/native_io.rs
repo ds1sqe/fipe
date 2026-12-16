@@ -16,7 +16,7 @@ impl Running {
             let terminal = state.operations.works[i].status.terminal.clone()?;
             state.deliver(i, terminal)
         } else {
-            Err(format!("{:?}", Refusal::Grant))
+            Err(Refusal::Grant.label())
         };
         self.pending = None;
         Some(result)

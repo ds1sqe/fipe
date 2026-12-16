@@ -324,21 +324,22 @@ impl Scope {
             None => ScopedProgress::Yielded,
         }
     }
+    #[deny(clippy::wildcard_enum_match_arm)]
     fn checkpoint(&mut self, i: usize) {
         let entry = &mut self.entries[i];
         if entry.end.is_some() {
             return;
         }
-        let mut end = entry.requested.map(|cause| {
-            if cause == Cause::Deadline {
-                TaskEnd::TimedOut {
-                    site: entry.site.clone(),
-                }
-            } else {
-                TaskEnd::Cancelled {
-                    site: entry.site.clone(),
-                }
-            }
+        let mut end = entry.requested.map(|cause| match cause {
+            Cause::Deadline => TaskEnd::TimedOut {
+                site: entry.site.clone(),
+            },
+            Cause::Requested
+            | Cause::SiblingFailed
+            | Cause::ScopeExit
+            | Cause::ClockFault(_) => TaskEnd::Cancelled {
+                site: entry.site.clone(),
+            },
         });
         if end.is_none() {
             end = entry.running.borrow().pending_operation().and_then(|id| {
@@ -724,7 +725,7 @@ impl Scope {
                 #[cfg(feature = "data")]
                 Route::Metadata(_) => {}
                 Route::Reply(result) => running
-                    .answer(result.map_err(|e| format!("{e:?}")))
+                    .answer(result.map_err(Refusal::label))
                     .or_else(|e| abort(host, e))?,
                 Route::Encoded(result) => {
                     running.answer(result).or_else(|e| abort(host, e))?;

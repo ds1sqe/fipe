@@ -1,4 +1,6 @@
 //! `Context`, `Checked` and `Execution`: preparing and running checked work.
+#![deny(clippy::wildcard_enum_match_arm)]
+
 use super::interface::{declarations, offers, Machine, WorkOffers};
 use super::routing::Running;
 use super::{
@@ -32,7 +34,22 @@ pub(super) const fn refusal(error: &RunError) -> Refusal {
         RunError::InvalidCall | RunError::AlreadyDispatched => {
             Refusal::Association
         }
-        _ => Refusal::Profile,
+        RunError::MissingProducer
+        | RunError::StaleContext { .. }
+        | RunError::InvalidContract { .. }
+        | RunError::InvalidReference { .. }
+        | RunError::ValueProof { .. }
+        | RunError::IncompatibleInterface { .. }
+        | RunError::MissingIntrinsic { .. }
+        | RunError::IncompatibleIntrinsic { .. }
+        | RunError::UnsupportedTransport { .. }
+        | RunError::Incomplete { .. }
+        | RunError::InvalidProfile { .. }
+        | RunError::DuplicateEntry { .. }
+        | RunError::InvalidReply
+        | RunError::InvalidWithdrawal
+        | RunError::RunPaused
+        | RunError::LimitExceeded { .. } => Refusal::Profile,
     }
 }
 
@@ -192,7 +209,9 @@ impl Context {
                 {
                     expressions += 1;
                 }
-                _ => return Err(Refusal::Profile),
+                Entry::Item(_) | Entry::Line(_) => {
+                    return Err(Refusal::Profile)
+                }
             }
         }
         if expressions != 1 {
@@ -351,3 +370,7 @@ impl Execution {
         Ok(running.pump(host, outcome))
     }
 }
+
+#[cfg(test)]
+#[path = "context_tests.rs"]
+mod tests;

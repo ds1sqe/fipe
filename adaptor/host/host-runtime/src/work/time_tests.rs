@@ -5,6 +5,56 @@ use crate::{
     work::{Context, Limits, Progress, Refusal, Selection},
 };
 use fipe_library::library;
+
+#[test]
+fn time_replies_select_the_calls_own_constructors() {
+    use crate::work::interface::Machine;
+    use fipe_base::meter::RunLimits;
+    use fipe_embed::embed::Outcome;
+
+    let mut context = context(true, false);
+    let checked = context.prepare("time.now ()").unwrap();
+    let mut machine = Machine::new(context.offers.clone(), Some(100_000));
+    let limits = RunLimits::default();
+    assert!(matches!(
+        machine.run(&checked.code, limits),
+        Ok(Outcome::Request(_))
+    ));
+    let (_, call) = machine.dispatch(&mut (), limits).unwrap().into_parts();
+    let reply = call.time_reply.unwrap();
+    let view = machine.view().unwrap();
+    let errors = &view.tables().meanings[reply.error].constructors;
+    assert_eq!(reply.errors.len(), 9);
+    for (reason, &(known, i)) in [
+        Error::Range,
+        Error::Overflow,
+        Error::Order,
+        Error::Domain,
+        Error::Retired,
+        Error::Denied,
+        Error::Unavailable,
+        Error::ClockRollback,
+        Error::Provider,
+    ]
+    .into_iter()
+    .zip(&reply.errors)
+    {
+        assert_eq!(reason, known);
+        let Value::Record(result) = reply.encode(Err(reason.into())).unwrap()
+        else {
+            panic!("expected Err")
+        };
+        assert_eq!(result.constructor, reply.err);
+        let [Value::Record(error)] = &result.fields[..] else {
+            panic!("expected time error")
+        };
+        assert_eq!(error.meaning, reply.error);
+        assert_eq!(error.constructor, i);
+        assert!(error.fields.is_empty());
+        assert_eq!(errors[i].label, reason.label());
+    }
+}
+
 fn context(monotonic: bool, wall: bool) -> Context {
     Context::new(
         &Selection {

@@ -5,6 +5,7 @@
 //! Legacy output retains std's `Write::write_all` and `std::fs::write`; it does
 //! not use this cursor or seam. Bounded callers own admission and continuation.
 #![no_std]
+#![deny(clippy::wildcard_enum_match_arm)]
 #![forbid(unsafe_code)]
 #![allow(clippy::missing_errors_doc, clippy::missing_panics_doc)]
 // Guards cover the whole accounting transition, as in the original owner.
@@ -37,6 +38,25 @@ pub enum AccountingError {
     Budget(Dimension),
 }
 
+impl AccountingError {
+    /// The label a host returns to a Fipe program.
+    ///
+    /// ```
+    /// use fipe_io::{AccountingError, Dimension};
+    /// let error = AccountingError::Budget(Dimension::DeliveryBytes);
+    /// assert_eq!(error.label(), "Budget(DeliveryBytes)");
+    /// ```
+    #[must_use]
+    pub fn label(self) -> alloc::string::String {
+        match self {
+            Self::Exhausted => "Exhausted".into(),
+            Self::Budget(dimension) => {
+                alloc::format!("Budget({})", dimension.label())
+            }
+        }
+    }
+}
+
 /// Independently admitted native adapter dimensions; these do not bound Core values or the heap.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(usize)]
@@ -58,6 +78,28 @@ pub enum Dimension {
     /// Cumulative native attempts, whatever their byte counts.
     Requests,
 }
+
+impl Dimension {
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Tasks => "Tasks",
+            Self::PhysicalJobs => "PhysicalJobs",
+            Self::Backings => "Backings",
+            Self::BackingBytes => "BackingBytes",
+            Self::Views => "Views",
+            Self::CopyBytes => "CopyBytes",
+            Self::InputBytes => "InputBytes",
+            Self::OutputBytes => "OutputBytes",
+            Self::HandoffBytes => "HandoffBytes",
+            Self::DeliveryBytes => "DeliveryBytes",
+            Self::CopiedBytes => "CopiedBytes",
+            Self::InFlightBytes => "InFlightBytes",
+            Self::NativeWrittenBytes => "NativeWrittenBytes",
+            Self::Requests => "Requests",
+        }
+    }
+}
+
 const N: usize = 14;
 #[derive(Clone, Debug)]
 pub struct Limits {
@@ -183,3 +225,6 @@ fn requested(
     }
     Ok(requested)
 }
+
+#[cfg(test)]
+mod tests;

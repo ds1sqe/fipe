@@ -1,6 +1,6 @@
 //! Data call routing and the metadata ticket, capture and publication.
 use super::{Pending, Route, Running};
-use crate::data::{MetadataError, MetadataKind};
+use crate::data::{DataError, MetadataError, MetadataKind};
 use crate::work::data::{MetadataAssociation, MetadataCell};
 use crate::work::interface::Call;
 use crate::work::{
@@ -33,12 +33,6 @@ impl Drop for MetadataPending {
         self.0.borrow_mut().release();
     }
 }
-pub(super) fn metadata_message(error: MetadataError) -> String {
-    match error {
-        MetadataError::Data(error) => format!("{error:?}"),
-        error => format!("{error:?}"),
-    }
-}
 
 impl Running {
     pub(super) fn capture_metadata(
@@ -61,12 +55,12 @@ impl Running {
             }
             state.data.metadata.retain(|cell| cell.borrow().active);
             if state.data.metadata.len() >= state.data.metadata_limits.pending {
-                return Err(crate::data::DataError::Profile.into());
+                return Err(DataError::Profile.into());
             }
             let witness = call
                 .witness
                 .clone()
-                .ok_or(MetadataError::Data(crate::data::DataError::Type))?;
+                .ok_or(MetadataError::Data(DataError::Type))?;
             let (subject, snapshot, field) =
                 state.data.registry.borrow_mut().capture_metadata(
                     kind,
@@ -98,7 +92,7 @@ impl Running {
         })();
         match result {
             Ok(ticket) => Route::Metadata(ticket),
-            Err(error) => Route::Encoded(Err(metadata_message(error))),
+            Err(error) => Route::Encoded(Err(error.label())),
         }
     }
     pub(in crate::work) fn metadata_cell(
@@ -170,7 +164,7 @@ impl Running {
             }
         };
         self.pending = None;
-        result.map_err(metadata_message)
+        result.map_err(MetadataError::label)
     }
     pub(super) fn route_data(
         &mut self,
@@ -198,7 +192,7 @@ impl Running {
         Route::Encoded(
             operation
                 .and_then(crate::data::Operation::run)
-                .map_err(|e| format!("{e:?}")),
+                .map_err(DataError::label),
         )
     }
 }
@@ -235,7 +229,7 @@ impl Execution {
         let mut running = self.0.borrow_mut();
         running.metadata_cell(host, &ticket.0)?;
         running.pending = None;
-        let outcome = running.reply(Err("Cancelled".into()));
+        let outcome = running.reply(Err(MetadataError::Cancelled.label()));
         Ok(running.pump(host, outcome))
     }
 }
