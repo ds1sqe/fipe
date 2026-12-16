@@ -227,3 +227,40 @@ fn a_host_named_main_cannot_replace_the_entry_or_overwrite_the_output() {
     );
     assert_eq!(std::fs::read(&output).unwrap(), b"preserved");
 }
+
+#[test]
+fn repeated_module_stems_name_both_files_before_writing_output() {
+    let dir = common::scratch("repeated-modules");
+    for side in ["left", "right"] {
+        std::fs::create_dir(dir.join(side)).unwrap();
+    }
+    std::fs::write(dir.join("entry.fipe"), "use helper\nhelper.n\n").unwrap();
+    std::fs::write(dir.join("left/helper.fipe"), "pub n = 7").unwrap();
+    let output = dir.join("out.o");
+    std::fs::write(&output, b"preserved").unwrap();
+    for right in ["# a\n# b\n# c\n\npub n = )\n", "pub n = 9"] {
+        std::fs::write(dir.join("right/helper.fipe"), right).unwrap();
+        let result = Command::new(env!("CARGO_BIN_EXE_fipe-native"))
+            .current_dir(&dir)
+            .args([
+                "build",
+                "entry.fipe",
+                "--module",
+                "left/helper.fipe",
+                "--module",
+                "right/helper.fipe",
+                "--object",
+                "-o",
+                "out.o",
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(1));
+        assert!(result.stdout.is_empty());
+        assert_eq!(
+            String::from_utf8_lossy(&result.stderr),
+            "fipe-native: module helper supplied by both left/helper.fipe and right/helper.fipe\n"
+        );
+        assert_eq!(std::fs::read(&output).unwrap(), b"preserved");
+    }
+}

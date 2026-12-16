@@ -398,13 +398,16 @@ impl Unit {
         .map_err(|errors| sources.diagnostics(&errors))
     }
 
-    fn check_host(host: &[(String, String)]) -> Result<(), String> {
+    fn check_names(
+        host: &[(String, String)],
+        files: &[(String, String)],
+    ) -> Result<(), String> {
         if host.iter().any(|(name, _)| name == "main") {
             return Err(
                 "host file main.fipe conflicts with the program entry".into()
             );
         }
-        Ok(())
+        distinct_sources(host, files)
     }
 
     fn declarations(&self) -> Result<(Declarations, CheckSources<'_>), String> {
@@ -413,7 +416,7 @@ impl Unit {
             .split_first()
             .filter(|((name, _), _)| name == "main")
             .ok_or("missing program entry")?;
-        Self::check_host(host)?;
+        Self::check_names(host, &self.files)?;
         let mut declarations = Declarations::new();
         for (name, text) in host {
             let declared = if name == "commands" {
@@ -465,6 +468,22 @@ impl Unit {
             fingerprint,
         })
     }
+}
+
+/// Diagnostics identify a source by its origin and name alone.
+fn distinct_sources(
+    host: &[(String, String)],
+    files: &[(String, String)],
+) -> Result<(), String> {
+    for (kind, sources) in [("host source", host), ("file module", files)] {
+        let mut seen = std::collections::BTreeSet::new();
+        for (name, _) in sources {
+            if !seen.insert(name) {
+                return Err(format!("repeated {kind} {name}"));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The source map for a check, keeping file and host namespaces distinct.

@@ -11,6 +11,7 @@
 use fipe_codegen_x64_elf::{elf, host_declarations, link, lower};
 use fipe_native::codec::{NativeInput, Unit};
 use std::{
+    collections::BTreeMap,
     path::{Path, PathBuf},
     process::ExitCode,
 };
@@ -76,12 +77,20 @@ fn build(build: &Build) -> Result<(), String> {
             .map_err(|error| format!("{}: {error}", dir.display()))?,
         None => Vec::new(),
     };
+    let mut modules = BTreeMap::new();
     let files = build
         .modules
         .iter()
         .map(|path| {
-            let stem = path.file_stem().unwrap_or_default();
-            Ok((stem.to_string_lossy().into_owned(), read(path)?))
+            let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+            if let Some(first) = modules.insert(stem.clone(), path) {
+                return Err(format!(
+                    "module {stem} supplied by both {} and {}",
+                    first.display(),
+                    path.display()
+                ));
+            }
+            Ok((stem.into_owned(), read(path)?))
         })
         .collect::<Result<_, String>>()?;
     let (carried, input) = Unit::build(&build.source, &main, host, files)?;

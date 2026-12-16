@@ -125,3 +125,68 @@ fn a_second_main_is_refused_even_in_a_decoded_unit() {
     assert_eq!(decoded.compile_checked().err().as_deref(), Some(expected));
     assert_eq!(decoded.standalone().err().as_deref(), Some(expected));
 }
+
+fn assert_repeated_unit_source(
+    main: &str,
+    host: Vec<(String, String)>,
+    files: Vec<(String, String)>,
+    expected: &str,
+) {
+    let store = Recorded::default();
+    let raw = Unit::new(main, host.clone(), files.clone());
+    assert_eq!(raw.err().as_deref(), Some(expected));
+    let checked = Unit::new_checked(main, host.clone(), files.clone());
+    assert_eq!(checked.err().as_deref(), Some(expected));
+    let cached = Unit::new_cached(main, host.clone(), files.clone(), &store);
+    assert_eq!(cached.err().as_deref(), Some(expected));
+    let built =
+        Unit::build("entry.fipe".as_ref(), main, host.clone(), files.clone());
+    assert_eq!(built.err().as_deref(), Some(expected));
+
+    let unit = Unit::from_sources(main, host, files);
+    let bytes = unit.encode();
+    let decoded = Unit::decode(&bytes).unwrap();
+    for input in [&unit, &decoded] {
+        assert_eq!(input.compile().err().as_deref(), Some(expected));
+        assert_eq!(input.compile_checked().err().as_deref(), Some(expected));
+        assert_eq!(input.standalone().err().as_deref(), Some(expected));
+    }
+    assert_eq!(rebuild(&bytes).err().as_deref(), Some(expected));
+    assert_eq!(carried_bytes(&bytes).err().as_deref(), Some(expected));
+}
+
+#[test]
+fn repeated_host_and_commands_sources_are_refused_on_every_unit_route() {
+    for (name, main) in [
+        ("commands", "x: Integer = Compile (boom 3)\nx"),
+        (
+            "helper",
+            "use helper\nx: Integer = Compile (helper.boom 3)\nx",
+        ),
+    ] {
+        for (first, second) in [
+            ("# ok", "# a\n# b\n# c\n\npub boom: Integer -> Integer = n => fault \"bad\"\n"),
+            ("pub boom: Integer -> Integer = _ => 7", "pub boom: Integer -> Integer = _ => 9"),
+        ] {
+            let host = vec![
+                (name.into(), first.into()),
+                (name.into(), second.into()),
+            ];
+            assert_repeated_unit_source(main, host, vec![], &format!("repeated host source {name}"));
+        }
+    }
+}
+
+#[test]
+fn repeated_file_modules_are_refused_on_every_unit_route() {
+    let files = vec![
+        ("helper".into(), "pub n = 7".into()),
+        ("helper".into(), "pub n = 9".into()),
+    ];
+    assert_repeated_unit_source(
+        "use helper\nhelper.n",
+        vec![],
+        files,
+        "repeated file module helper",
+    );
+}

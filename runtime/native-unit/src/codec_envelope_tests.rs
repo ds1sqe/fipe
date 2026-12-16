@@ -162,3 +162,50 @@ fn a_compile_fault_is_located_in_its_prepared_source() {
     assert_eq!(envelope.compile_checked().err().as_ref(), Some(&expected));
     assert_eq!(envelope.standalone().err().as_ref(), Some(&expected));
 }
+
+#[test]
+fn repeated_names_are_refused_before_checking_assembled_envelopes() {
+    let mut envelope = sample_envelope();
+    envelope.files.push(("f".into(), "pub n = )".into()));
+    assert_eq!(
+        envelope.compile_checked().err().as_deref(),
+        Some("repeated file module f")
+    );
+    assert_eq!(
+        envelope.standalone().err().as_deref(),
+        Some("repeated file module f")
+    );
+    envelope.files.clear();
+    envelope.declarations.push(("a".into(), "pub n = 9".into()));
+    assert_eq!(
+        envelope.compile_checked().err().as_deref(),
+        Some("repeated host source a")
+    );
+    assert_eq!(
+        envelope.standalone().err().as_deref(),
+        Some("repeated host source a")
+    );
+}
+
+#[test]
+fn a_file_sharing_a_prepared_key_is_refused_at_its_own_source() {
+    let (mut envelope, _) =
+        Envelope::new_checked(SourceProfile::None, "42", vec![]).unwrap();
+    envelope
+        .files
+        .push(("std.path".into(), "\n\n\npub n = )".into()));
+    assert_eq!(
+        envelope.standalone().err().as_deref(),
+        Some("std.path:4:9: error[SYN002] syntax.expected: expected an expression")
+    );
+    envelope.files[0].1 = "pub n = 7".into();
+    assert_eq!(
+        envelope.standalone().err().as_deref(),
+        Some("std.path:1:1: error[RES009] resolve.duplicate: already defined")
+    );
+    assert!(envelope
+        .compile_checked()
+        .err()
+        .unwrap()
+        .starts_with("main: InvalidSource"));
+}

@@ -1,8 +1,8 @@
 //! The envelope format: the sources an executable built under a library
 //! profile carries, their check, and the fingerprint that seals them.
 use super::{
-    bytes, fnv, number, parsed, parsed_files, transported, CheckSources, Error,
-    Reader, SourceProfile,
+    bytes, distinct_sources, fnv, number, parsed, parsed_files, transported,
+    CheckSources, Error, Reader, SourceProfile,
 };
 #[cfg(doc)]
 use super::{embedded, Unit};
@@ -238,6 +238,7 @@ impl Envelope {
     }
 
     fn declarations(&self) -> Result<Declarations, String> {
+        distinct_sources(&self.declarations, &self.files)?;
         let mut declarations = Declarations::new();
         for (name, text) in &self.declarations {
             let declared = if name == "commands" {
@@ -386,9 +387,8 @@ impl Envelope {
         if !input.0.is_empty() {
             return Err(Error::Malformed);
         }
-        if !unique(declarations.iter().map(|(name, _)| name))
+        if distinct_sources(&declarations, &files).is_err()
             || !unique(prepared.iter().map(|(name, _, _)| name))
-            || !unique(files.iter().map(|(name, _)| name))
         {
             return Err(Error::Malformed);
         }
