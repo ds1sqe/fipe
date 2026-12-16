@@ -247,17 +247,17 @@ fn check_files(
     meter: &mut InterfaceMeter,
 ) -> Result<(), Error> {
     let mut stems = BTreeSet::new();
-    for (stem, module) in files {
+    let first_file = 1
+        + usize::from(declarations.commands.is_some())
+        + declarations.modules.len();
+    for (offset, (stem, module)) in files.iter().enumerate() {
         meter.work(stem.len() as u64)?;
         if stem.is_empty() || !stems.insert(stem.as_str()) {
-            return Err(invalid(0, module.span));
+            return Err(invalid(first_file + offset, module.span));
         }
     }
     for (offset, (_, module)) in files.iter().enumerate() {
-        let index = 1
-            + usize::from(declarations.commands.is_some())
-            + declarations.modules.len()
-            + offset;
+        let index = first_file + offset;
         meter.work(module.entries.len() as u64)?;
         if module.resource_declarations() {
             return Err(invalid(index, module.span));

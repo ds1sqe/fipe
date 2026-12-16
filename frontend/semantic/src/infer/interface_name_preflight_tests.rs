@@ -57,3 +57,35 @@ fn arena_names_are_checked_before_queries() {
         }
     }
 }
+
+#[test]
+fn an_empty_or_repeated_stem_reports_the_file_index_and_span() {
+    let mut declarations = Declarations::new();
+    declarations.module("host", "pub n: Integer").unwrap();
+    let file = |name: &str, text: &str| {
+        (
+            String::from(name),
+            crate::parse::parse(crate::lex::lex(text)).unwrap(),
+        )
+    };
+    let first = file("sample", "pub n = 1");
+    let second = file("sample", "pub count = 23");
+    let empty = file("", "pub x = 42");
+    assert_eq!(
+        check(
+            &declarations,
+            core::slice::from_ref(&empty),
+            Limits::default()
+        )
+        .err(),
+        Some(Error::InvalidContract {
+            module: 2,
+            site: empty.1.span
+        }),
+    );
+    let site = second.1.span;
+    assert_eq!(
+        check(&declarations, &[first, second], Limits::default()).err(),
+        Some(Error::InvalidContract { module: 3, site }),
+    );
+}

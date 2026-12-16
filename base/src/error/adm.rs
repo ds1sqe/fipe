@@ -248,11 +248,10 @@ catalogue! {
         "Declarations must resolve in context and match their source \
          metadata. File stems must be nonempty and unique. Ordinary files \
          cannot declare resources and must obey parameter and field rules.",
-        "Check the file list first. For an empty or duplicate stem, the \
-         reported module index is zero and may point to the wrong file. \
-         Check the source at the reported span for unknown types, missing \
-         imports, invalid signatures or conflicting parameter names. Keep \
-         resource declarations in the host.";
+        "Give each file a distinct, nonempty stem. Check the reported \
+         module and span for unknown types, missing imports, invalid \
+         signatures or conflicting parameter names. Keep resource \
+         declarations in the host.";
 
     MISSING_DECLARATION: "ADM029", "admission.missing-declaration", Refused,
         "The target declarations lack a required member.",
