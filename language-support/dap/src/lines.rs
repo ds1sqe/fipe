@@ -64,10 +64,35 @@ impl Files {
         Some((&file.name, &file.text))
     }
 
-    /// The source of a namespace; the prelude text comes from `fipe-semantic`.
+    /// Use the same file for the fault description and its stack frame.
+    pub(crate) fn fault_site(
+        &self,
+        tables: &Tables,
+        fault: &fipe_vm::vm::Fault,
+    ) -> (usize, usize, Option<&Path>) {
+        let index = fault.namespace;
+        let name = &tables.namespaces[index];
+        let (text, path) = if tables.prelude_namespace == Some(index) {
+            (decl::prelude_source(), None)
+        } else {
+            let file = if tables.is_file_namespace(index) {
+                self.origins
+                    .get(&Origin::File(name.clone()))
+                    .map(|i| &self.files[*i])
+            } else {
+                None
+            };
+            file.or_else(|| self.get(name)).map_or(("", None), |file| {
+                (file.text.as_str(), file.path.as_deref())
+            })
+        };
+        let (line, column) = Source::new(text).line_col(fault.span.start);
+        (line, column, path)
+    }
+
+    /// The first source with this display name.
     #[must_use]
     pub fn get(&self, name: &str) -> Option<&File> {
-        // shortcut: runtime metadata has display labels, use origins when it retains them.
         self.files.iter().find(|file| file.name == name)
     }
 

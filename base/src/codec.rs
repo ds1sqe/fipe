@@ -9,7 +9,11 @@ pub mod sha256;
 use alloc::{boxed::Box, string::String, vec::Vec};
 
 /// The entry layout version, header and payload; another is refused.
-pub const FORMAT: u64 = 3;
+///
+/// ```
+/// assert_eq!(fipe_base::codec::FORMAT, 4);
+/// ```
+pub const FORMAT: u64 = 4;
 /// Nested products and trees deeper than this neither encode nor decode, so
 /// the recursive codec cannot exhaust the stack.
 pub const DEPTH: usize = 128;

@@ -75,3 +75,54 @@ fn compile_diagnostics_keep_file_main_separate_from_the_entry() {
 fn compile_diagnostics_keep_file_prelude_separate_from_builtin_prelude() {
     assert_compile_source_role("prelude");
 }
+
+fn file_fault(name: &str) {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("fault-{name}"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join(format!("{name}.fipe"));
+    let program = dir.join("owner.fipe");
+    std::fs::write(
+        &file,
+        "\n\n\n\n\npub boom: Integer -> Integer = n => fault \"bad\"\n",
+    )
+    .unwrap();
+    std::fs::write(&program, format!("use {name} as m\nm.boom 3")).unwrap();
+    for profile in ["legacy", "standard", "none"] {
+        let sent = drive(&[
+            json!({ "seq": 1, "type": "request", "command": "initialize" }),
+            json!({ "seq": 2, "type": "request", "command": "launch",
+                "arguments": { "program": program, "hostProfile": profile } }),
+            json!({ "seq": 3, "type": "request", "command": "configurationDone" }),
+            json!({ "seq": 4, "type": "request", "command": "stackTrace",
+                "arguments": { "threadId": 1 } }),
+        ]);
+        let stopped = sent.iter().find(|m| m["event"] == "stopped").unwrap();
+        assert_eq!(
+            stopped["body"]["description"],
+            format!("fault in {name} at 6:37: bad"),
+            "{profile}"
+        );
+        let stack = sent.iter().find(|m| m["command"] == "stackTrace").unwrap();
+        let frame = &stack["body"]["stackFrames"][0];
+        assert_eq!(frame["source"]["name"], name);
+        assert_eq!(frame["source"]["path"], json!(file));
+        assert_eq!(frame["line"], 6);
+        assert_eq!(frame["column"], 37);
+    }
+}
+
+#[test]
+fn file_fault_in_main() {
+    file_fault("main");
+}
+
+#[test]
+fn file_fault_in_commands() {
+    file_fault("commands");
+}
+
+#[test]
+fn file_fault_in_prelude() {
+    file_fault("prelude");
+}

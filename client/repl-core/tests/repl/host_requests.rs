@@ -373,3 +373,17 @@ fn a_run_the_profile_cannot_serve_is_refused_before_any_effect() {
     assert_eq!(repl.host_mut().calls, 0);
     assert!(written(test_feed(&mut repl, b"y\n\n")).contains("withdrawn"));
 }
+
+#[test]
+fn a_host_module_named_main_is_refused_before_replacement() {
+    let mut repl = Repl::new();
+    let old = [("helper", "pub n = 7")];
+    written(test_host_sources(&mut repl, "old", &old).unwrap());
+    let replies = repl.host_sources("new", &[("main", "pub n = 8")]).unwrap();
+    assert_eq!(
+        written(replies),
+        "new: host file main.fipe conflicts with the program entry\nfipe> "
+    );
+    let result = written(test_feed(&mut repl, b"use helper\nhelper.n\n\n"));
+    assert!(result.ends_with("7\nfipe> "), "{result}");
+}

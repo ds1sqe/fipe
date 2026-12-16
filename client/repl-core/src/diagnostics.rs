@@ -135,10 +135,21 @@ impl<H> Repl<H> {
         }
     }
 
-    /// The path and text of a source other than the session's, by the
-    /// namespace a Fault names: the prelude, a host declaration file or
-    /// a loaded file module. `None` for the session's lines.
-    pub(super) fn source_of(&self, namespace: &str) -> Option<(String, &str)> {
+    /// A file may share its display name with the entry or a declaration.
+    pub(super) fn fault_source(
+        &self,
+        tables: &fipe_hir::hir::Tables,
+        index: usize,
+    ) -> Option<(String, &str)> {
+        let name = &tables.namespaces[index];
+        if tables.is_file_namespace(index) {
+            return Some((self.path(name), self.shown(name)?));
+        }
+        self.source_of(name)
+    }
+
+    /// The prelude or a host declaration. Session lines have no file.
+    fn source_of(&self, namespace: &str) -> Option<(String, &str)> {
         if namespace == "main" || namespace.starts_with("line ") {
             return None;
         }
@@ -153,8 +164,7 @@ impl<H> Repl<H> {
         {
             return Some((host_path(&self.host_dir, namespace), text));
         }
-        let text = self.shown(namespace)?;
-        Some((self.path(namespace), text))
+        None
     }
 }
 

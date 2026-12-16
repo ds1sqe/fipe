@@ -385,13 +385,33 @@ impl Debuggee {
         }))
     }
 
-    /// A Fault located as `fault in <source> at line:column: <reason>`.
+    /// A fault located in the same source as its [stack frame](Self::stack).
+    ///
+    /// ```
+    /// use fipe_dap::{debuggee::{Debuggee, Phase}, lines::Files, run::Host};
+    /// use fipe_admit::admit::Executable;
+    /// use fipe_host::{Host as StdHost, Policy};
+    /// let text = "(1).div 0";
+    /// let code = Executable::check_script(text, "owner", vec![],
+    ///     &fipe_host::declarations(), Default::default(), Default::default(),
+    ///     Default::default()).unwrap().into_executable().unwrap();
+    /// let host = Host::Live(Box::new(StdHost::new(Policy::none())),
+    ///     fipe_host::checked_declarations());
+    /// let mut files = Files::default();
+    /// files.push("main", Some("owner.fipe".into()), text.into());
+    /// let mut run = Debuggee::new(&code, files, host, None, None).unwrap();
+    /// run.start(false);
+    /// run.advance(100, &mut Default::default());
+    /// let Phase::Faulted(fault) = &run.phase else { panic!() };
+    /// assert_eq!(run.located(fault), "fault in main at 1:1: division by zero");
+    /// assert_eq!(run.stack()[0]["source"]["path"], "owner.fipe");
+    /// ```
     #[must_use]
     pub fn located(&self, fault: &Fault) -> String {
         let view = self.view();
         let tables = view.tables();
         let name = &tables.namespaces[fault.namespace];
-        let (line, column) = self.files.position(name, fault.span.start);
+        let (line, column, _) = self.files.fault_site(tables, fault);
         format!(
             "fault in {name} at {line}:{column}: {}",
             fault.reason.describe(tables)

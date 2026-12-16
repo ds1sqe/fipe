@@ -491,6 +491,7 @@ product_struct!(FrozenHirDeclaration, crate::hir::Declaration, {
 });
 
 product_struct!(FrozenHirModule, crate::hir::Module, {
+    namespace: usize,
     label: String,
     lines: Vec<usize>,
 });

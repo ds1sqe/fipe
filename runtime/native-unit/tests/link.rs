@@ -265,3 +265,90 @@ fn repeated_module_stems_name_both_files_before_writing_output() {
         assert_eq!(std::fs::read(&output).unwrap(), b"preserved");
     }
 }
+
+fn fault_position(main: &str, name: &str, host: bool, expected: &str) {
+    let dir = common::scratch("fault-position");
+    let module =
+        "\n\n\n\n\npub boom: Integer -> Integer = n => fault \"bad\"\n";
+    let declarations = if host {
+        vec![(
+            name.to_owned(),
+            "\n\npub boom: Integer -> Integer = n => 7\n".into(),
+        )]
+    } else {
+        vec![]
+    };
+    let (bytes, code) = Unit::build(
+        &dir.join("owner.fipe"),
+        main,
+        declarations,
+        vec![(name.to_owned(), module.into())],
+    )
+    .unwrap();
+    let unit = fipe_native::codec::rebuild(&bytes).unwrap();
+    let mut vm = fipe_vm::vm::Machine::new(None);
+    let fipe_embed::embed::Outcome::Done(Err(fault)) = vm.run(&unit.program)
+    else {
+        panic!("expected a fault in {name}");
+    };
+    let mut sink = fipe_host::Sink::new();
+    sink.fault(&fault, &unit.program.tables.borrow(), &unit.sources);
+    assert_eq!(String::from_utf8(sink.error).unwrap(), expected);
+
+    let object = code
+        .with_native_transport(|program| lower::object(program, &bytes))
+        .unwrap();
+    let path = dir.join("owner.o");
+    std::fs::write(&path, elf::write(&object).unwrap()).unwrap();
+    let exe = dir.join("owner");
+    fipe_codegen_x64_elf::link::link(&path, common::runtime(), &exe).unwrap();
+    let ran = Command::new(exe).output().unwrap();
+    assert_eq!(ran.status.code(), Some(1));
+    assert_eq!(String::from_utf8(ran.stderr).unwrap(), expected);
+}
+
+#[test]
+fn a_child_and_a_host_module_share_a_name() {
+    fault_position(
+        "use self.child\nchild.boom 1",
+        "owner.child",
+        true,
+        "fault in owner.child at 6:37: bad\n",
+    );
+}
+
+#[test]
+fn a_file_and_the_host_commands_share_a_name() {
+    fault_position(
+        "use commands\ncommands.boom 1",
+        "commands",
+        true,
+        "fault in commands at 6:37: bad\n",
+    );
+}
+
+#[test]
+fn a_file_named_commands_without_host_declarations() {
+    fault_position(
+        "use commands\ncommands.boom 1",
+        "commands",
+        false,
+        "fault in commands at 6:37: bad\n",
+    );
+}
+
+#[test]
+fn a_file_named_main_and_the_entry_have_their_own_positions() {
+    fault_position(
+        "use main\nmain.boom 3",
+        "main",
+        false,
+        "fault in main at 6:37: bad\n",
+    );
+    fault_position(
+        "use main\nfault \"bad\"",
+        "main",
+        false,
+        "fault in main at 2:1: bad\n",
+    );
+}

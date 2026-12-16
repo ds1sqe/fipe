@@ -38,6 +38,17 @@ impl<H> Repl<H> {
     /// present. Dotted module names create submodules. `dir` names where
     /// the sources come from, as a Fault in one is located.
     ///
+    /// The name `main` is reserved for the entry. A refusal leaves the current
+    /// host in place.
+    ///
+    /// ```
+    /// use fipe_repl_core::{Out, Repl};
+    /// let mut repl = Repl::new();
+    /// let reply = repl.host_sources("host", &[("main", "pub n = 7")]).unwrap();
+    /// let Out::Write(text) = &reply[0] else { panic!() };
+    /// assert!(text.starts_with(b"host: host file main.fipe conflicts with the program entry"));
+    /// ```
+    ///
     /// # Errors
     /// [`DriveError::Busy`] while a request, boundary or replay is pending;
     /// [`DriveError::Closed`] after Exit.
@@ -104,6 +115,11 @@ impl<H> Repl<H> {
         texts: &[(&str, &str)],
         out: &mut Outs,
     ) {
+        if texts.iter().any(|(name, _)| *name == "main") {
+            return out.write(
+                format!("{dir}: host file main.fipe conflicts with the program entry\n").as_bytes()
+            );
+        }
         let mut declarations = Declarations::new();
         let mut failed = false;
         for (name, text) in texts {

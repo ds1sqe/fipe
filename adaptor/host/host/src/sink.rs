@@ -115,8 +115,30 @@ impl Sink {
     }
 }
 
-/// A Fault located in its namespace's source; at offset zero when no
-/// source has that name.
+/// Locate a fault in its namespace's source.
+///
+/// Supply the entry first, then any host declarations, then file
+/// modules. File names are distinct from one another but may match
+/// the entry or a host declaration. The prelude supplies its own text.
+/// For omitted host declarations, use the standard host's text.
+/// Use empty text only when no source is available.
+///
+/// ```
+/// use fipe_base::token::Span;
+/// use fipe_embed::embed::run::Fault;
+/// use fipe_hir::hir::{Module, Tables};
+/// use fipe_value::value::Reason;
+/// let tables = Tables {
+///     namespaces: vec!["main".into(), "main".into()],
+///     modules: vec![Module { namespace: 1, label: "main".into(), lines: vec![] }],
+///     ..Tables::default()
+/// };
+/// let sources = [("main".into(), "use main".into()), ("main".into(), "\n(1).div 0".into())];
+/// let fault = Fault { namespace: 1, span: Span { start: 1, end: 10 },
+///                     reason: Reason::DivideByZero };
+/// assert_eq!(fipe_host::located(&fault, &tables, &sources),
+///            "fault in main at 2:1: division by zero");
+/// ```
 #[must_use]
 pub fn located(
     fault: &Fault,
@@ -127,12 +149,32 @@ pub fn located(
     let text = if Some(fault.namespace) == tables.prelude_namespace {
         decl::prelude_source()
     } else {
-        sources
-            .iter()
-            .map(|(name, text)| (name.as_str(), text.as_str()))
-            .chain(crate::sources().iter().copied())
-            .find(|(name, _)| name == namespace)
-            .map_or("", |(_, text)| text)
+        // Entry and host names are distinct, as are file names. Files
+        // follow the entry and any supplied host declarations, so only
+        // the last match can be the file when two sources share a name.
+        let mut supplied = sources.iter().filter(|(name, _)| name == namespace);
+        if tables.is_file_namespace(fault.namespace) {
+            supplied.next_back().map_or("", |(_, text)| text)
+        } else {
+            let first = supplied.next();
+            // The std runner omits host declarations. A lone file
+            // with the host's name must not stand in for its source.
+            let file_only = supplied.next().is_none()
+                && tables
+                    .modules
+                    .iter()
+                    .any(|module| module.label == *namespace);
+            first
+                .filter(|_| !file_only)
+                .map(|(_, text)| text.as_str())
+                .or_else(|| {
+                    crate::sources()
+                        .iter()
+                        .find(|(name, _)| *name == namespace)
+                        .map(|(_, text)| *text)
+                })
+                .unwrap_or_default()
+        }
     };
     let (line, column) = Source::new(text).line_col(fault.span.start);
     format!(
@@ -154,3 +196,7 @@ fn host_error<'r>(record: &'r Record, tables: &Tables) -> Option<&'r str> {
         _ => None,
     }
 }
+
+#[cfg(test)]
+#[path = "sink_tests.rs"]
+mod tests;

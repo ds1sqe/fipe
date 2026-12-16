@@ -740,6 +740,9 @@ fn load_host(
                 .and_then(|stem| stem.to_str())
                 .unwrap_or_default()
                 .to_string();
+            if stem == "main" {
+                return Err("launch: host file main.fipe conflicts with the program entry".into());
+            }
             let text = read(&path)?;
             modules.push((stem, path, text));
         }

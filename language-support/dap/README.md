@@ -65,9 +65,12 @@ fragment for a refusal that may come from a used module or the prelude.
   replay uses the source profile's declarations, so `env.*` calls are answered
   from the trace's record. `host` together with `hostProfile` fails the
   launch.
-- `host`: Legacy only. A directory of host declaration files; `commands.fipe` is the
-  command namespace, every other `*.fipe` a host module by its stem.
-  Without one, the std host's own declarations (`adaptor/host/host/decl`).
+- `host` selects a directory of host declarations for Legacy launches.
+  `commands.fipe` supplies the command namespace. Other `*.fipe` files
+  supply host modules named by their stems. A host module named `main`
+  causes launch to fail with `host file main.fipe conflicts with the program entry`.
+  A file module named `main` remains valid. Without `host`, the adapter uses
+  the std host's declarations (`adaptor/host/host/decl`).
 - `trace`: a trace fixture of the crate's conformance host
   (`tests/fixtures/traces/*.txt`, its format in
   `tests/fixtures/traces/README.md`). The replay host answers the Nth host

@@ -71,7 +71,7 @@ fn lowering_rows() {
         entry,
         [
             // Header, base and shared node count
-            3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
             // Path length, Payload(7), Element
             2, 3, 7, 4,
         ]
@@ -197,7 +197,7 @@ fn frozen_tables_with_host_fields() {
         entry,
         [
             // Entry header and shared node count
-            3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
             0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
             0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 3, 2, 0, 0, 1, 102,
             0, 1, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0,
@@ -463,7 +463,7 @@ fn projection_tags() {
         entry,
         [
             // Header, base and shared node count
-            3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
             // Path length, CaseField(0, 0), Field(0), Part(0)
             3, 0, 0, 0, 1, 0, 2, 0,
         ]
@@ -490,7 +490,7 @@ fn implementation_tags() {
         entry,
         [
             // Header, base and shared node count
-            3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
             // Target count, Definition(0, []), Derived(Eq, Unit), Field(0)
             3, 0, 0, 0, 1, 0, 1, 0, 2, 0,
         ]

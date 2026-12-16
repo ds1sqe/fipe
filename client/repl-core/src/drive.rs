@@ -557,8 +557,9 @@ impl<H> Repl<H> {
                 }
                 Err(fault) => {
                     let reason = render::fault(&fault.reason, tables);
-                    let namespace = &tables.namespaces[fault.namespace];
-                    if let Some((path, source)) = self.source_of(namespace) {
+                    if let Some((path, source)) =
+                        self.fault_source(tables, fault.namespace)
+                    {
                         let prefix = format!("fault at {path}:");
                         located(&prefix, source, fault.span, &reason, out);
                     } else {

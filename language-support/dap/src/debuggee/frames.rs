@@ -28,17 +28,17 @@ impl Debuggee {
     }
 
     /// The body frames, innermost first, as stack frames; on a Fault the
-    /// one frame where it happened.
+    /// one frame where it happened. See the example on [`Self::located`].
     #[must_use]
     pub fn stack(&self) -> Vec<Json> {
         let view = self.view();
         let tables = view.tables();
         if let Phase::Faulted(fault) = &self.phase {
             let name = &tables.namespaces[fault.namespace];
-            let (line, column) = self.files.position(name, fault.span.start);
+            let (line, column, path) = self.files.fault_site(tables, fault);
             return vec![json!({
                 "id": 0, "name": "fault", "line": line, "column": column,
-                "source": self.source(name),
+                "source": source(name, path),
             })];
         }
         let bodies: Vec<_> = self.body_frames();
@@ -65,7 +65,7 @@ impl Debuggee {
                     "name": self.frame_name(body.node, tables),
                     "line": line,
                     "column": column,
-                    "source": self.source(&name),
+                    "source": source(&name, self.files.get(&name).and_then(|file| file.path.as_deref())),
                 })
             })
             .collect()
@@ -151,14 +151,11 @@ impl Debuggee {
             format!("{name} (init)")
         }
     }
+}
 
-    fn source(&self, name: &str) -> Json {
-        self.files
-            .get(name)
-            .and_then(|file| file.path.as_ref())
-            .map_or_else(
-                || json!({ "name": name }),
-                |path| json!({ "name": name, "path": path }),
-            )
-    }
+fn source(name: &str, path: Option<&std::path::Path>) -> Json {
+    path.map_or_else(
+        || json!({ "name": name }),
+        |path| json!({ "name": name, "path": path }),
+    )
 }

@@ -90,3 +90,35 @@ fn repl_read_error_closes_before_retaining_exit_two() {
     assert_eq!(stderr, "");
     assert!(stdout.ends_with("cannot read standard input\n"), "{stdout}");
 }
+
+fn file_fault(name: &str) {
+    let dir = scratch(name);
+    let file = dir.join(format!("{name}.fipe"));
+    let row = "pub boom: Integer -> Integer = n => fault \"bad\"";
+    fs::write(&file, format!("\n\n\n\n\n{row}\n")).unwrap();
+    let input = format!("use {name} as m\nm.boom 3\n\n:q\n");
+    let (stdout, stderr, code) =
+        shown(&fipe(&dir, &["repl"], input.as_bytes()));
+    assert_eq!(code, 0);
+    assert_eq!(stderr, "");
+    let expected = format!(
+        "fault at {name}.fipe:6:37: bad\n{row}\n{:36}^^^^^^^^^^^\n",
+        ""
+    );
+    assert!(stdout.contains(&expected), "{stdout}");
+}
+
+#[test]
+fn file_fault_in_main() {
+    file_fault("main");
+}
+
+#[test]
+fn file_fault_in_commands() {
+    file_fault("commands");
+}
+
+#[test]
+fn file_fault_in_prelude() {
+    file_fault("prelude");
+}

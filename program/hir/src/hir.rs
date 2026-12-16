@@ -119,6 +119,26 @@ pub struct Tables {
     pub prepared: BTreeMap<usize, Constant>,
 }
 
+impl Tables {
+    /// Whether this namespace belongs to a file module. A display name
+    /// alone cannot distinguish a file from the entry or a declaration.
+    ///
+    /// ```
+    /// use fipe_hir::hir::{Module, Tables};
+    /// let tables = Tables {
+    ///     namespaces: vec!["main".into(), "main".into()],
+    ///     modules: vec![Module { namespace: 1, label: "main".into(), lines: vec![] }],
+    ///     ..Tables::default()
+    /// };
+    /// assert!(!tables.is_file_namespace(0));
+    /// assert!(tables.is_file_namespace(1));
+    /// ```
+    #[must_use]
+    pub fn is_file_namespace(&self, index: usize) -> bool {
+        self.modules.iter().any(|module| module.namespace == index)
+    }
+}
+
 /// Original source use evidence; it never changes hidden-driven evaluation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[doc(hidden)]
@@ -324,6 +344,15 @@ pub struct Declaration {
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Module {
+    /// The file's namespace index distinguishes it from an entry or
+    /// host declaration with the same label.
+    ///
+    /// ```
+    /// use fipe_hir::hir::Module;
+    /// let file = Module { namespace: 1, label: "main".into(), lines: vec![] };
+    /// assert_eq!(file.namespace, 1);
+    /// ```
+    pub namespace: usize,
     pub label: String,
     pub lines: Vec<usize>,
 }

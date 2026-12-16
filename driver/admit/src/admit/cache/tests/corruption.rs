@@ -35,10 +35,15 @@ fn corrupt_stale_and_swapped_entries_check_cold() {
     // Header: magic 8, format 8, kind 1, build 32, key 32, base count 1,
     // then 8 per base, payload length 8 and payload checksum 8.
     let header = |bases: usize| 82 + 8 * bases + 16;
-    let corruptions: [(&str, Corrupt, Miss); 10] = [
+    let corruptions: [(&str, Corrupt, Miss); 11] = [
         ("empty", |bytes, _| bytes.clear(), Miss::Header),
         ("cut header", |bytes, _| bytes.truncate(40), Miss::Header),
         ("magic", |bytes, _| bytes[0] ^= 1, Miss::Header),
+        (
+            "format 3",
+            |bytes, _| bytes[8..16].copy_from_slice(&3_u64.to_le_bytes()),
+            Miss::Format,
+        ),
         ("format", |bytes, _| bytes[8] ^= 1, Miss::Format),
         ("kind", |bytes, _| bytes[16] ^= 7, Miss::Kind),
         ("build", |bytes, _| bytes[17] ^= 1, Miss::Build),

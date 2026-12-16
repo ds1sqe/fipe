@@ -230,6 +230,7 @@ impl Copier {
         for module in &original.modules {
             self.meter.nodes(1)?;
             snapshot.0.modules.push(hir::Module {
+                namespace: module.namespace,
                 label: self.text(&module.label)?,
                 lines: self.scalars(&module.lines)?,
             });

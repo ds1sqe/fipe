@@ -344,7 +344,9 @@ impl Index {
                 let hir::Kind::Block(lines) = kind else {
                     unreachable!("module sequence")
                 };
+                let namespace = self.namespace(&source.home);
                 self.store.push_module(hir::Module {
+                    namespace,
                     label: label.clone(),
                     lines,
                 });

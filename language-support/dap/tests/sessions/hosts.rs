@@ -307,3 +307,25 @@ fn host_errors_count_all_declarations_and_name_the_first_error() {
         std::fs::remove_file(path).unwrap();
     }
 }
+
+#[test]
+fn a_host_module_named_main_is_refused_before_launch() {
+    let dir = scratch("host-main");
+    let program = dir.join("owner.fipe");
+    let host = dir.join("host");
+    std::fs::create_dir(&host).unwrap();
+    std::fs::write(&program, "use main as h\nh.boom 3\n").unwrap();
+    std::fs::write(
+        host.join("main.fipe"),
+        "pub boom: Integer -> Integer = n => fault \"in host\"\n",
+    )
+    .unwrap();
+    let (response, events) =
+        refused_launch(json!({ "program": program, "host": host }));
+    assert_eq!(response["success"], false);
+    assert_eq!(
+        response["message"],
+        "launch: host file main.fipe conflicts with the program entry"
+    );
+    assert!(events.is_empty(), "{events:?}");
+}
