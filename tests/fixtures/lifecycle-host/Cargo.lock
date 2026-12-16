@@ -56,7 +56,6 @@ dependencies = [
  "fipe-base",
  "fipe-check",
  "fipe-semantic",
- "fipe-value",
 ]
 
 [[package]]
