@@ -198,6 +198,15 @@ pub mod typ;
 /// ```
 pub mod dcl;
 
+/// Admission diagnostics.
+///
+/// ```
+/// use fipe_base::error::adm;
+/// assert_eq!(adm::ALL[0], &adm::INVALID_STATE);
+/// assert!(adm::ALL.is_sorted_by_key(|entry| entry.id));
+/// ```
+pub mod adm;
+
 /// All families, each in id order.
 ///
 /// ```
@@ -215,6 +224,7 @@ pub const fn families() -> &'static [&'static [&'static Entry]] {
         res::ALL,
         typ::ALL,
         dcl::ALL,
+        adm::ALL,
     ]
 }
 

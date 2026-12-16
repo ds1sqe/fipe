@@ -16,6 +16,7 @@ limits frame
 limits resolve
 limits typed
 limits types
+meter error
 meter token
 resolve decl
 token error

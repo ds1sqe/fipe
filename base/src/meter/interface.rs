@@ -1,3 +1,6 @@
+#![deny(clippy::wildcard_enum_match_arm)]
+
+use crate::error::{adm, Entry, Kind};
 use crate::token::Span;
 use alloc::rc::Rc;
 
@@ -37,6 +40,41 @@ pub enum Error {
     IncompatibleInterface { required: usize },
     InvalidMember { required: usize },
     LimitExceeded { bound: Bound },
+}
+
+impl Error {
+    /// The catalogue entry for this error.
+    ///
+    /// ```
+    /// use fipe_base::meter::interface::Error;
+    /// let error = Error::InvalidMember { required: 3 };
+    /// assert_eq!(error.entry().code, "admission.invalid-member");
+    /// ```
+    #[must_use]
+    pub const fn entry(&self) -> &'static Entry {
+        match self {
+            Self::InvalidContract { .. } => &adm::INVALID_DECLARATION,
+            Self::MissingMember { .. } => &adm::MISSING_DECLARATION,
+            Self::IncompatibleInterface { .. } => {
+                &adm::INCOMPATIBLE_DECLARATION
+            }
+            Self::InvalidMember { .. } => &adm::INVALID_MEMBER,
+            Self::LimitExceeded { .. } => &adm::DECLARATION_LIMIT,
+        }
+    }
+
+    /// The diagnostic kind of this error.
+    ///
+    /// ```
+    /// use fipe_base::meter::interface::Error;
+    /// use fipe_base::error::Kind;
+    /// let error = Error::InvalidMember { required: 3 };
+    /// assert_eq!(error.kind(), Kind::Usage);
+    /// ```
+    #[must_use]
+    pub const fn kind(&self) -> Kind {
+        self.entry().kind
+    }
 }
 
 /// Tracks the cost of checking declarations, optionally against a shared run quota.

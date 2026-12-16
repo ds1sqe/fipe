@@ -1,4 +1,7 @@
+#![deny(clippy::wildcard_enum_match_arm)]
+
 use super::{Locator, RunError, RunLimits, RunMeter};
+use crate::error::{adm, Entry, Kind};
 use alloc::{rc::Rc, string::String, vec::Vec};
 
 /// Independent logical transfer quotas. These confer no execution authority
@@ -111,6 +114,39 @@ pub enum TransferError {
     /// An independent transfer quota was exceeded before the refused work.
     LimitExceeded { bound: TransferBound, at: Locator },
 }
+
+impl TransferError {
+    /// The catalogue entry for this error.
+    ///
+    /// ```
+    /// use fipe_base::meter::transfer::TransferError;
+    /// let error = TransferError::Run(fipe_base::meter::RunError::InvalidCall);
+    /// assert_eq!(error.entry().code, "admission.invalid-call");
+    /// ```
+    #[must_use]
+    pub const fn entry(&self) -> &'static Entry {
+        match self {
+            Self::Run(inner) => inner.entry(),
+            Self::InvalidPacket { .. } => &adm::INVALID_PACKET,
+            Self::Affinity { .. } => &adm::AFFINITY,
+            Self::LimitExceeded { .. } => &adm::TRANSFER_LIMIT,
+        }
+    }
+
+    /// The diagnostic kind of this error.
+    ///
+    /// ```
+    /// use fipe_base::meter::transfer::TransferError;
+    /// use fipe_base::error::Kind;
+    /// let error = TransferError::Run(fipe_base::meter::RunError::InvalidCall);
+    /// assert_eq!(error.kind(), Kind::Usage);
+    /// ```
+    #[must_use]
+    pub const fn kind(&self) -> Kind {
+        self.entry().kind
+    }
+}
+
 impl From<RunError> for TransferError {
     fn from(error: RunError) -> Self {
         Self::Run(error)
