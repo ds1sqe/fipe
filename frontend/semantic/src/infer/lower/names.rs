@@ -304,10 +304,7 @@ impl<'a> Infer<'a> {
             {
                 self.error(
                     span,
-                    super::Reason::ClaimBlock {
-                        claim: ty.clone(),
-                        problem: String::from("has too many type arguments"),
-                    },
+                    super::Reason::TooManyTypeArguments { ty: ty.clone() },
                 );
             }
         }

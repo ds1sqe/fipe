@@ -254,6 +254,26 @@ impl Infer<'_> {
         (span, other): (Span, Span),
         value: Option<(crate::ast::ExprId, Type)>,
     ) {
+        self.compare_member_type(expected, actual, (span, other), value, false);
+    }
+
+    pub(in super::super) fn check_declared_member_type(
+        &mut self,
+        expected: &Type,
+        actual: &Type,
+        span: Span,
+    ) {
+        self.compare_member_type(expected, actual, (span, span), None, true);
+    }
+
+    fn compare_member_type(
+        &mut self,
+        expected: &Type,
+        actual: &Type,
+        (span, other): (Span, Span),
+        value: Option<(crate::ast::ExprId, Type)>,
+        declaration: bool,
+    ) {
         let expected = self.apply(expected);
         let actual = self.apply(actual);
         let errors = self.state.errors.len();
@@ -278,6 +298,16 @@ impl Infer<'_> {
             &actual,
         ) {
             Some(true) => return,
+            Some(false) if declaration => alloc::format!(
+                "member type {} does not meet the limits of {}",
+                actual.beside(&expected),
+                expected.beside(&actual)
+            ),
+            None if declaration => alloc::format!(
+                "cannot prove that member type {} meets the limits of {}",
+                actual.beside(&expected),
+                expected.beside(&actual)
+            ),
             Some(false) => alloc::format!("refuted entry against {expected}"),
             None => {
                 alloc::format!("unproved function entry against {expected}")

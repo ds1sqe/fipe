@@ -5,7 +5,7 @@ use crate::{
     diagnostics::located,
     host_path,
     protocol::{DriveError, Out, RequestId},
-    render, Outs, Parts, Repl, Reset, Wait,
+    Outs, Parts, Repl, Reset, Wait,
 };
 use alloc::{
     boxed::Box,
@@ -114,10 +114,14 @@ impl<H> Repl<H> {
             };
             if let Err(errors) = result {
                 failed = true;
-                let path = format!("{}:", host_path(dir, name));
-                for decl::Error { span, reason } in errors {
-                    let reason = render::declaration(&reason, text);
-                    located(&path, text, span, &reason, out);
+                let path = format!("{}:", decl::visible(&host_path(dir, name)));
+                for error in errors {
+                    let (site, message) = error.diagnostic(text);
+                    if let Some(span) = site {
+                        located(&path, text, span, &message, out);
+                    } else {
+                        out.write(format!("{path} {message}\n").as_bytes());
+                    }
                 }
             }
         }

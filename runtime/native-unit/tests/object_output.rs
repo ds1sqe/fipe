@@ -71,3 +71,19 @@ fn full_device_reports_original_object_error() {
         format!("fipe-native: /dev/full: {expected}\n")
     );
 }
+
+#[test]
+fn host_declarations_print_one_line_per_error() {
+    use fipe_native::codec::{Envelope, SourceProfile};
+    let host = vec![("fs".to_owned(), "x = 1\nx = 2\nx = 3".to_owned())];
+    let expected = "fs:2:1: error[DCL008] decl.duplicate: already declared: first declared at 1:1\n\
+                    fs:3:1: error[DCL008] decl.duplicate: already declared: first declared at 1:1";
+    assert_eq!(
+        Unit::new("1", host.clone(), vec![]).err().unwrap(),
+        expected
+    );
+    let (mut envelope, _) =
+        Envelope::new_checked(SourceProfile::None, "1", vec![]).unwrap();
+    envelope.declarations = host;
+    assert_eq!(envelope.compile_checked().err().unwrap(), expected);
+}

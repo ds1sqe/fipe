@@ -239,16 +239,7 @@ impl Envelope {
 
     fn declarations(&self) -> Result<Declarations, String> {
         distinct_sources(&self.declarations, &self.files)?;
-        let mut declarations = Declarations::new();
-        for (name, text) in &self.declarations {
-            let declared = if name == "commands" {
-                declarations.commands(text)
-            } else {
-                declarations.module(name, text)
-            };
-            declared.map_err(|errors| format!("{name}: {errors:?}"))?;
-        }
-        Ok(declarations)
+        self.check_sources().declarations()
     }
 
     fn dependencies(&self) -> Vec<Vec<&str>> {

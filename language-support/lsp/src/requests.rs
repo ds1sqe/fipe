@@ -12,8 +12,8 @@ use lsp_types::{
 use serde_json::{json, Value};
 
 use super::{
-    format, initialize_interfaces, invalid, loader, position, publish, uri,
-    Answer, Encoding, Host, Interface, InterfaceError, Phase, ReloadError,
+    decl, format, initialize_interfaces, invalid, loader, position, publish,
+    uri, Answer, Encoding, Host, Interface, InterfaceError, Phase, ReloadError,
     ReloadFailure, SelectedInterface, Server,
 };
 use crate::loader::InterfaceProblem;
@@ -139,7 +139,8 @@ impl Server {
                     "host {}: {}",
                     host_dir.as_deref().map_or_else(
                         || String::from("<prelude>"),
-                        |path| path.display().to_string()
+                        |path| decl::visible(&path.to_string_lossy())
+                            .into_owned()
                     ),
                     base.errors.join("; ")
                 ),
@@ -157,8 +158,8 @@ impl Server {
                             -32602,
                             format!(
                                 "interface {} ({}): cannot resolve: {error}",
-                                input.module,
-                                input.path.display()
+                                decl::visible(&input.module),
+                                decl::visible(&input.path.to_string_lossy())
                             ),
                         )
                     })?;
@@ -324,21 +325,30 @@ impl Server {
                     reason: InterfaceProblem::Declarations { text, errors },
                 }) => errors
                     .iter()
-                    .map(|error| Diagnostic {
-                        range: position::range(
-                            text,
-                            (error.span.start, error.span.end),
-                            self.encoding,
-                        ),
-                        severity: Some(DiagnosticSeverity::ERROR),
-                        source: Some(String::from("fipe")),
-                        message: format!(
-                            "interface {} ({}): {}",
-                            input.module,
-                            input.path.display(),
-                            error.reason
-                        ),
-                        ..Diagnostic::default()
+                    .map(|error| {
+                        let (site, message) = error.diagnostic(text);
+                        let entry = error.reason.entry();
+                        Diagnostic {
+                            range: site.map_or_else(Default::default, |span| {
+                                position::range(
+                                    text,
+                                    (span.start, span.end),
+                                    self.encoding,
+                                )
+                            }),
+                            code: Some(lsp_types::NumberOrString::String(
+                                entry.code.into(),
+                            )),
+                            data: Some(json!({ "id": entry.id })),
+                            severity: Some(DiagnosticSeverity::ERROR),
+                            source: Some(String::from("fipe")),
+                            message: format!(
+                                "interface {} ({}): {message}",
+                                decl::visible(&input.module),
+                                decl::visible(&input.path.to_string_lossy())
+                            ),
+                            ..Diagnostic::default()
+                        }
                     })
                     .collect(),
                 _ => vec![Diagnostic {

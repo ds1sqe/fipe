@@ -371,6 +371,7 @@ impl<'a> Infer<'a> {
             groups: Vec::new(),
             self_type: None,
             declared_home: None,
+            declared_claim: None,
             checked_file_scope: None,
             caller_this: match home {
                 Origin::Prelude | Origin::Commands | Origin::Host(_) => true,

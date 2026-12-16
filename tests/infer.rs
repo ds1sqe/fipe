@@ -71,6 +71,7 @@ const fn kind(reason: &Reason) -> &'static str {
         Reason::NothingPayload => "NothingPayload",
         Reason::OutcomeText { .. } => "OutcomeText",
         Reason::UnknownFamily => "UnknownFamily",
+        Reason::TooManyTypeArguments { .. } => "TooManyTypeArguments",
         Reason::ClaimBlock { .. } => "ClaimBlock",
         Reason::MissingClaim { .. } => "MissingClaim",
         Reason::MissingMember { .. } => "MissingMember",

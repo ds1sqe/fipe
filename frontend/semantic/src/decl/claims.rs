@@ -141,11 +141,9 @@ impl<E, F: FnMut(u64) -> Result<(), E>> Work<'_, F> {
         self.check_supplied(members, &required, item.span, errors)?;
         self.charge(required.len() as u64)?;
         for name in &required {
-            let count =
-                self.member_count(module, *target, *claim, name, others)?;
-            if count > 1 {
-                self.error(errors, item.span, "member supplied twice")?;
-            } else if count == 0
+            let count = self
+                .member_count(module, *target, *claim, name, others, errors)?;
+            if count == 0
                 && !(shaped
                     && self.derived_member(module, *claim, name, others)?)
             {
@@ -176,14 +174,18 @@ impl<E, F: FnMut(u64) -> Result<(), E>> Work<'_, F> {
                 )?;
                 continue;
             };
+            let site = name.span;
             let name = self.text(name.segments.last().unwrap())?;
             self.charge(required.len() as u64)?;
-            if !required.contains(&name) {
-                self.error(errors, span, "member not asked by the claim")?;
-            }
+            let asked = required.contains(&name);
             self.charge(supplied.len() as u64)?;
-            if supplied.contains(&name) {
-                self.error(errors, span, "member supplied twice")?;
+            if !asked {
+                let detail = if supplied.contains(&name) {
+                    " supplied twice"
+                } else {
+                    " not asked by the claim"
+                };
+                self.member_error(errors, site, &name, detail)?;
             }
             self.charge(1)?;
             supplied.push(name);
@@ -279,6 +281,20 @@ impl<E, F: FnMut(u64) -> Result<(), E>> Work<'_, F> {
         }
         Ok(())
     }
+    fn member_error(
+        &mut self,
+        errors: &mut Vec<Error>,
+        span: Span,
+        name: &str,
+        detail: &str,
+    ) -> Result<(), E> {
+        let mut problem = self.text("member `")?;
+        self.append(&mut problem, name)?;
+        self.append(&mut problem, "`")?;
+        self.append(&mut problem, detail)?;
+        self.error(errors, span, &problem)
+    }
+
     fn member_count(
         &mut self,
         module: &Module,
@@ -286,6 +302,7 @@ impl<E, F: FnMut(u64) -> Result<(), E>> Work<'_, F> {
         claim: TypeId,
         name: &str,
         others: &[(&str, &Module)],
+        errors: &mut Vec<Error>,
     ) -> Result<usize, E> {
         let context = self.owner(module, target)?;
         let wanted = self.contextual_key(module, claim, &context.names)?;
@@ -327,10 +344,23 @@ impl<E, F: FnMut(u64) -> Result<(), E>> Work<'_, F> {
             )? {
                 self.charge(members.len() as u64)?;
                 for member in members {
-                    if matches!(member, ImplMember::Named { name: n, .. } if n.segments.last().is_some_and(|n| n == name))
-                    {
-                        count += 1;
+                    let ImplMember::Named { name: n, .. } = member else {
+                        continue;
+                    };
+                    if n.segments.last().is_none_or(|n| n != name) {
+                        continue;
                     }
+                    // Each block visits the related claims. Report a repeat
+                    // only on the visit to the block containing that repeat.
+                    if count > 0 && *other == claim {
+                        self.member_error(
+                            errors,
+                            n.span,
+                            name,
+                            " supplied twice",
+                        )?;
+                    }
+                    count += 1;
                 }
             }
         }

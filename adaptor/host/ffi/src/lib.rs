@@ -29,7 +29,23 @@ use std::{ffi::c_void, fmt, marker::PhantomData, rc::Rc};
 #[derive(Debug)]
 pub enum Error {
     Contract(&'static str),
-    Declarations(Vec<decl::Error>),
+    /// The provider source and the errors in it.
+    ///
+    /// ```
+    /// use fipe_ffi::Error;
+    /// use fipe_semantic::decl::Declarations;
+    /// let source = "x = 1\nx = 2";
+    /// let errors = Declarations::new().module("demo", source).unwrap_err();
+    /// let error = Error::Declarations {
+    ///     module: "demo".into(), source: source.into(), errors,
+    /// };
+    /// assert_eq!(error.to_string(), "invalid provider declarations: demo:2:1: error[DCL008] decl.duplicate: already declared: first declared at 1:1");
+    /// ```
+    Declarations {
+        module: String,
+        source: String,
+        errors: Vec<decl::Error>,
+    },
     Host(String),
     /// A handler built by [`Provider::bind`] received a call with a
     /// different module, label or scalar tags. The handler refuses it
@@ -43,8 +59,16 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Contract(message) => f.write_str(message),
-            Self::Declarations(errors) => {
-                write!(f, "invalid provider declarations: {errors:?}")
+            Self::Declarations {
+                module,
+                source,
+                errors,
+            } => {
+                write!(
+                    f,
+                    "invalid provider declarations: {}",
+                    decl::diagnostics(module, source, errors)
+                )
             }
             Self::Host(message) => f.write_str(message),
             Self::Mismatch { member } => write!(
@@ -102,9 +126,13 @@ impl<'a> Provider<'a> {
         let module = unsafe { values::text(descriptor.module)? }.to_owned();
         let source =
             unsafe { values::text(descriptor.declarations)? }.to_owned();
-        Declarations::new()
-            .module(&module, &source)
-            .map_err(Error::Declarations)?;
+        if let Err(errors) = Declarations::new().module(&module, &source) {
+            return Err(Error::Declarations {
+                module,
+                source,
+                errors,
+            });
+        }
         Ok(Self {
             descriptor,
             module,
@@ -128,7 +156,11 @@ impl<'a> Provider<'a> {
         }
         declarations
             .module(&self.module, &self.source)
-            .map_err(Error::Declarations)
+            .map_err(|errors| Error::Declarations {
+                module: self.module.clone(),
+                source: self.source.clone(),
+                errors,
+            })
     }
 
     #[must_use]

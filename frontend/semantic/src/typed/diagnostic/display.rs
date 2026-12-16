@@ -3,6 +3,8 @@
 //! source: a `Duplicate` says what is duplicated, not where the first
 //! one stands.
 
+#![deny(clippy::wildcard_enum_match_arm)]
+
 use super::Reason;
 use crate::{decl, resolve, types::Type};
 use alloc::{
@@ -111,7 +113,7 @@ impl fmt::Display for decl::Reason {
             }
             Self::Spots { problem } => problem.fmt(f),
             Self::UnknownDocSpot { name } => {
-                write!(f, "doc names unknown spot `{name}`")
+                write!(f, "doc cannot identify a spot from `{name}`")
             }
             Self::ResourceForm => f.write_str("a resource type must be an opaque host declaration without base, members or limits"),
             Self::NotDeclaration => {
@@ -130,13 +132,11 @@ impl fmt::Display for decl::Reason {
 
 /// Whether a type's meaning is `Integer`, through its limits.
 fn integer_meaning(ty: &Type) -> bool {
-    match ty {
-        Type::Limited { meaning, .. } => integer_meaning(meaning),
-        Type::Named { name, .. } => {
-            name.origin == resolve::Origin::Prelude && name.name == "Integer"
-        }
-        _ => false,
+    if let Type::Limited { meaning, .. } = ty {
+        return integer_meaning(meaning);
     }
+    matches!(ty, Type::Named { name, .. }
+        if name.origin == resolve::Origin::Prelude && name.name == "Integer")
 }
 
 /// Whether a type is a variable, so nothing names its meaning yet.
@@ -221,6 +221,9 @@ impl fmt::Display for Reason {
             ),
             // Claims, member and field access, and constructor
             // availability.
+            Self::TooManyTypeArguments { ty } => {
+                write!(f, "{ty} has too many type arguments")
+            }
             Self::ClaimBlock { claim, problem } => {
                 claim_block(f, claim, problem)
             }

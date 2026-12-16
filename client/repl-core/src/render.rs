@@ -7,7 +7,7 @@ use alloc::{
 use core::fmt::Write as _;
 use fipe_base::token::{Source, Span};
 use fipe_hir::hir;
-use fipe_semantic::{decl, resolve, typed};
+use fipe_semantic::{resolve, typed};
 use fipe_value::value::{structural, Reason, Value};
 
 /// A value in the language's spelling (`6`, `Just 2`, `[1, 2]`, `"a"`,
@@ -40,17 +40,6 @@ impl Context<'_> {
             let (line, col) = Source::new(self.line).line_col(at);
             format!("{line}:{col}")
         }
-    }
-}
-
-/// A host declaration file's reason; `text` is that file.
-pub fn declaration(reason: &decl::Reason, text: &str) -> String {
-    match reason {
-        decl::Reason::Duplicate { first } => {
-            let (line, col) = Source::new(text).line_col(first.start);
-            format!("{reason}: first declared at {line}:{col}")
-        }
-        other => other.to_string(),
     }
 }
 

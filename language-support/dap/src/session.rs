@@ -21,7 +21,11 @@ use fipe_host::{Environment, SourceProfile, TimeGroups};
 use fipe_host_runner::{Graph, PrepareProfile};
 use fipe_lex::lex::lex;
 use fipe_parse::parse::parse_partial;
-use fipe_semantic::{decl::Declarations, resolve, resolve::Origin};
+use fipe_semantic::{
+    decl::{self, Declarations},
+    resolve,
+    resolve::Origin,
+};
 use serde_json::{json, Value};
 use std::{
     fs,
@@ -704,6 +708,20 @@ fn read(path: &Path) -> Result<String, String> {
         .map_err(|error| format!("{}: {error}", path.display()))
 }
 
+fn declaration_errors(errors: &[decl::Error], text: &str) -> String {
+    let count = errors.len();
+    let Some(first) = errors.first() else {
+        return format!("{count} errors");
+    };
+    let (site, message) = first.diagnostic(text);
+    let at = site.map_or_else(String::new, |span| {
+        let (line, column) = Source::new(text).line_col(span.start);
+        format!(" at {line}:{column}")
+    });
+    let plural = if count == 1 { "" } else { "s" };
+    format!("{count} error{plural}, the first{at}: {message}")
+}
+
 fn load_host(
     dir: &Path,
     declarations: &mut Declarations,
@@ -730,14 +748,18 @@ fn load_host(
     modules.sort();
     for (stem, path, text) in modules {
         declarations.module(&stem, &text).map_err(|errors| {
-            format!("host module {stem}: {} errors", errors.len())
+            format!(
+                "host module {}: {}",
+                decl::visible(&stem),
+                declaration_errors(&errors, &text)
+            )
         })?;
         files.push_origin(Origin::Host(stem), Some(path.clone()), text);
     }
     if commands.exists() {
         let text = read(&commands)?;
         declarations.commands(&text).map_err(|errors| {
-            format!("host commands: {} errors", errors.len())
+            format!("host commands: {}", declaration_errors(&errors, &text))
         })?;
         files.push_origin(Origin::Commands, Some(commands), text);
     }

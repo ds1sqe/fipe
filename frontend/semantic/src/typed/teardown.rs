@@ -437,6 +437,7 @@ impl Teardown {
                 }
                 diagnostic::Reason::OutcomeText { family: ty }
                 | diagnostic::Reason::NoField { ty, .. }
+                | diagnostic::Reason::TooManyTypeArguments { ty }
                 | diagnostic::Reason::ClaimBlock { claim: ty, .. }
                 | diagnostic::Reason::MissingMember { ty, .. }
                 | diagnostic::Reason::NotExact { ty }

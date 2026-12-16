@@ -288,3 +288,22 @@ fn a_relaunch_with_the_same_arguments_keeps_the_profile() {
         .collect();
     assert_eq!(values, ["value Ok [\"input.csv\"]\n"; 2]);
 }
+
+#[test]
+fn host_errors_count_all_declarations_and_name_the_first_error() {
+    let dir = scratch("host-errors");
+    let program = dir.join("main.fipe");
+    std::fs::write(&program, "1").unwrap();
+    let host = dir.join("host");
+    std::fs::create_dir(&host).unwrap();
+    for (name, label) in
+        [("fs", "host module fs"), ("commands", "host commands")]
+    {
+        let path = host.join(format!("{name}.fipe"));
+        std::fs::write(&path, "x = 1\nx = 2\nx = 3").unwrap();
+        let (response, _) =
+            refused_launch(json!({"program": program, "host": host}));
+        assert_eq!(response["message"], format!("{label}: 2 errors, the first at 2:1: error[DCL008] decl.duplicate: already declared: first declared at 1:1"));
+        std::fs::remove_file(path).unwrap();
+    }
+}

@@ -364,3 +364,20 @@ fn reloaded_exports_and_docs_reach_completion_without_interface_script_features(
         .contains("interface"));
     assert_eq!(diagnostics_before(&replies, 5, &path), &json!([]));
 }
+
+#[test]
+fn duplicate_declaration_reports_the_entry_on_reload() {
+    let dir = directory("duplicate-declaration");
+    let path = dir.join("api.fipi");
+    fs::write(&path, "x = 1").unwrap();
+    let replies = run(&[
+        initialize(0, &json!({"interfaces":[{"module":"api","path":path}]})),
+        open(&path, "x = 1\nx = 2"),
+        at(1, "textDocument/hover", &path, 0, 0),
+    ]);
+    let error = &diagnostics_before(&replies, 1, &path)[0];
+    assert_eq!(error["code"], "decl.duplicate");
+    assert_eq!(error["data"]["id"], "DCL008");
+    assert_eq!(error["range"]["start"], json!({"line":1,"character":0}));
+    assert_eq!(error["message"], format!("interface api ({}): error[DCL008] decl.duplicate: already declared: first declared at 1:1", path.display()));
+}

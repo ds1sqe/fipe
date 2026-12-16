@@ -192,6 +192,31 @@ impl<'a> Infer<'a> {
         id: TypeId,
         vars: &mut Vars,
     ) -> Type {
+        let before = self.state.errors.len();
+        let ty = self.lower_type(scope, id, vars);
+        if self.state.errors.len() > before {
+            if let Scope::Declared { module, origin } = scope {
+                if !core::ptr::eq(*module, self.module) {
+                    if let Some(claim) = &mut self.declared_claim {
+                        claim.record(
+                            module,
+                            origin,
+                            before,
+                            &self.state.errors[before..],
+                        );
+                    }
+                }
+            }
+        }
+        ty
+    }
+
+    fn lower_type(
+        &mut self,
+        scope: &Scope<'a>,
+        id: TypeId,
+        vars: &mut Vars,
+    ) -> Type {
         let module = scope.module(self.module);
         let Some(node) = module.ty(id) else {
             return self.fresh();

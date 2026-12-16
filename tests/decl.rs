@@ -367,7 +367,8 @@ fn declared_constructor_collisions_identify_both_owners_and_spans() {
         assert_eq!((first.start, first.end), (first_start, first_start + "Released".len()));
         assert_eq!((error.span.start, error.span.end), (second_start, second_start + "Released".len()));
         assert!(first.start < error.span.start);
-        assert_eq!(error.reason.to_string(), format!("constructor `Released` is declared by both type `{first_type}` and type `{second_type}`"));
+        let (line, column) = Source::new(&text).line_col(first.start);
+        assert_eq!(error.diagnostic(&text).1, format!("error[DCL009] decl.constructor-collision: constructor `Released` is declared by both type `{first_type}` and type `{second_type}`: first declared at {line}:{column}"));
     }
     for text in [
         "pub type First { Shared }\npub type Second { Shared }",
@@ -717,4 +718,40 @@ fn multiline_inline_examples_do_not_require_signature_spots() {
             .module("probe", &source.replace('\n', newline))
             .unwrap();
     }
+}
+
+#[test]
+fn too_many_arguments_can_belong_to_an_ordinary_type() {
+    let text = "type V<T>\nimpl V<T>: Zero { zero: String<Integer> }";
+    let errors = Declarations::new().module("fs", text).unwrap_err();
+    assert!(errors.iter().any(|error| {
+        error.diagnostic(text).1.ends_with(
+            "invalid claim block: String<Integer> has too many type arguments",
+        )
+    }));
+    let source = "x: String<Integer> = \"one\"\nx";
+    let module = fipe::parse::parse(fipe::lex::lex(source)).unwrap();
+    let errors = fipe::check::check(
+        &module,
+        &Declarations::new(),
+        &[],
+        fipe::check::Options::default(),
+    )
+    .unwrap_err();
+    assert_eq!(errors[0].diagnostic().2, "error[TYP010] type.claim-block: String<Integer> has too many type arguments");
+}
+
+#[test]
+fn a_claim_with_extra_arguments_keeps_the_type_use_code() {
+    let source =
+        "type V { n: Integer }\nimpl V: Zero<Integer> { zero = V 0 }\n1";
+    let module = fipe::parse::parse(fipe::lex::lex(source)).unwrap();
+    let errors = fipe::check::check(
+        &module,
+        &Declarations::new(),
+        &[],
+        fipe::check::Options::default(),
+    )
+    .unwrap_err();
+    assert_eq!(errors[0].diagnostic().2, "error[TYP010] type.claim-block: Zero<Integer> has too many type arguments");
 }

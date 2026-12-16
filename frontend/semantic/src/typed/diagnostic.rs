@@ -40,6 +40,19 @@ pub enum Reason {
         ty: Type,
         other: Span,
     },
+    /// The written name takes fewer arguments, whether it names a type
+    /// or a claim.
+    ///
+    /// ```
+    /// use fipe_semantic::{infer::Reason, resolve::Origin, types::Type};
+    /// let ty = Type::named(Origin::Prelude, "Zero", vec![Type::Unit]);
+    /// let reason = Reason::TooManyTypeArguments { ty };
+    /// assert_eq!(reason.entry().id, "TYP010");
+    /// assert_eq!(reason.to_string(), "Zero<()> has too many type arguments");
+    /// ```
+    TooManyTypeArguments {
+        ty: Type,
+    },
     ClaimBlock {
         claim: Type,
         problem: String,

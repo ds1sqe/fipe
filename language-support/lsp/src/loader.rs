@@ -48,13 +48,39 @@ pub enum InterfaceProblem {
     },
 }
 
+fn declaration_message(
+    error: &decl::Error,
+    text: &str,
+    path: Option<&Path>,
+) -> String {
+    let (site, message) = error.diagnostic(text);
+    let path = path.map(|p| decl::visible(&p.to_string_lossy()).into_owned());
+    let Some(span) = site else {
+        return match path {
+            Some(path) => format!("{path}: {message}"),
+            None => message,
+        };
+    };
+    let prefix = path.map_or_else(String::new, |path| format!("{path}:"));
+    let at = crate::position::position(
+        text,
+        span.start,
+        crate::position::Encoding::Utf8,
+    );
+    format!(
+        "{prefix}{}:{}: {message}",
+        u64::from(at.line) + 1,
+        u64::from(at.character) + 1
+    )
+}
+
 impl fmt::Display for InterfaceError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
             "interface {} ({}): ",
-            self.input.module,
-            self.input.path.display()
+            decl::visible(&self.input.module),
+            decl::visible(&self.input.path.to_string_lossy())
         )?;
         match &self.reason {
             InterfaceProblem::Invalid(reason) => f.write_str(reason),
@@ -69,18 +95,7 @@ impl fmt::Display for InterfaceError {
                     if index != 0 {
                         f.write_str("; ")?;
                     }
-                    let at = crate::position::position(
-                        text,
-                        error.span.start,
-                        crate::position::Encoding::Utf8,
-                    );
-                    write!(
-                        f,
-                        "{}:{}: {}",
-                        u64::from(at.line) + 1,
-                        u64::from(at.character) + 1,
-                        error.reason
-                    )?;
+                    f.write_str(&declaration_message(error, text, None))?;
                 }
                 Ok(())
             }
@@ -131,11 +146,14 @@ impl Host {
                     "expected an absolute .fipi filesystem path",
                 )));
             }
-            if decl::Declarations::new().module(&input.module, "").is_err() {
-                return Err(fail(InterfaceProblem::Invalid(
-                    "invalid or reserved module identity",
-                )));
-            }
+            decl::Declarations::new()
+                .module(&input.module, "")
+                .map_err(|errors| {
+                    fail(InterfaceProblem::Declarations {
+                        text: String::new(),
+                        errors,
+                    })
+                })?;
             let first = self
                 .sources
                 .iter()
@@ -246,17 +264,10 @@ pub fn host(dir: Option<&Path>) -> Host {
         };
         if let Err(errors) = loaded {
             for error in errors {
-                let at = crate::position::position(
+                host.errors.push(declaration_message(
+                    &error,
                     &text,
-                    error.span.start,
-                    crate::position::Encoding::Utf8,
-                );
-                host.errors.push(format!(
-                    "{}:{}:{}: {}",
-                    path.display(),
-                    u64::from(at.line) + 1,
-                    u64::from(at.character) + 1,
-                    error.reason
+                    Some(&path),
                 ));
             }
         }

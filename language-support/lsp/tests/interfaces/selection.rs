@@ -200,8 +200,15 @@ fn invalid_selection_stays_waiting_until_corrected_without_fallback() {
     let error = Host::default()
         .with_interfaces(&[input("foo", &syntax)])
         .unwrap_err();
-    assert!(error.to_string().contains(&syntax.display().to_string()));
-    assert!(error.to_string().contains("2:"), "{error}");
+    assert!(error
+        .to_string()
+        .contains(&format!("interface foo ({}): 2:14:", syntax.display())));
+    assert!(
+        error
+            .to_string()
+            .contains("2:14: error[SYN002] syntax.expected: expected a type"),
+        "{error}"
+    );
     let InterfaceProblem::Declarations { text, errors } = error.reason else {
         panic!("declaration error")
     };

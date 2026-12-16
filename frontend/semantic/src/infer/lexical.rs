@@ -254,6 +254,7 @@ impl Infer<'_> {
             groups: Vec::new(),
             self_type: None,
             declared_home: None,
+            declared_claim: None,
             checked_file_scope: self.checked_file_scope.clone(),
             caller_this: self.caller_this,
         };

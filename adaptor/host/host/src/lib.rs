@@ -25,7 +25,7 @@ use fipe_base::meter::interface::Limits;
 use fipe_embed::embed::Reply;
 use fipe_hir::hir;
 use fipe_host_contract::{declarations, offers::Offers, CheckedDeclarations};
-use fipe_semantic::decl::Declarations;
+use fipe_semantic::decl::{self, Declarations};
 use std::{
     cell::OnceCell,
     io::{self, Write},
@@ -121,7 +121,10 @@ fn parse_declarations(sources: &[(&str, &str)]) -> Declarations {
             declarations.module(name, text)
         };
         if let Err(errors) = loaded {
-            panic!("the std host's {name} declarations: {errors:?}");
+            panic!(
+                "the std host's declarations: {}",
+                decl::diagnostics(name, text, &errors)
+            );
         }
     }
     declarations

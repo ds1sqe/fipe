@@ -10,7 +10,7 @@ use fipe_host_contract::{
     offers::{Offer, Offers, Transport},
     CheckedDeclarations,
 };
-use fipe_semantic::decl::Declarations;
+use fipe_semantic::decl::{self, Declarations};
 use fipe_semantic::resolve;
 use fipe_value::value::resource::{ResourceStep, ResourceType};
 
@@ -185,23 +185,30 @@ pub(super) type WorkOffers = Offers<'static, (), Call>;
 
 pub(super) fn declarations(selection: &Selection<'_>) -> Declarations {
     let mut declarations = Declarations::new();
+    let mut load = |namespace: &str, text: &str| {
+        declarations
+            .module(namespace, text)
+            .unwrap_or_else(|errors| {
+                panic!("{}", decl::diagnostics(namespace, text, &errors))
+            });
+    };
     if selection.time.is_some() {
         for &(namespace, text) in declarations::time::DECLARATIONS {
-            declarations.module(namespace, text).unwrap();
+            load(namespace, text);
         }
     }
     if selection.io.is_some() {
         for &(namespace, text) in declarations::io::DECLARATIONS {
-            declarations.module(namespace, text).unwrap();
+            load(namespace, text);
         }
     }
     #[cfg(feature = "native-io")]
     if selection.work.is_some() {
-        declarations.module("app.work", native_io::API).unwrap();
+        load("app.work", native_io::API);
     }
     #[cfg(feature = "data")]
     if selection.data.is_some() {
-        declarations.module("app.data", crate::data::API).unwrap();
+        load("app.data", crate::data::API);
     }
     declarations
 }

@@ -417,22 +417,13 @@ impl Unit {
             .filter(|((name, _), _)| name == "main")
             .ok_or("missing program entry")?;
         Self::check_names(host, &self.files)?;
-        let mut declarations = Declarations::new();
-        for (name, text) in host {
-            let declared = if name == "commands" {
-                declarations.commands(text)
-            } else {
-                declarations.module(name, text)
-            };
-            declared.map_err(|errors| format!("{name}: {errors:?}"))?;
-        }
         let sources = CheckSources {
             main,
             host,
             files: &self.files,
             prepared: &[],
         };
-        Ok((declarations, sources))
+        Ok((sources.declarations()?, sources))
     }
 
     #[must_use]
@@ -495,6 +486,20 @@ struct CheckSources<'a> {
 }
 
 impl CheckSources<'_> {
+    fn declarations(&self) -> Result<Declarations, String> {
+        let mut declarations = Declarations::new();
+        for (name, text) in self.host {
+            let declared = if name == "commands" {
+                declarations.commands(text)
+            } else {
+                declarations.module(name, text)
+            };
+            declared
+                .map_err(|errors| decl::diagnostics(name, text, &errors))?;
+        }
+        Ok(declarations)
+    }
+
     fn executable(
         &self,
         report: Result<admit::CheckedReport, admit::PrepareError>,

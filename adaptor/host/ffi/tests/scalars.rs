@@ -684,3 +684,25 @@ fn resource_results_refuse_but_unused_markers_allow_scalar_callbacks() {
     assert_eq!(run(&mut provider, "probe.echo 7", true), Ok(Value::Int(7)));
     assert_eq!(CALLS.get(), 1);
 }
+
+#[test]
+fn provider_declarations_report_each_site_and_name_a_conflicting_module() {
+    let repeated = descriptor("x = 1\nx = 2\nx = 3");
+    // The descriptor borrows a string literal and uses the fixture callback.
+    let error = unsafe { Provider::new(&repeated) }.err().unwrap();
+    assert_eq!(
+        error.to_string(),
+        "invalid provider declarations: probe:2:1: error[DCL008] decl.duplicate: already declared: first declared at 1:1\n\
+         probe:3:1: error[DCL008] decl.duplicate: already declared: first declared at 1:1"
+    );
+
+    let mut declarations = Declarations::new();
+    declarations.module("a", "pub b: Integer").unwrap();
+    let mut child = descriptor("");
+    child.module = abi::Bytes::new(b"a.b");
+    let error = provider(&child).register(&mut declarations).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "invalid provider declarations: a.b: error[DCL002] decl.module-conflict: host submodule `a.b` conflicts with a declared value"
+    );
+}

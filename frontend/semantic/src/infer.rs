@@ -469,6 +469,8 @@ pub struct Infer<'a> {
     /// `Self` inside an impl body.
     self_type: Option<Type>,
     pub declared_home: Option<Origin>,
+    /// None outside a declaration check.
+    declared_claim: Option<declare::ClaimSite>,
     /// This expression's module is a completed File, with names local to it.
     checked_file_scope: Option<String>,
     /// A Prelude, command or Host expression typed for its caller: it
@@ -748,6 +750,7 @@ impl<'a> Infer<'a> {
             groups: Vec::new(),
             self_type: None,
             declared_home: None,
+            declared_claim: None,
             checked_file_scope: None,
             caller_this: false,
         }

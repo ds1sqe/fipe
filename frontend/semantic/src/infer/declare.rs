@@ -1,5 +1,7 @@
 //! Host command and module declarations, namespace parsing, and checks
 //! of declared items and supplied claims.
+#![deny(clippy::wildcard_enum_match_arm)]
+
 use super::{
     lower::{self, SelfKind, Vars},
     Infer,
@@ -7,18 +9,22 @@ use super::{
 use crate::{
     ast::{Entry, ItemKind, Module},
     decl::{
-        claims, constructor_collisions, docs, resource_errors, spots,
-        unchecked::scan, valid_module_name, Declarations, Error, Namespace,
-        Origin, Reason, PRELUDE,
+        claims, constructor_collisions, diagnostics, docs, resource_errors,
+        spots, unchecked::scan, valid_module_name, Declarations, Error,
+        Namespace, Origin, Reason, PRELUDE,
     },
     lex::lex,
     parse::parse,
     token::Span,
-    typed::diagnostic::{Error as InferenceError, Reason as InferenceReason},
+    typed::diagnostic::Error as InferenceError,
     typed::files::FileCache,
-    types::{Obligation, Type},
+    types::{Obligation, Type, TypeName},
 };
-use alloc::{string::String, vec::Vec};
+use alloc::{
+    collections::{BTreeMap, BTreeSet},
+    string::{String, ToString},
+    vec::Vec,
+};
 
 impl Declarations {
     /// The prelude alone.
@@ -27,8 +33,10 @@ impl Declarations {
     /// If the bundled prelude does not parse, which is a crate defect.
     #[must_use]
     pub fn new() -> Self {
-        let prelude = Namespace::parse("prelude", PRELUDE)
-            .unwrap_or_else(|errors| panic!("prelude: {errors:?}"));
+        let prelude =
+            Namespace::parse("prelude", PRELUDE).unwrap_or_else(|errors| {
+                panic!("{}", diagnostics("prelude", PRELUDE, &errors))
+            });
         Self {
             prelude,
             commands: None,
@@ -134,13 +142,14 @@ impl Namespace {
         others: &[(&str, &Module)],
     ) -> Result<Self, Vec<Error>> {
         let module = parse(lex(text)).map_err(|errors| {
-            errors
+            let errors = errors
                 .into_iter()
                 .map(|error| Error {
                     span: error.span,
                     reason: Reason::Syntax(error.reason),
                 })
-                .collect::<Vec<_>>()
+                .collect();
+            ordered(errors, text)
         })?;
         let mut namespace = Self {
             name: String::from(name),
@@ -181,20 +190,7 @@ impl Namespace {
                     .map(|e| Error {
                         span: e.span,
                         reason: Reason::ClaimBlock {
-                            problem: match e.reason {
-                                InferenceReason::Mismatch {
-                                    expected,
-                                    actual,
-                                    ..
-                                } => alloc::format!(
-                                    "expected {}, found {}",
-                                    expected.beside(&actual),
-                                    actual.beside(&expected)
-                                ),
-                                _ => String::from(
-                                    "supplied member type does not meet claim",
-                                ),
-                            },
+                            problem: e.reason.declaration_problem(),
                         },
                     }),
             );
@@ -202,8 +198,181 @@ impl Namespace {
         if errors.is_empty() {
             Ok(namespace)
         } else {
-            Err(errors)
+            Err(ordered(errors, text))
         }
+    }
+}
+
+fn ordered(mut errors: Vec<Error>, text: &str) -> Vec<Error> {
+    errors.sort_by_key(Error::site);
+    errors.dedup_by(|a, b| {
+        a.site() == b.site() && a.diagnostic(text).1 == b.diagnostic(text).1
+    });
+    errors
+}
+
+impl super::Reason {
+    /// Claim signatures contain no script value to convert or grow.
+    pub(super) fn declaration_problem(&self) -> String {
+        if let Self::Mismatch {
+            expected, actual, ..
+        } = self
+        {
+            return alloc::format!(
+                "expected {}, found {}",
+                expected.beside(actual),
+                actual.beside(expected)
+            );
+        }
+        if matches!(self, Self::NotAFunction) {
+            return String::from("the member signature needs a receiver");
+        }
+        self.to_string()
+    }
+}
+
+/// A part of a declaration read while lowering another module's types.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Owner {
+    name: TypeName,
+    part: &'static str,
+}
+
+impl Owner {
+    fn at(module: &Module, origin: &Origin, span: Span) -> Self {
+        let contains =
+            |outer: Span| outer.start <= span.start && span.end <= outer.end;
+        for entry in &module.entries {
+            let Entry::Item(item) = entry else { continue };
+            let ItemKind::Type {
+                name,
+                parameters,
+                limits,
+                ..
+            } = &item.kind
+            else {
+                continue;
+            };
+            if !contains(item.span) {
+                continue;
+            }
+            let part = if limits.iter().any(|limit| {
+                matches!(limit,
+                crate::ast::Limit::Member { span, .. } if contains(*span))
+            }) {
+                "member limit of claim"
+            } else if parameters.iter().any(|p| {
+                p.default
+                    .is_some_and(|id| contains(module.types[id.0].span))
+            }) {
+                "type default of"
+            } else {
+                "declaration of"
+            };
+            return Self {
+                name: TypeName {
+                    origin: origin.clone(),
+                    name: super::last(name),
+                },
+                part,
+            };
+        }
+        Self {
+            name: TypeName {
+                origin: origin.clone(),
+                name: String::new(),
+            },
+            part: "declarations of",
+        }
+    }
+
+    fn describe(&self, detail: &str) -> String {
+        let module = match &self.name.origin {
+            Origin::Host(name) | Origin::File(name) => name.as_str(),
+            Origin::Prelude => "prelude",
+            Origin::Commands => "commands",
+            Origin::This | Origin::Line(_) => unreachable!(),
+        };
+        let name = &self.name.name;
+        let dot = if name.is_empty() { "" } else { "." };
+        alloc::format!("in the {} {module}{dot}{name}: {detail}", self.part)
+    }
+}
+
+/// The innermost lowering knows where the type is written. Remember
+/// its owner until all the file's direct claims are known.
+#[derive(Default)]
+pub(super) struct ClaimSite {
+    sources: BTreeMap<usize, (InferenceError, Owner)>,
+}
+
+impl ClaimSite {
+    pub(super) fn record(
+        &mut self,
+        module: &Module,
+        origin: &Origin,
+        start: usize,
+        errors: &[InferenceError],
+    ) {
+        for (offset, error) in errors.iter().enumerate() {
+            self.sources.entry(start + offset).or_insert_with(|| {
+                (error.clone(), Owner::at(module, origin, error.span))
+            });
+        }
+    }
+
+    /// A qualifier trial restores its temporary errors. A problem in the
+    /// owner's written type belongs to that source even after the trial.
+    pub(super) fn restore_sources(&mut self, errors: &mut Vec<InferenceError>) {
+        if self.sources.is_empty() {
+            return;
+        }
+        for (_, (error, owner)) in self.sources.split_off(&errors.len()) {
+            self.sources.insert(errors.len(), (error.clone(), owner));
+            errors.push(error);
+        }
+    }
+}
+
+#[derive(Default)]
+struct ClaimSites {
+    direct: BTreeMap<TypeName, Span>,
+    visits: BTreeMap<usize, (Owner, Span)>,
+}
+
+impl ClaimSites {
+    fn collect(&mut self, class: &Type, span: Span, site: ClaimSite) {
+        if let Type::Named { name, .. } = class {
+            self.direct.entry(name.clone()).or_insert(span);
+        }
+        for (index, (_, owner)) in site.sources {
+            self.visits.insert(index, (owner, span));
+        }
+    }
+
+    fn locate(self, errors: &mut Vec<InferenceError>) {
+        if self.visits.is_empty() {
+            return;
+        }
+        let mut seen = BTreeSet::new();
+        let mut index = 0;
+        errors.retain_mut(|error| {
+            let source = self.visits.get(&index);
+            index += 1;
+            let Some((owner, block)) = source else {
+                return true;
+            };
+            let detail = error.reason.declaration_problem();
+            if !seen.insert((owner, detail.clone())) {
+                return false;
+            }
+            error.span =
+                self.direct.get(&owner.name).copied().unwrap_or(*block);
+            error.reason = super::Reason::Limit {
+                message: owner.describe(&detail),
+            };
+            true
+        });
     }
 }
 
@@ -215,7 +384,7 @@ pub(super) fn check_declarations(
         Origin::Prelude => &declarations.prelude,
         Origin::Commands => declarations.commands.as_ref().unwrap(),
         Origin::Host(name) => declarations.get_module(name).unwrap(),
-        _ => unreachable!(),
+        Origin::This | Origin::File(_) | Origin::Line(_) => unreachable!(),
     };
     let module = &namespace.module;
     let (resolved, _) =
@@ -224,6 +393,7 @@ pub(super) fn check_declarations(
     let mut infer =
         Infer::new(module, &resolved, declarations, &[], None, &[], &cache);
     let scope = lower::Scope::Declared { module, origin };
+    let mut sites = ClaimSites::default();
     for entry in &module.entries {
         let Entry::Item(crate::ast::Item {
             kind:
@@ -238,6 +408,7 @@ pub(super) fn check_declarations(
         else {
             continue;
         };
+        let previous = infer.declared_claim.replace(ClaimSite::default());
         let mut vars = lower::Vars::new(lower::SelfKind::None);
         let mut head = infer.lower(&scope, *target, &mut vars);
         // Explicit impl parameters are universal. An omitted target's
@@ -265,7 +436,13 @@ pub(super) fn check_declarations(
         vars.self_kind = lower::SelfKind::Type(head.clone());
         let class = infer.lower(&scope, *claim, &mut vars);
         infer.check_supplied_claim(&head, &class, *span);
+        if let Some(site) =
+            core::mem::replace(&mut infer.declared_claim, previous)
+        {
+            sites.collect(&class, *span, site);
+        }
     }
+    sites.locate(&mut infer.state.errors);
     infer.state.errors
 }
 
@@ -332,18 +509,20 @@ impl Infer<'_> {
                             {
                                 Some(ty)
                             }
-                            _ => None,
+                            Obligation::Claim { .. }
+                            | Obligation::Member { .. } => None,
                         })
                     else {
                         continue;
                     };
                     let receiver = self.claim_receiver(class, head, &text);
+                    let before = self.state.errors.len();
                     let actual = self.supplied_claim_type(
                         module, &scope, head, *ty, name.span, receiver,
                     );
                     let expected = self
                         .universal_member(class, head, expected, &actual.ty);
-                    self.check_claim_qualifiers(
+                    let problem = self.claim_qualifier_problem(
                         head,
                         class,
                         &text,
@@ -351,12 +530,16 @@ impl Infer<'_> {
                         &actual,
                         name.span,
                     );
-                    self.check_member_type(
-                        &expected,
-                        &actual.ty,
-                        (span, span),
-                        None,
+                    self.check_declared_member_type(
+                        &expected, &actual.ty, span,
                     );
+                    // The ordinary comparison reports a signature mismatch
+                    // with the original types before the trial made them rigid.
+                    if let Some(trial) =
+                        problem.filter(|_| self.state.errors.len() == before)
+                    {
+                        self.error(name.span, trial.declaration_reason());
+                    }
                 }
             }
         }

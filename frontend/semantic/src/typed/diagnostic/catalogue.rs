@@ -22,7 +22,9 @@ impl Reason {
             Self::NothingPayload => &typ::NOTHING_PAYLOAD,
             Self::OutcomeText { .. } => &typ::OUTCOME_TEXT,
             Self::NoField { .. } => &typ::NO_FIELD,
-            Self::ClaimBlock { .. } => &typ::CLAIM_BLOCK,
+            Self::ClaimBlock { .. } | Self::TooManyTypeArguments { .. } => {
+                &typ::CLAIM_BLOCK
+            }
             Self::MissingClaim { .. } => &typ::MISSING_CLAIM,
             Self::MissingMember { .. } => &typ::MISSING_MEMBER,
             Self::NoCommonMeaning { .. } => &typ::NO_COMMON_MEANING,

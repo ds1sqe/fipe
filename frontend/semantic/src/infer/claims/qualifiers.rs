@@ -1,5 +1,5 @@
 //! Checks for the qualifiers required by a claim member's contract.
-use super::{derived, Infer, SelfKind, Vars};
+use super::{derived, Infer, Reason, SelfKind, Vars};
 use crate::{
     ast::{Entry, ItemKind, TypeKind},
     token::Span,
@@ -7,11 +7,23 @@ use crate::{
 };
 use alloc::vec::Vec;
 
+/// A trial can stop on the member signature before it checks prerequisites.
+pub(in super::super) struct QualifierProblem {
+    class: Type,
+    cause: Option<Reason>,
+}
+
+impl QualifierProblem {
+    pub(in super::super) fn declaration_reason(self) -> Reason {
+        self.cause.unwrap_or_else(|| Reason::ClaimBlock {
+            claim: self.class,
+            problem: "has stronger member prerequisites".into(),
+        })
+    }
+}
+
 impl Infer<'_> {
-    /// Check a member's prerequisites independently of callers and body checks.
-    /// The inner journal is restored before putting the original queues back:
-    /// obligation flag indices in each journal then always name their own queue.
-    pub(in super::super) fn check_claim_qualifiers(
+    pub(super) fn check_claim_qualifiers(
         &mut self,
         head: &Type,
         class: &Type,
@@ -20,8 +32,31 @@ impl Infer<'_> {
         actual: &Scheme,
         span: Span,
     ) {
+        if let Some(problem) = self
+            .claim_qualifier_problem(head, class, name, expected, actual, span)
+        {
+            self.block_error(
+                span,
+                &problem.class,
+                "has stronger member prerequisites",
+            );
+        }
+    }
+
+    /// Check a member's prerequisites independently of callers and body checks.
+    /// The inner journal is restored before putting the original queues back:
+    /// obligation flag indices in each journal then always name their own queue.
+    pub(in super::super) fn claim_qualifier_problem(
+        &mut self,
+        head: &Type,
+        class: &Type,
+        name: &str,
+        expected: (&Type, &Type),
+        actual: &Scheme,
+        span: Span,
+    ) -> Option<QualifierProblem> {
         if actual.obligations.is_empty() && actual.literals.is_empty() {
-            return;
+            return None;
         }
         assert!(
             !self.state.solving_dots,
@@ -96,18 +131,42 @@ impl Infer<'_> {
         }
         let (actual, _) = self.instantiate_with_meanings(&scheme, span);
         self.unify(&expected, &actual, span, span);
+        let before_dots = self.state.errors.len();
         self.dots();
-        let unresolved = self.state.obligations.iter().any(|o| !o.solved);
-        let failed = unresolved || self.state.errors.len() != errors;
+        let problem = self.qualifier_result(class, errors, before_dots);
         self.restore(snapshot);
+        if let Some(site) = &mut self.declared_claim {
+            site.restore_sources(&mut self.state.errors);
+        }
         self.state.obligations = obligations;
         self.state.families = families;
         self.state.rebuilding = rebuilding;
         self.state.claims = claims;
         self.state.dots_start = dots_start;
-        if failed {
-            self.block_error(span, &class, "has stronger member prerequisites");
+        problem
+    }
+
+    fn qualifier_result(
+        &self,
+        class: Type,
+        start: usize,
+        before_dots: usize,
+    ) -> Option<QualifierProblem> {
+        let error = self.state.errors.get(start);
+        if error.is_none() && self.state.obligations.iter().all(|o| o.solved) {
+            return None;
         }
+        let cause = error
+            .filter(|e| {
+                start != before_dots
+                    || !matches!(
+                        e.reason,
+                        Reason::MissingClaim { .. }
+                            | Reason::MissingMember { .. }
+                    )
+            })
+            .map(|e| e.reason.clone());
+        Some(QualifierProblem { class, cause })
     }
 
     /// The selected required member's qualifiers, including inherited contracts.

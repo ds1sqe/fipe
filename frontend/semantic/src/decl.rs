@@ -13,6 +13,7 @@ use crate::{
 use alloc::{string::String, vec::Vec};
 
 mod catalogue;
+pub use catalogue::{diagnostics, visible};
 pub(crate) mod claims;
 pub(crate) mod docs;
 #[doc(hidden)]

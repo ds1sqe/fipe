@@ -10,7 +10,7 @@ fn replacement_is_atomic_and_reset_tokens_preserve_the_candidate() {
         repl.host_sources("invalid", &[("commands", "pub broken: ???")])
             .unwrap()
     )
-    .contains("invalid"));
+    .contains("invalid/commands.fipe:1:13: error[SYN002] syntax.expected: expected a type"));
     assert!(repl.complete("pi").candidates.contains(&"ping".to_owned()));
     assert!(written(repl.host_directory("bad\0path").unwrap()).contains("NUL"));
     let file = file_request(
@@ -139,7 +139,7 @@ fn original_path_grouped_children_survive_invalid_replacement_and_cached_replay(
             .unwrap(),
     );
     assert!(
-        diagnostic.contains("invalid/commands.fipe:"),
+        diagnostic.contains("invalid/commands.fipe:1:13: error[SYN002] syntax.expected: expected a type"),
         "{diagnostic}"
     );
     assert_eq!(written(test_feed(&mut repl, expression)), "21\nfipe> ");
@@ -311,4 +311,27 @@ fn replay_check_errors_are_diagnostics_without_execution_boundaries() {
     assert!(text.contains("unknown name"), "{text}");
     assert!(text.ends_with("host: without-ping\nfipe> "), "{text}");
     assert!(!repl.complete("x").candidates.contains(&"x".to_owned()));
+}
+
+#[test]
+fn host_duplicate_names_both_sites_and_marks_the_second() {
+    let mut repl = Repl::new();
+    let output = written(
+        repl.host_sources("demo", &[("fs", "x = 1\nx = 2")])
+            .unwrap(),
+    );
+    assert_eq!(output, "demo/fs.fipe:2:1: error[DCL008] decl.duplicate: already declared: first declared at 1:1\nx = 2\n^\nfipe> ");
+}
+
+#[test]
+fn module_name_and_conflict_have_no_source_site() {
+    let mut repl = Repl::new();
+    assert_eq!(
+        written(repl.host_sources("demo", &[("A", "")]).unwrap()),
+        "demo/A.fipe: error[DCL001] decl.module-name: invalid host module name `A`\nfipe> "
+    );
+    assert_eq!(
+        written(repl.host_sources("demo", &[("a", "pub b: Integer"), ("a.b", "")]).unwrap()),
+        "demo/a.b.fipe: error[DCL002] decl.module-conflict: host submodule `a.b` conflicts with a declared value\nfipe> "
+    );
 }
