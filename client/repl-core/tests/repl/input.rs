@@ -90,6 +90,182 @@ fn a_blank_line_inside_a_bracket_stays_in_the_entry() {
 }
 
 #[test]
+fn closing_tokens_survive_a_lexical_error() {
+    for (line, diagnostic) in [
+        (
+            "\"\\q\")",
+            "2:1: error[LEX002] lex.bad-escape: invalid escape\n\"\\q\")\n^^^^\n",
+        ),
+        (
+            "\"\\xFF\")",
+            "2:1: error[LEX003] lex.invalid-utf8: string is not valid UTF-8\n\"\\xFF\")\n^^^^^^\n",
+        ),
+        (
+            "1) \x1b",
+            "2:4: error[LEX004] lex.stray: unexpected character '\\u{1b}'\n1) \\u{1b}\n   ^^^^^^\n",
+        ),
+    ] {
+        for (first, end) in [("(", "\n"), (":t (", "")] {
+            let mut repl = Repl::new();
+            assert_eq!(
+                written(test_feed(&mut repl, format!("{first}\n").as_bytes())),
+                "....> "
+            );
+            let input = format!("{line}\n{end}");
+            assert_eq!(
+                written(test_feed(&mut repl, input.as_bytes())),
+                format!("{diagnostic}fipe> ")
+            );
+            assert_eq!(written(test_feed(&mut repl, b"42\n\n")), "42\nfipe> ");
+            let outs = repl.feed(b":q\n");
+            exit_gate(&mut repl, &outs);
+        }
+    }
+}
+
+#[test]
+fn a_line_with_an_error_can_leave_a_bracket_open() {
+    for (first, line) in [
+        ("(", "\"\\q\") + ("),
+        ("([", "\"\\q\"]) + ("),
+        ("(", "\"\\q\" + \")\" # )"),
+    ] {
+        let mut repl = Repl::new();
+        let input = format!(":t {first}\n{line}\n\n");
+        assert_eq!(written(test_feed(&mut repl, input.as_bytes())), "....> ");
+        assert_eq!(
+            written(test_feed(&mut repl, b"1)\n42\n\n")),
+            format!("2:1: error[LEX002] lex.bad-escape: invalid escape\n{line}\n^^^^\n42\nfipe> ")
+        );
+    }
+}
+
+#[test]
+fn a_first_line_with_a_lexical_error_still_finishes() {
+    for input in ["(\"\\q\"\n\n", ":t (\"\\q\"\n"] {
+        assert_eq!(
+            written(test_feed(&mut Repl::new(), input.as_bytes())),
+            "1:2: error[LEX002] lex.bad-escape: invalid escape\n(\"\\q\"\n ^^^^\nfipe> "
+        );
+    }
+}
+
+#[test]
+fn an_extra_closing_bracket_leaves_the_next_command_separate() {
+    for close in [')', ']', '}'] {
+        let mut repl = Repl::new();
+        let input = format!("{close}\n:t 42\n");
+        assert_eq!(
+            written(test_feed(&mut repl, input.as_bytes())),
+            format!(
+                "1:1: error[SYN002] syntax.expected: expected an expression\n{close}\n^\n\
+                 42: Integer\nexact 42\nknown at compile\nfipe> "
+            )
+        );
+        let outs = repl.feed(b":q\n");
+        exit_gate(&mut repl, &outs);
+    }
+}
+
+#[test]
+fn a_closer_before_an_opener_leaves_the_command_separate() {
+    for (close, open, expected) in [
+        (")", "(", ")"),
+        ("))", "((", ")"),
+        ("))", "(", ")"),
+        ("]", "[", "an expression"),
+        ("}", "{", "}"),
+    ] {
+        let mut repl = Repl::new();
+        let input = format!("{close}\n{open}\n");
+        assert_eq!(written(test_feed(&mut repl, input.as_bytes())), "....> ");
+        let column = open.len() + 1;
+        let space = " ".repeat(open.len());
+        assert_eq!(
+            written(test_feed(&mut repl, b":t 42\n")),
+            format!(
+                "1:1: error[SYN002] syntax.expected: expected an expression\n{close}\n^\n\
+                 2:{column}: error[SYN002] syntax.expected: expected {expected}\n{open}\n{space}^\n\
+                 42: Integer\nexact 42\nknown at compile\nfipe> "
+            )
+        );
+        let outs = repl.feed(b":q\n");
+        exit_gate(&mut repl, &outs);
+    }
+}
+
+#[test]
+fn a_blank_line_after_a_closer_and_an_opener_keeps_its_position() {
+    for (close, open, expected) in [
+        (")", "(", ")"),
+        ("))", "(", ")"),
+        ("]", "[", "an expression"),
+        ("}", "{", "}"),
+    ] {
+        let mut repl = Repl::new();
+        let input = format!("{close}\n{open}\n\n42\n\n");
+        assert_eq!(
+            written(test_feed(&mut repl, input.as_bytes())),
+            format!(
+                "1:1: error[SYN002] syntax.expected: expected an expression\n{close}\n^\n\
+                 3:1: error[SYN002] syntax.expected: expected {expected}\n\n^\n42\nfipe> "
+            )
+        );
+    }
+}
+
+#[test]
+fn a_later_closer_still_allows_a_command() {
+    for (open, second) in [
+        ("(", ""),
+        (
+            "((",
+            "3:3: error[SYN002] syntax.expected: expected )\n1)\n  ^\n",
+        ),
+    ] {
+        let mut repl = Repl::new();
+        let input = format!(")\n{open}\n1)\n:t 42\n");
+        assert_eq!(
+            written(test_feed(&mut repl, input.as_bytes())),
+            format!(
+                "1:1: error[SYN002] syntax.expected: expected an expression\n)\n^\n\
+                 {second}42: Integer\nexact 42\nknown at compile\nfipe> "
+            )
+        );
+    }
+}
+
+#[test]
+fn a_lexical_error_can_only_close_earlier_open_brackets() {
+    for (first, line, next) in
+        [("(", "\"\\q\"))", "("), (")", "\"\\q\")", "((")]
+    {
+        let mut repl = Repl::new();
+        let input = format!("{first}\n{line}\n{next}\n\n");
+        assert_eq!(written(test_feed(&mut repl, input.as_bytes())), "....> ");
+        assert_eq!(
+            written(test_feed(&mut repl, b"1)\n:t 42\n")),
+            format!("2:1: error[LEX002] lex.bad-escape: invalid escape\n{line}\n^^^^\n\
+                     42: Integer\nexact 42\nknown at compile\nfipe> ")
+        );
+    }
+}
+
+#[test]
+fn a_split_character_before_a_close_and_a_final_line_without_lf() {
+    let mut repl = Repl::new();
+    assert_eq!(written(test_feed(&mut repl, b":t (\n")), "....> ");
+    assert_eq!(repl.feed(b"1 \xc2"), []);
+    assert_eq!(repl.feed(b"\x85)"), []);
+    assert_eq!(
+        written(test_feed(&mut repl, b"\n42")),
+        "2:3: error[LEX004] lex.stray: unexpected character '\\u{85}'\n1 \\u{85})\n  ^^^^^^\n"
+    );
+    assert_eq!(written(test_flush(&mut repl)), "42\n");
+    assert_eq!(test_flush(&mut repl), []);
+}
+
+#[test]
 fn type_arguments_do_not_continue() {
     let text = written(test_feed(&mut Repl::new(), b"r = read<I64>\n:t\n"));
     assert!(text.starts_with("r: "), "{text}");

@@ -24,6 +24,15 @@ previous line is a command error. A valid query with no matching name,
 such as `:help absent`, gives an ordinary reply. For an explanation,
 run `fipe help error REP003` or `fipe help error repl.busy`.
 
+When brackets or a quote keep a command open, the core submits it on
+the first line that closes them. A line with a lexical error can close
+earlier brackets but cannot add to their count. A new command can
+follow an extra closing bracket when no quote is open and the total
+bracket count is zero or less.
+
+Newlines within a continued `:load` path belong to the file name.
+The core ends the command before requesting the file. The next line
+cannot extend that path, even if the requested file is missing.
 Pass the path from `Out::File` unchanged to `file`, even when a diagnostic
 shows a control character as `\n` or `\t`. Give the file's UTF-8 text or
 `None` if it cannot be read as text. A missing host file ends that load.

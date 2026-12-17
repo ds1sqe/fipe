@@ -7,7 +7,7 @@ use crate::{
     Outs, Repl,
 };
 use fipe_base::token::{Kind, Symbol};
-use fipe_lex::lex::{lex, Lexed};
+use fipe_lex::lex::lex;
 
 impl<H> Repl<H> {
     /// Carry the continuation over a line added to the entry. Outside a
@@ -17,13 +17,9 @@ impl<H> Repl<H> {
     /// is read again, since the quote changes how its lines lex.
     pub(super) fn extend(&mut self, line: &str) {
         if self.continuation.quote.is_none() && !self.continuation.doc {
-            let depth = self.continuation.depth;
-            self.continuation = continuation(line, &lex(line));
-            self.continuation.depth += depth;
-            self.continuation.open |= self.continuation.depth > 0;
+            self.continuation = continuation(line, self.continuation.depth);
         } else if self.continuation.quote != Some('\'') || line.contains('\'') {
-            self.continuation =
-                continuation(code(&self.entry), &lex(code(&self.entry)));
+            self.continuation = continuation(code(&self.entry), 0);
         }
     }
 
@@ -67,14 +63,16 @@ pub fn code(entry: &str) -> &str {
         })
 }
 
-pub fn continuation(code: &str, lexed: &Lexed) -> Continuation {
-    let quote = open_quote(code, lexed);
+pub fn continuation(code: &str, depth: isize) -> Continuation {
+    let lexed = lex(code);
+    let quote = open_quote(code, &lexed);
     let tokens = &lexed.tokens;
-    let doc = tokens
+    let ends_with_doc = tokens
         .iter()
         .rev()
         .find(|token| !matches!(token.kind, Kind::Newline | Kind::Eof))
-        .is_some_and(|token| matches!(token.kind, Kind::Doc(_)))
+        .is_some_and(|token| matches!(token.kind, Kind::Doc(_)));
+    let doc = ends_with_doc
         && matches!(
             source_continuation(code),
             SourceContinuation::Open(
@@ -86,34 +84,36 @@ pub fn continuation(code: &str, lexed: &Lexed) -> Continuation {
         open: quote.is_some() || doc,
         quote,
         doc,
-        depth: 0,
+        depth,
     };
-    if result.open || !lexed.errors.is_empty() {
+    if result.open || (depth <= 0 && !lexed.errors.is_empty()) {
         return result;
     }
-    let mut depth = 0_isize;
+    let mut change = 0_isize;
     for token in tokens {
         match token.kind {
             Kind::Symbol(
                 Symbol::LParen | Symbol::LBracket | Symbol::LBrace,
             ) => {
-                depth += 1;
+                change += 1;
             }
             Kind::Symbol(
                 Symbol::RParen | Symbol::RBracket | Symbol::RBrace,
             ) => {
-                depth -= 1;
+                change -= 1;
             }
             _ => {}
         }
     }
-    result.doc = depth > 0
-        && tokens
-            .iter()
-            .rev()
-            .find(|token| !matches!(token.kind, Kind::Newline | Kind::Eof))
-            .is_some_and(|token| matches!(token.kind, Kind::Doc(_)));
-    result.depth = depth;
-    result.open = depth > 0;
+    // A line with a lexical error can close earlier brackets. Letting
+    // it add new ones would make some complete :load paths wait.
+    if !lexed.errors.is_empty() {
+        change = change.clamp(-depth, 0);
+    }
+    result.doc = change > 0 && ends_with_doc;
+    result.depth += change;
+    // Commands use the total depth. After a line that opens a bracket,
+    // keep the next blank line in the entry for its diagnostic position.
+    result.open = change > 0 || result.depth > 0;
     result
 }

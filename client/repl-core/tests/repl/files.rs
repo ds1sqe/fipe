@@ -61,6 +61,62 @@ fn load_takes_a_stem_or_a_path() {
 }
 
 #[test]
+fn load_requests_the_exact_path_when_a_later_line_closes_it() {
+    for ch in ['\x1b', '\x7f', '\u{85}', '\t', 'é'] {
+        let mut repl = Repl::new();
+        let path = format!("(a\nb{ch}c)/m.fipe");
+        assert_eq!(written(test_feed(&mut repl, b":load (a\n")), "....> ");
+        let line = format!("b{ch}c)/m\nm.n\n\n");
+        let id = file_request(&repl.feed(line.as_bytes()), &path);
+        let reply = test_file(&mut repl, &id, &path, Some("pub n = 42\n"));
+        assert_eq!(written(reply.unwrap()), "42\nfipe> ");
+    }
+}
+
+#[test]
+fn load_ends_on_the_line_that_closes_the_last_open_bracket() {
+    let mut repl = Repl::new();
+    let path = "(a\nb\x1bc)/x.fipe";
+    let input = b":load (a\nb\x1bc)/x\nd)/m\n\nx.n\n\n";
+    let id = file_request(&repl.feed(input), path);
+    let reply = test_file(&mut repl, &id, path, Some("pub n = 17\n"));
+    assert_eq!(
+        written(reply.unwrap()),
+        "1:2: error[SYN002] syntax.expected: expected the end of the line\nd)/m\n ^\n17\nfipe> "
+    );
+
+    let mut repl = Repl::new();
+    let path = "((a\nb\x1bc)/x\nd)/m.fipe";
+    assert_eq!(
+        written(test_feed(&mut repl, b":load ((a\nb\x1bc)/x\n")),
+        "....> "
+    );
+    let id = file_request(&repl.feed(b"d)/m\nm.n\n\n"), path);
+    let reply = test_file(&mut repl, &id, path, Some("pub n = 61\n"));
+    assert_eq!(written(reply.unwrap()), "61\nfipe> ");
+}
+
+#[test]
+fn load_keeps_working_with_an_extra_opener_and_a_control() {
+    for dir in [
+        "(a\x1bc",
+        "a\x7f(é",
+        "(a\u{85}c",
+        "(a\nb\x1b(c\nd)",
+        "(a\tc\nd)",
+        "(é가\nd)",
+    ] {
+        let mut repl = Repl::new();
+        let path = format!("{dir}/m.fipe");
+        let input = format!(":load {path}\n");
+        let id = file_request(&repl.feed(input.as_bytes()), &path);
+        let reply = test_file(&mut repl, &id, &path, Some("pub n = 42\n"));
+        assert_eq!(written(reply.unwrap()), "fipe> ");
+        assert_eq!(written(test_feed(&mut repl, b"m.n\n\n")), "42\nfipe> ");
+    }
+}
+
+#[test]
 fn load_without_a_stem_and_unknown_commands_say_so() {
     let text =
         written(test_feed(&mut Repl::new(), b":load\n:bogus 1\n:ast x\n"));

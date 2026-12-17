@@ -13,9 +13,16 @@ fipe-repl [--cwd <dir>] [--host <dir>] [--strict] [--budget <n>] \
   [--compile-budget <n>]
 ```
 
-An entry is the input up to a blank line; `....> ` prompts for its next
-line. A line starting with `:` is a command; `:help` lists them, one line
-each, and `:help name` prints a name's doc and type as `:t` does.
+A blank line submits your entry unless a bracket or quote is open or a
+doc comment still needs its item. The prompt `....> ` asks for another
+line. A line starting with `:` is a command. Use `:help` to list commands
+and `:help name` to print a name's doc and type as `:t` does.
+
+A command runs as soon as it is complete. When the REPL waits for a
+closing bracket or quote, the command ends on the line that closes the
+last one. A newline inside a continued `:load` path is part of the file
+name. The next line after a complete command is separate input, even
+if a longer name exists.
 
 Both commands print interactive errors with a catalogue label. For
 example, `:q later` leaves the session open and prints this line.

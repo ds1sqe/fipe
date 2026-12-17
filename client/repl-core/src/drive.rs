@@ -23,7 +23,6 @@ use fipe_admit::admit::{
 };
 use fipe_ast::ast;
 use fipe_embed::embed::{Outcome, Reply, Request};
-use fipe_lex::lex::lex;
 use fipe_semantic::decl;
 use fipe_value::value::Value;
 use fipe_vm::vm::{Fault, Stop};
@@ -291,7 +290,7 @@ impl<H> Repl<H> {
             };
             if !self.entry.is_empty()
                 && self.continuation.quote.is_none()
-                && self.continuation.depth == 0
+                && self.continuation.depth <= 0
                 && self.input[..end].trim_ascii_start().starts_with(b":")
             {
                 // A command submits the entry before it and stands alone.
@@ -307,7 +306,7 @@ impl<H> Repl<H> {
                     continue;
                 }
                 self.entry = line.to_string();
-                self.continuation = continuation(code(line), &lex(code(line)));
+                self.continuation = continuation(code(line), 0);
             } else if blank && !self.continuation.open {
                 self.submit(out);
                 continue;
