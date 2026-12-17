@@ -29,9 +29,9 @@ fn main() {
         .check("use store\nname => store.write name \"changed\"")
         .expect("checked line");
     let calls = app.store.calls;
-    let refused = app.run(&write, Some(Value::text("motd")));
-    assert!(matches!(refused, Err(RunError::MissingMember { .. })));
+    let refused = app.run(&write, Some(Value::text("motd"))).unwrap_err();
+    assert!(matches!(refused, RunError::MissingMember { .. }));
     assert_eq!(app.store.calls, calls);
     assert_eq!(app.store.doc("motd"), Some("hello, fipe"));
-    println!("write: refused {refused:?}");
+    println!("write: refused {}", refused.diagnostic());
 }

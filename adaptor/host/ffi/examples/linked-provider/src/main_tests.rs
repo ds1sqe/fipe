@@ -16,25 +16,48 @@ fn linked_pairing_controls_and_actual_calls() {
     for language in [Language::C, Language::Rust] {
         let descriptor = language.descriptor();
         let before = calls(language);
-        assert!(paired(&descriptor, "wrong.module", saved).is_err());
+        let module = paired(&descriptor, "wrong.module", saved).err().unwrap();
+        assert_eq!(module, "error[NAT068] native.snapshot-module: selected module `wrong.module` but the provider declares `proof.ops`");
         let changed = [saved.as_slice(), b"## stale snapshot\n"].concat();
-        assert!(paired(&descriptor, MODULE, &changed).is_err());
-        assert!(paired(&descriptor, MODULE, b"\xff").is_err());
+        assert!(paired(&descriptor, MODULE, &changed)
+            .err()
+            .unwrap()
+            .starts_with("error[NAT069] native.snapshot-content:"));
+        assert!(paired(&descriptor, MODULE, b"\xff")
+            .err()
+            .unwrap()
+            .starts_with("error[NAT067] native.snapshot-utf8:"));
         let mut invalid = language.descriptor();
         invalid.version = 1;
-        assert!(paired(&invalid, MODULE, saved).is_err());
+        assert!(paired(&invalid, MODULE, saved)
+            .err()
+            .unwrap()
+            .starts_with("error[NAT038] native.abi-version:"));
         invalid = language.descriptor();
         invalid.size -= 1;
-        assert!(paired(&invalid, MODULE, saved).is_err());
+        assert!(paired(&invalid, MODULE, saved)
+            .err()
+            .unwrap()
+            .starts_with("error[NAT039] native.descriptor-size:"));
         assert_eq!(calls(language), before);
 
         let provider = paired(&descriptor, MODULE, saved).unwrap();
         let source = "use proof.ops\nops.integer 42";
         // An unbound member is refused before any callback.
         let denied = execute(&provider, source, &["text", "fail"]).unwrap_err();
-        assert!(denied.contains("refused: MissingMember"), "{denied}");
+        assert!(denied.starts_with("refused: error[ADM014] admission.missing-member: the host does not implement required member "), "{denied}");
         assert_eq!(calls(language), before);
-        assert!(execute(&provider, source, &["bool"]).is_err());
+        assert_eq!(execute(&provider, source, &["bool"]).unwrap_err(),
+            "error[NAT044] native.provider-member: `bool` does not select exactly one external member of `proof.ops`");
+        let errors = execute(
+            &provider,
+            "x: Integer = True\ny: Integer = False\nx",
+            &MEMBERS,
+        )
+        .unwrap_err();
+        assert_eq!(errors,
+            "check: main:1:14: error[TYP004] type.mismatch: expected Integer, found Bool\n\
+             check: main:2:14: error[TYP004] type.mismatch: expected Integer, found Bool");
         assert_eq!(calls(language), before);
         assert_eq!(
             execute(&provider, source, &MEMBERS).unwrap(),
@@ -48,8 +71,7 @@ fn linked_pairing_controls_and_actual_calls() {
         assert_eq!(calls(language), before + 2);
         let failed = execute(&provider, "use proof.ops\nops.fail ()", &MEMBERS)
             .unwrap_err();
-        assert!(failed.contains("fault in main at 14..25"), "{failed}");
-        assert!(failed.contains("provider refused"), "{failed}");
+        assert_eq!(failed, "fault in main at 14..25: error[RUN008] run.host: host: provider refused");
         assert_eq!(calls(language), before + 3);
     }
     let before_files = (calls(Language::C), calls(Language::Rust));
@@ -60,11 +82,18 @@ fn linked_pairing_controls_and_actual_calls() {
     ));
     fs::create_dir(&dir).unwrap();
     let path = dir.join("api.fipi");
-    assert!(snapshot(&path).is_err());
+    assert!(snapshot(&path)
+        .unwrap_err()
+        .starts_with("error[NAT066] native.snapshot-read:"));
     fs::write(&path, b"\xff").unwrap();
-    assert!(snapshot(&path).is_err());
+    assert!(snapshot(&path)
+        .unwrap_err()
+        .contains("error[NAT067] native.snapshot-utf8:"));
     fs::write(&path, saved).unwrap();
     assert_eq!(snapshot(&path).unwrap(), saved);
+    let copy = dir.join("café name\t\n\u{2028}");
+    fs::write(&copy, saved).unwrap();
+    assert_eq!(snapshot(&copy).unwrap(), saved);
     fs::remove_dir_all(dir).unwrap();
     assert_eq!((calls(Language::C), calls(Language::Rust)), before_files);
 }

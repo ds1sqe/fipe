@@ -123,7 +123,7 @@ fn main() {
     let outcome = match machine.run(&code, RunLimits::default()) {
         Ok(outcome) => outcome,
         Err(error) => {
-            eprintln!("run refused: {error:?}");
+            eprintln!("run refused: {}", error.diagnostic());
             return;
         }
     };
@@ -143,8 +143,8 @@ cargo run -p fipe --example embed_checked
 cargo run -p fipe --example custom_host_checked
 ```
 
-The custom host first handles a refusal because `greet` is declared but not
-bound, before any handler runs. It then binds a handler to that exact member,
+The custom host first reports `ADM014` because `greet` is declared but not
+bound. No handler runs. It then binds a handler to that exact member,
 admits the same script and answers calls through `CheckedMachine::dispatch`
 and `reply`. Build the offers from the declarations used to check the script.
 Admission checks membership and transport for reachable calls before execution.

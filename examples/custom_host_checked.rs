@@ -48,10 +48,14 @@ fn main() {
         .unwrap(),
     );
     match CheckedMachine::new(absent, Some(10_000)).run(&code, limits) {
-        Err(RunError::MissingMember { .. }) => {
-            eprintln!("run refused: greet is not bound");
+        Err(error @ RunError::MissingMember { .. }) => {
+            eprintln!(
+                "run refused: {} (greet is not bound)",
+                error.diagnostic()
+            );
         }
-        other => panic!("expected a missing-member refusal, got {other:?}"),
+        Err(error) => panic!("unexpected refusal: {}", error.diagnostic()),
+        Ok(_) => panic!("expected a missing-member refusal"),
     }
     assert_eq!(calls, 0);
 
@@ -82,7 +86,10 @@ fn main() {
         Ok(outcome) => outcome,
         Err(error) => {
             assert_eq!(calls, 0);
-            eprintln!("run refused: {error:?}; host calls: {calls}");
+            eprintln!(
+                "run refused: {}; host calls: {calls}",
+                error.diagnostic()
+            );
             return;
         }
     };

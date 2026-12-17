@@ -3,7 +3,7 @@
 This author example links one C object and a separate Rust provider crate into a
 small VM host. It selects either implementation explicitly; both implement
 `proof.ops` from the same `api.fipi`. It does not discover or load libraries.
-This example passed its serial test and both runs on Rust 1.98.1 with a C11
+This example passed its tests and both runs on Rust 1.98.1 with a C11
 compiler on x86_64 GNU Linux using explicit immutable source patches. The adapter
 archive contains all example assets, including the generated lock. A fresh
 external archive dependency rehearsal remains separate; no registry availability
@@ -90,10 +90,19 @@ Both runs should print:
 hello
 ```
 
+The command requires an absolute path. The file can have any name if
+its bytes match. On refusal the command writes the diagnostics to stderr
+and exits with status 1, even if the write cannot finish. For example,
+a relative path gives `NAT065`.
+Run `fipe help error NAT065` for the path rule.
+
 One serial unit test checks matching actual C/Rust calls, UTF-8 with embedded NUL,
 module/source mismatch, bad ABI metadata, file failures, an unbound member
 refused before callback and a name that does not bind.
 It also checks the intentional provider failure remains a located VM Host Fault.
+A separate command test reads the usage message, then repeats the run
+with the stderr reader closed before the command starts. Both runs exit
+with status 1 and leave stdout empty.
 The full scalar/layout conformance matrix belongs to the existing repository proof;
 this example does not duplicate it or establish other-target compatibility.
 

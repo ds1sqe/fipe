@@ -95,7 +95,9 @@ catalogue! {
     DEFECT: "NAT012", "native.defect", Defect,
         "The native tools reached an inconsistent internal state.",
         "A script check without diagnostics must yield executable code. \
-         The runtime may only send a frame on an active host pipe.",
+         The runtime may only send a frame on an active host pipe. \
+         Dispatch must match the provider member bound in the offer. \
+         The linked example's fixed script must return a tuple.",
         "Report the detail with the Fipe revision, build command, \
          sources and steps needed to repeat the result.";
 
@@ -282,6 +284,261 @@ catalogue! {
          x86-64 Linux and require that host for building.",
         "Run fipe build on x86-64 Linux with a runtime archive from \
          the same Fipe revision.";
+
+    ABI_VERSION: "NAT038", "native.abi-version", Refused,
+        "The provider uses a different ABI version.",
+        "The adapter accepts version 2 of the scalar ABI. The descriptor \
+         declares its version before the adapter reads any text.",
+        "Build the provider with the matching fipe.h or fipe_ffi::abi \
+         definitions. Use FIPE_ABI_VERSION or abi::VERSION.";
+
+    DESCRIPTOR_SIZE: "NAT039", "native.descriptor-size", Refused,
+        "The provider descriptor has the wrong size.",
+        "The size field must equal the size in bytes of the complete \
+         provider descriptor for this target, including padding.",
+        "Build both sides for the same target with matching definitions. \
+         Set size to sizeof(FipeProvider) in C or size_of::<abi::Provider>() \
+         in Rust.";
+
+    CALL_FUNCTION: "NAT040", "native.call-function", Usage,
+        "The provider has no call function.",
+        "A scalar provider needs a callback to receive requests and emit \
+         replies. Provider::new checks for it before reading the module name.",
+        "Set the descriptor's call field to a function with the FipeCall \
+         signature and keep its code loaded while the provider is in use.";
+
+    REGISTERED_MODULE: "NAT041", "native.registered-module", Name,
+        "The provider module is already registered.",
+        "Provider::register cannot replace a host module in this set of \
+         declarations, even if the declarations are identical.",
+        "Register the module once. If the providers serve different \
+         modules, give them distinct names and adjust their imports.";
+
+    FILE_REQUEST: "NAT042", "native.file-request", Usage,
+        "A provider received a file request.",
+        "Provider::call handles Request::Call. A file request asks the \
+         driver for the source of a module.",
+        "Handle Request::File in the driver and answer with Reply::File. \
+         Send only calls for this provider to Provider::call.";
+
+    REPEATED_MEMBER: "NAT043", "native.repeated-member", Name,
+        "A member appears twice in the provider selection.",
+        "Provider::bind builds one offer per selected member. Each name \
+         must occur at most once in the supplied list.",
+        "Keep one occurrence of the name. Check for overlap when \
+         combining member lists.";
+
+    PROVIDER_MEMBER: "NAT044", "native.provider-member", Name,
+        "A name does not select exactly one external provider member.",
+        "Provider::bind looks for an external declaration at the top \
+         level of this provider's module in the checked declarations. \
+         A member on a type or a definition with a body does not count.",
+        "Register the module before checking the declarations. Pass the \
+         member name alone, such as integer for proof.ops.integer, to \
+         the provider for that module.";
+
+    DECLARATION_INDEX: "NAT045", "native.declaration-index", Usage,
+        "The call's declaration index is outside the table.",
+        "A call identifies a host declaration by its index in the \
+         running program's declaration table.",
+        "Pass the original request with the tables from the same \
+         program. On the checked path, use the dispatched HostCall.";
+
+    NAMESPACE_INDEX: "NAT046", "native.namespace-index", Usage,
+        "The host declaration's namespace index is outside the table.",
+        "A declaration refers to a module by its index in the program's \
+         namespace table. That index must name an existing row.",
+        "Keep the declaration and namespace tables together. Pass the \
+         tables from the program that made the request.";
+
+    PROVIDER_MODULE: "NAT047", "native.provider-module", Usage,
+        "The call names a different provider module.",
+        "The module of the selected host declaration must match the \
+         provider descriptor's module, even if the member names agree.",
+        "Route the request using the declaration's full module name. \
+         On the checked path, bind the intended provider's members.";
+
+    ARGUMENT_COUNT: "NAT048", "native.argument-count", Usage,
+        "The call has the wrong number of arguments.",
+        "Each parameter in the host declaration takes one argument in \
+         order. A unit parameter takes one value, unlike a declaration \
+         with no parameters.",
+        "Pass the request's original argument list with its program \
+         tables. For a parameter of type (), supply Value::Unit.";
+
+    REPEATED_REPLY: "NAT049", "native.repeated-reply", Usage,
+        "The provider emitted more than one reply.",
+        "The callback must emit exactly once. A second emission is \
+         refused even if the first value was refused or the callback \
+         returns a nonzero status.",
+        "Choose the reply before emitting it. Call emit once and return \
+         the corresponding status without sending another value.";
+
+    MISSING_REPLY: "NAT050", "native.missing-reply", Usage,
+        "The provider returned without emitting a reply.",
+        "A status alone carries no value. Both a successful call and a \
+         host fault require exactly one synchronous emission.",
+        "Call emit once before returning. Supply the scalar result for \
+         status 0 or a TEXT message for status 1.";
+
+    PROVIDER_FAULT: "NAT051", "native.provider-fault", Fault,
+        "The provider reported a host fault.",
+        "A callback can emit a TEXT message and return status 1 instead \
+         of returning a scalar result. The detail comes from the provider.",
+        "Check the provider's message and the arguments of the call. \
+         Consult the provider's requirements for this operation.";
+
+    FAULT_TYPE: "NAT052", "native.fault-type", Type,
+        "The provider reported a fault with a non-text value.",
+        "Status 1 requires a TEXT reply, even when the declared result \
+         of a successful call has another type.",
+        "For a fault, emit one UTF-8 message with tag TEXT and return 1. \
+         For success, emit the declared result and return 0.";
+
+    CALL_STATUS: "NAT053", "native.call-status", Usage,
+        "The provider returned an unrecognized call status.",
+        "The callback returns 0 for a scalar result or 1 for a host \
+         fault. The return value of emit reports a separate check.",
+        "Return the status for the reply you emitted. Check that every \
+         return path uses one of the two call statuses.";
+
+    DECLARATION_TYPE: "NAT054", "native.declaration-type", Type,
+        "The declaration uses a type outside the scalar ABI.",
+        "Each parameter and the result must have the meaning of (), \
+         prelude Integer, F64 or String. A type with the same name from \
+         another module does not have that prelude meaning.",
+        "Expose an operation with supported scalar parameters and \
+         result, or use a host handler that supports the required types.";
+
+    GENERIC_MEMBER: "NAT055", "native.generic-member", Type,
+        "The selected member is generic.",
+        "The scalar adapter needs fixed parameter and result tags when \
+         it builds an offer. It cannot bind a scheme with type variables.",
+        "Declare a concrete scalar operation for each type you need or \
+         use a host handler that supports generic operations.";
+
+    NULL_BUFFER: "NAT056", "native.null-buffer", Usage,
+        "A nonempty native buffer has a null pointer.",
+        "The emitted value and each nonempty text field need live \
+         storage. A zero-length text field may have a null pointer.",
+        "Supply the address of the initialized value or text for the \
+         full borrow. Use length zero for empty text.";
+
+    BUFFER_ALIGNMENT: "NAT057", "native.buffer-alignment", Usage,
+        "The provider's buffer is not aligned for its elements.",
+        "Reading an emitted FipeValue requires an address aligned for \
+         that type on this target.",
+        "Store the reply in a FipeValue or abi::Value and pass its \
+         address to emit. Keep it alive until emit returns.";
+
+    BUFFER_LENGTH: "NAT058", "native.buffer-length", Limit,
+        "A native buffer exceeds the maximum byte length.",
+        "A slice must fit in isize::MAX bytes. A text length counts \
+         UTF-8 bytes and must fit in PTRDIFF_MAX on the supported target.",
+        "Check the length and supply the actual initialized bytes in \
+         one allocation. Split longer text across smaller operations.";
+
+    PROVIDER_UTF8: "NAT059", "native.provider-utf8", Usage,
+        "The provider supplied text outside UTF-8.",
+        "The module name, declaration source and each TEXT reply are \
+         UTF-8 byte strings. The detail gives the first byte of the \
+         unreadable sequence, counting from zero.",
+        "Encode the text as UTF-8 and pass its exact byte length. \
+         Include all bytes of the last character.";
+
+    INTEGER_FORM: "NAT060", "native.integer-form", Refused,
+        "The native Integer argument uses the large integer form.",
+        "The scalar ABI takes Value::Int, from -9223372036854775808 \
+         through 9223372036854775807. Value::integer uses that form \
+         whenever the number fits. The adapter refuses any Value::Big.",
+        "Construct integers with Value::integer. For a number outside \
+         the signed 64-bit range, use a host that carries larger integers \
+         or agree on a text representation with the provider.";
+
+    ARGUMENT_FLOAT: "NAT061", "native.argument-float", Refused,
+        "The native F64 argument is not finite.",
+        "An F64 parameter accepts finite values, including signed zero. \
+         NaN and either infinity are outside the scalar ABI.",
+        "Check the calculation before calling the provider and pass a \
+         finite Value::F64. Handle a nonfinite result separately.";
+
+    ARGUMENT_TYPE: "NAT062", "native.argument-type", Type,
+        "A call argument has a different type from its parameter.",
+        "The adapter checks each argument against its parameter in \
+         order. It does not convert between scalar types or accept a \
+         container in place of one scalar.",
+        "Check the argument order. Supply Value::Unit, Value::Int, \
+         Value::F64 or Value::Text according to the declaration.";
+
+    REPLY_FLOAT: "NAT063", "native.reply-float", Refused,
+        "The provider's FLOAT reply is not finite.",
+        "A FLOAT reply must carry a finite F64. NaN and either infinity \
+         cannot be copied into a Fipe value.",
+        "Check the result before emitting it. For a calculation with \
+         no finite result, emit a TEXT message and return status 1.";
+
+    REPLY_TAG: "NAT064", "native.reply-tag", Usage,
+        "The reply tag does not identify a scalar.",
+        "ABI version 2 recognizes only UNIT (0), INTEGER (1), FLOAT (2) \
+         and TEXT (3). A tag selects the field that the adapter reads.",
+        "Initialize every reply field and set the tag using the matching \
+         fipe.h or fipe_ffi::abi constant for the value you are sending.";
+
+    SNAPSHOT_PATH: "NAT065", "native.snapshot-path", Usage,
+        "The linked example needs an absolute interface path.",
+        "The example reads the file named by its second argument. It \
+         requires an absolute path and does not check the file suffix.",
+        "Pass the full path to the api.fipi used to build the linked \
+         example, or an exact copy of that file.";
+
+    SNAPSHOT_READ: "NAT066", "native.snapshot-read", Io,
+        "The linked example could not read the interface file.",
+        "The example reads the selected file before it compares the \
+         declarations or calls a provider.",
+        "Check the path and system detail. Pass an absolute path to a \
+         readable file containing the declarations used for this build.";
+
+    SNAPSHOT_UTF8: "NAT067", "native.snapshot-utf8", Usage,
+        "The saved interface is not UTF-8.",
+        "The linked example compares a UTF-8 declaration source with the \
+         bytes embedded in the provider.",
+        "Use the exact UTF-8 file that supplied the provider declarations \
+         at build time.";
+
+    SNAPSHOT_MODULE: "NAT068", "native.snapshot-module", Name,
+        "The provider serves a different module from the selection.",
+        "The linked example checks the descriptor's module name before \
+         comparing declaration text. Matching text alone is insufficient.",
+        "Select the provider built for the intended module. Both providers \
+         in the example declare proof.ops.";
+
+    SNAPSHOT_CONTENT: "NAT069", "native.snapshot-content", Refused,
+        "The saved interface differs from the provider declarations.",
+        "The linked example compares the exact bytes, including comments, \
+         spaces and line endings.",
+        "Pass the file used to build this provider. If the declarations \
+         changed intentionally, rebuild the example with that file.";
+
+    LINKED_ARGUMENTS: "NAT070", "native.linked-arguments", Usage,
+        "The linked example needs exactly two arguments.",
+        "The first argument selects a provider and the second names \
+         the file to compare with its declarations.",
+        "Run fipe-linked-provider-example c /absolute/path/to/api.fipi \
+         or replace c with rust. Quote a path containing spaces.";
+
+    LINKED_PROVIDER: "NAT071", "native.linked-provider", Usage,
+        "The linked example does not recognize the provider selection.",
+        "The first argument selects one of two implementations linked \
+         into this example. Both names are lowercase.",
+        "Use c for the C provider or rust for the Rust provider, then \
+         give the absolute path to the saved interface.";
+
+    LINKED_RESULT: "NAT072", "native.linked-result", Refused,
+        "The linked provider returned different values from those expected.",
+        "The example expects integer to echo 42 and text to echo hello. \
+         A result can have the declared type but a different value.",
+        "Check both echo operations in the selected provider. Return \
+         each input unchanged and rebuild the linked example.";
 }
 
 /// Show controls and line separators as escapes in a native diagnostic

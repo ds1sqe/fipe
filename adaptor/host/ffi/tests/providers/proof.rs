@@ -345,10 +345,13 @@ fn bind_error(
     provider: &Provider<'_>,
     header: &CheckedDeclarations,
     name: &str,
+    id: &str,
 ) -> String {
     match provider.bind::<()>(header, &[name]) {
-        Err(Error::Contract(message)) => message.to_owned(),
-        Err(other) => panic!("expected contract failure: {other}"),
+        Err(error) => {
+            assert_eq!(error.entry().unwrap().id, id);
+            error.to_string()
+        }
         Ok(_) => panic!("{name} must not bind"),
     }
 }
@@ -405,9 +408,13 @@ fn checked_entries_bind_the_exact_c_and_rust_descriptors() {
     let mut declarations = Declarations::new();
     wide.register(&mut declarations).unwrap();
     let wide_header = checked_declarations(&declarations);
-    for name in ["flag", "pair", "same"] {
+    for (name, id) in [
+        ("flag", "NAT054"),
+        ("pair", "NAT054"),
+        ("same", "NAT055"),
+    ] {
         assert_eq!(
-            bind_error(&wide, &wide_header, name),
+            bind_error(&wide, &wide_header, name, id),
             "unsupported native declaration type",
             "{name}"
         );
@@ -417,14 +424,17 @@ fn checked_entries_bind_the_exact_c_and_rust_descriptors() {
         1
     );
     let not_member = "selected member is not one provider member";
-    assert_eq!(bind_error(&wide, &wide_header, "missing"), not_member);
-    assert_eq!(bind_error(&c, &wide_header, "integer"), not_member);
+    assert_eq!(
+        bind_error(&wide, &wide_header, "missing", "NAT044"),
+        not_member
+    );
+    assert_eq!(bind_error(&c, &wide_header, "integer", "NAT044"), not_member);
     let mut changed = Declarations::new();
     changed
         .module("proof.ops", "pub integer: String -> String")
         .unwrap();
     assert_eq!(
-        bind_error(&c, &checked_declarations(&changed), "integer"),
+        bind_error(&c, &checked_declarations(&changed), "integer", "ADM030"),
         "selected member differs from the provider declarations"
     );
     assert_eq!(calls(), before);
@@ -521,7 +531,7 @@ fn bound_entries_refuse_a_profile_from_another_interface() {
     let before = c_calls();
     assert!(matches!(
         c.bind::<()>(&bound, &["integer", "integer"]),
-        Err(Error::Contract("selected member is named twice"))
+        Err(Error::RepeatedMember(name)) if name == "integer"
     ));
 
     // Reordered: `text` takes the selector `integer` was bound at.
@@ -587,7 +597,7 @@ fn refinement_mismatch_is_refused_before_any_run() {
         narrowed.module("proof.ops", &refined).unwrap();
         let header = checked_declarations(&narrowed);
         assert_eq!(
-            bind_error(&c, &header, "integer"),
+            bind_error(&c, &header, "integer", "ADM030"),
             "selected member differs from the provider declarations"
         );
         // The provider's offer lacks the refinement, so `Offers::new`

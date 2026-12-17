@@ -53,9 +53,23 @@ with it. A reply of the wrong type (`Text` for an `Integer` result) is refused
 by the checked path's reply preflight with `RunError::InvalidReply`, leaving
 the call waiting; on the legacy path, `Machine::reply` turns it into a Fault.
 
+Use `error.diagnostic()` to show a provider error to a Rust caller.
+For example, selecting the same member twice gives
+`Error::RepeatedMember(name)` with id `NAT043`. Run
+`fipe help error NAT043` or `fipe help error native.repeated-member`
+for the explanation. A declaration check keeps its own id. A list
+prints one line per declaration error in order. `error.entry()` and
+`error.kind()` describe its first cause, or return `None` for an empty list.
+
+When answering the program, use the original text from `Display`, as in
+`Reply::Value(result.map_err(|error| error.to_string()))`. In particular,
+a provider's own fault message reaches the program unchanged, including
+any line endings. The diagnostic shows those line endings as escapes.
+
 Only statically linked code is qualified. The descriptor and its code
 stay in the process image while the handlers borrow them. Dynamic loading and
-unloading are not qualified. The legacy `Provider::call` path is unchanged.
+unloading are not qualified. On the legacy path, the driver passes the
+result of `Provider::call` to `Machine::reply`.
 
 `Provider::call` refuses resource-marked parameter and result types, including
 container types, before invoking the callback. A genuine `Value::Resource` supplied
@@ -107,13 +121,19 @@ proof_build="$PWD/tmp/ffi-provider-proof/build"
 RUSTC_WRAPPER= cargo +1.98.1 test --manifest-path adaptor/host/ffi/tests/providers/Cargo.toml --test c_rust --locked --offline --target-dir "$proof_target" --config "build.build-dir=\"$proof_build\""
 ```
 
-The one serial test compares every ABI layout field/tag and exercises actual C
-and separately compiled Rust callbacks through checked VM requests and replies.
-It asserts i64 endpoints, signed zero, UTF-8/NUL and empty text, argument order,
-copying C reply text before its local buffer is overwritten, located Host Faults,
-wrong-result rejection, ABI mismatch, duplicate registration and driver denial.
-Normal adapter builds do not compile this C fixture; root workspace tests do not
-run the nested proof. These repository fixtures are excluded from the published
+The `c_rust` binary runs four tests. They share the `SERIAL` mutex so
+only one uses the C call counter at a time. The tests compare ABI sizes,
+alignments, field offsets and tags, then exercise C and separately compiled
+Rust callbacks through VM requests and replies. They check i64 endpoints,
+signed zero, UTF-8 with NUL, empty text, argument order, copying C reply
+text before its local buffer is overwritten, located host faults, replies
+of another type, ABI differences and duplicate registration. They also
+check which provider a handler calls and when a change of declaration
+or a driver refusal prevents a callback.
+
+The workspace package tests run neither this separate test project nor
+the linked author example below. Normal adapter builds do not compile the
+C fixture. These repository fixtures are excluded from the published
 adapter package and do not prove a self-contained installed author example.
 
 See the [support policy](../../../Documentation/development.md#compatibility-and-support)
@@ -131,9 +151,11 @@ selected provider's offers. It uses the existing public API
 and the actual shipped header. Both manifest templates must be copied/materialized
 outside this package so Cargo does not exclude the author assets as subpackages.
 
-Source qualification passed on Rust 1.98.1/x86_64 GNU Linux: the serial C/Rust
-test, both executable runs, and actual adapter archive contents including the
-Cargo-generated nested lock. Fresh external archive dependency execution remains
-a separate gate. Current exact dev.2 dependencies require explicitly selected
-source or archive patches before publication; registry availability is not assumed.
+The example has a serial test of both providers and a command test
+of the exit status when the stderr reader closes. The guide also runs
+the command once per provider. The source checks on Rust 1.98.1/x86_64 GNU Linux
+covered the adapter archive contents, including the Cargo-generated
+nested lock. Running with fresh external archive dependencies remains a
+separate check. Before publication, select matching source or archive
+paths for the exact versions in the templates.
 No dynamic loader, resource/native ABI support or expanded target promise follows.

@@ -43,7 +43,7 @@ fn main() {
     let outcome = match machine.run(&code, RunLimits::default()) {
         Ok(outcome) => outcome,
         Err(error) => {
-            eprintln!("run refused: {error:?}");
+            eprintln!("run refused: {}", error.diagnostic());
             return;
         }
     };
