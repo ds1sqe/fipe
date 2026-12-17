@@ -5,6 +5,8 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use fipe_base::error::cli;
+use fipe_host::display_path;
 use lsp_types::{
     CodeActionParams, CompletionParams, Diagnostic, DocumentFormattingParams,
     DocumentSymbolParams, GotoDefinitionParams, HoverParams, InlayHintParams,
@@ -14,7 +16,7 @@ use lsp_types::{
 use serde_json::{json, Value};
 
 use super::{
-    decl, diagnostic, format, initialize_interfaces, invalid, loader, position,
+    diagnostic, format, initialize_interfaces, labelled, loader, position,
     publish, uri, Answer, Encoding, Host, Interface, InterfaceError, Phase,
     ReloadFailure, SelectedInterface, Server,
 };
@@ -32,7 +34,7 @@ fn interface_diagnostics(
             .map(|entry| diagnostic(entry, error.to_string()))
             .collect();
     };
-    let context = error.input.context();
+    let context = error.input.context(loader::visible_path);
     errors
         .iter()
         .map(|declaration| {
@@ -51,42 +53,71 @@ fn interface_diagnostics(
         .collect()
 }
 
+impl SelectedInterface {
+    fn resolve(input: Interface) -> Result<Self, (i64, String)> {
+        let canonical =
+            std::fs::canonicalize(&input.path).map_err(|error| {
+                let context =
+                    input.context(|path| display_path(path).into_owned());
+                let reason = labelled(
+                    &cli::LSP_RESOLVE_INTERFACE,
+                    format_args!("cannot resolve: {error}"),
+                );
+                (-32602, format!("{context}: {reason}"))
+            })?;
+        Ok(Self { input, canonical })
+    }
+}
+
 impl Server {
     pub(super) fn request(&mut self, method: &str, params: Value) -> Answer {
         match (self.phase, method) {
-            (Phase::Waiting, "initialize") => {
-                return self.initialize(&params);
-            }
-            (Phase::Waiting, _) => {
-                return Err((
-                    -32002,
-                    String::from("the server is not initialized"),
-                ));
-            }
-            (Phase::ShutDown, _) => {
-                return Err((-32600, String::from("the server is shut down")));
-            }
-            (Phase::Running, "initialize") => {
-                return Err((
-                    -32600,
-                    String::from("the server is already initialized"),
-                ));
-            }
+            (Phase::Waiting, "initialize") => self.initialize(&params),
+            (Phase::Waiting, _) => Err((
+                -32002,
+                labelled(
+                    &cli::LSP_NOT_INITIALIZED,
+                    "the server is not initialized",
+                ),
+            )),
+            (Phase::ShutDown, _) => Err((
+                -32600,
+                labelled(&cli::LSP_SHUTDOWN, "the server is shut down"),
+            )),
+            (Phase::Running, "initialize") => Err((
+                -32600,
+                labelled(
+                    &cli::LSP_INITIALIZED,
+                    "the server is already initialized",
+                ),
+            )),
             (Phase::Running, "shutdown") => {
                 self.phase = Phase::ShutDown;
-                return Ok(Value::Null);
+                Ok(Value::Null)
             }
-            (Phase::Running, _) => {}
+            (Phase::Running, _) => self.query(method, params),
         }
+    }
+
+    fn query(&self, method: &str, params: Value) -> Answer {
+        let invalid = |error| {
+            (
+                -32602,
+                labelled(
+                    &cli::LSP_PARAMS,
+                    format_args!("invalid params for {method}: {error}"),
+                ),
+            )
+        };
         match method {
             "textDocument/definition" => {
                 let params: GotoDefinitionParams =
-                    serde_json::from_value(params).map_err(|e| invalid(&e))?;
+                    serde_json::from_value(params).map_err(invalid)?;
                 Ok(self.definition(&params.text_document_position_params))
             }
             "textDocument/references" => {
                 let params: ReferenceParams =
-                    serde_json::from_value(params).map_err(|e| invalid(&e))?;
+                    serde_json::from_value(params).map_err(invalid)?;
                 Ok(self.references(
                     &params.text_document_position,
                     params.context.include_declaration,
@@ -94,56 +125,65 @@ impl Server {
             }
             "textDocument/hover" => {
                 let params: HoverParams =
-                    serde_json::from_value(params).map_err(|e| invalid(&e))?;
+                    serde_json::from_value(params).map_err(invalid)?;
                 Ok(self.hover(&params.text_document_position_params))
             }
             "textDocument/completion" => {
                 let params: CompletionParams =
-                    serde_json::from_value(params).map_err(|e| invalid(&e))?;
+                    serde_json::from_value(params).map_err(invalid)?;
                 Ok(self.completion(&params.text_document_position))
             }
             "textDocument/rename" => {
                 let params: RenameParams =
-                    serde_json::from_value(params).map_err(|e| invalid(&e))?;
+                    serde_json::from_value(params).map_err(invalid)?;
                 self.rename(&params)
             }
             "textDocument/signatureHelp" => {
                 let params: SignatureHelpParams =
-                    serde_json::from_value(params).map_err(|e| invalid(&e))?;
+                    serde_json::from_value(params).map_err(invalid)?;
                 Ok(self.signature_help(&params.text_document_position_params))
             }
             "textDocument/documentSymbol" => {
                 let params: DocumentSymbolParams =
-                    serde_json::from_value(params).map_err(|e| invalid(&e))?;
+                    serde_json::from_value(params).map_err(invalid)?;
                 Ok(self.document_symbols(&params.text_document.uri))
             }
             "workspace/symbol" => {
                 let params: WorkspaceSymbolParams =
-                    serde_json::from_value(params).map_err(|e| invalid(&e))?;
+                    serde_json::from_value(params).map_err(invalid)?;
                 Ok(self.workspace_symbols(&params.query))
             }
             "textDocument/inlayHint" => {
                 let params: InlayHintParams =
-                    serde_json::from_value(params).map_err(|e| invalid(&e))?;
+                    serde_json::from_value(params).map_err(invalid)?;
                 Ok(self.inlay_hints(&params))
             }
             "textDocument/codeAction" => {
                 let params: CodeActionParams =
-                    serde_json::from_value(params).map_err(|e| invalid(&e))?;
+                    serde_json::from_value(params).map_err(invalid)?;
                 Ok(self.code_actions(&params))
             }
             "textDocument/formatting" => {
                 let params: DocumentFormattingParams =
-                    serde_json::from_value(params).map_err(|e| invalid(&e))?;
+                    serde_json::from_value(params).map_err(invalid)?;
                 self.formatting(&params.text_document.uri)
             }
-            _ => Err((-32601, format!("method not found: {method}"))),
+            _ => Err((
+                -32601,
+                labelled(
+                    &cli::LSP_UNSUPPORTED,
+                    format_args!("method not found: {method}"),
+                ),
+            )),
         }
     }
 
     fn initialize(&mut self, params: &Value) -> Answer {
-        format::options(params["initializationOptions"].get("formatting"))
-            .map_err(|error| (-32602, String::from(error)))?;
+        format::apply_for_request(
+            &mut format::Options::default(),
+            params["initializationOptions"].get("formatting"),
+        )
+        .map_err(|message| (-32602, message))?;
         let interfaces = initialize_interfaces(params)?;
         let selected_host = params["initializationOptions"].get("host");
         let host_dir = match selected_host {
@@ -154,7 +194,8 @@ impl Server {
             Some(_) => {
                 return Err((
                     -32602,
-                    String::from(
+                    labelled(
+                        &cli::LSP_HOST,
                         "host must be a nonempty directory path string",
                     ),
                 ))
@@ -172,8 +213,7 @@ impl Server {
                     "host {}: {}",
                     host_dir.as_deref().map_or_else(
                         || String::from("<prelude>"),
-                        |path| decl::visible(&path.to_string_lossy())
-                            .into_owned()
+                        |path| display_path(path).into_owned()
                     ),
                     base.errors.join("; ")
                 ),
@@ -181,23 +221,10 @@ impl Server {
         }
         let host = base
             .with_interfaces(&interfaces)
-            .map_err(|error| (-32602, error.to_string()))?;
+            .map_err(|error| (-32602, error.refusal()))?;
         let selected = interfaces
             .into_iter()
-            .map(|input| {
-                let canonical =
-                    std::fs::canonicalize(&input.path).map_err(|error| {
-                        (
-                            -32602,
-                            format!(
-                                "interface {} ({}): cannot resolve: {error}",
-                                decl::visible(&input.module),
-                                decl::visible(&input.path.to_string_lossy())
-                            ),
-                        )
-                    })?;
-                Ok(SelectedInterface { input, canonical })
-            })
+            .map(SelectedInterface::resolve)
             .collect::<Result<Vec<_>, (i64, String)>>()?;
         self.formatting =
             params["initializationOptions"].get("formatting").cloned();

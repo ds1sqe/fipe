@@ -70,9 +70,9 @@ fn host_loading_keeps_read_and_located_declaration_errors() {
     fs::write(dir.join("bad.fipe"), "pub ???").unwrap();
     let host = loader::host(Some(&dir));
     assert!(
-        host.errors
-            .iter()
-            .any(|error| error.contains("bytes.fipe: cannot read:")),
+        host.errors.iter().any(|error| error.contains(
+            "bytes.fipe: error[HST019] host.configuration: cannot read:"
+        )),
         "{:?}",
         host.errors
     );
@@ -84,7 +84,8 @@ fn host_loading_keeps_read_and_located_declaration_errors() {
         host.errors
     );
     let host = loader::host(Some(&dir.join("bytes.fipe")));
-    assert!(host.errors[0].contains("cannot enumerate:"));
+    assert!(host.errors[0]
+        .contains("error[HST019] host.configuration: cannot enumerate:"));
 }
 
 #[test]

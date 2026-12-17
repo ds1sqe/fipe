@@ -1,4 +1,8 @@
-catalogue! {
+mod server;
+
+// Append new CLI entries after the last entry in server.rs and add each
+// id and code to cli.ids. The macro expands the whole family here.
+server::with_server! {
     MISSING_COMMAND: "CLI001", "cli.missing-command", Usage,
         "The fipe command needs an argument.",
         "The first argument selects the operation, including help and \

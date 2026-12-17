@@ -26,7 +26,7 @@ use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use fipe_base::error::Entry;
+use fipe_base::error::{cli, Entry};
 use lsp_types::{
     Diagnostic, DiagnosticSeverity, NumberOrString, PublishDiagnosticsParams,
     Uri,
@@ -104,17 +104,51 @@ struct Server {
     analyses: RefCell<BTreeMap<String, Rc<Analysis>>>,
 }
 
-/// Serve the protocol over `input` and `output` until `exit` or the end
-/// of the input; whether the client shut the server down first.
+/// Serve requests until `exit` or the end of `input`. Return whether
+/// the client shut the server down first. Request errors go to `output`.
+///
+/// ```
+/// use fipe_lsp::{serve, transport, Options};
+/// let mut input = &b"Content-Length: 2\r\n\r\n{}"[..];
+/// let mut output = Vec::new();
+/// assert!(!serve(&mut input, &mut output, &Options::default()).unwrap());
+/// let reply = transport::read(&mut output.as_slice()).unwrap().unwrap();
+/// assert_eq!(reply["error"]["code"], -32600);
+/// assert_eq!(reply["error"]["message"],
+///     "error[CLI131] cli.lsp.method: invalid request: expected a string method");
+/// ```
 ///
 /// # Errors
-/// A transport failure, or a header without a length: the framing is
-/// lost.
+/// Returns an I/O error if reading or writing fails or a header is
+/// invalid, including a missing or unreadable final `Content-Length`.
 pub fn serve(
     input: &mut impl BufRead,
     output: &mut impl Write,
     options: &Options,
 ) -> io::Result<bool> {
+    serve_with_entry(input, output, options).map_err(|(_, error)| error)
+}
+
+/// Serve as in [`serve`], retaining the cause of a transport error.
+///
+/// ```
+/// use fipe_lsp::{serve_with_entry, Options};
+/// let mut input = &b"X: 1\r\n\r\n"[..];
+/// let (entry, error) =
+///     serve_with_entry(&mut input, &mut Vec::new(), &Options::default()).unwrap_err();
+/// assert_eq!(entry.code, "cli.lsp.missing-length");
+/// assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+/// ```
+///
+/// # Errors
+/// The catalogue entry and original I/O error for a read, header or write
+/// that ends the session. Request errors go to the client in replies.
+#[deny(clippy::wildcard_enum_match_arm)]
+pub fn serve_with_entry(
+    input: &mut impl BufRead,
+    output: &mut impl Write,
+    options: &Options,
+) -> Result<bool, (&'static Entry, io::Error)> {
     let mut server = Server {
         formatting: None,
         host: loader::host(options.host.as_deref()),
@@ -128,17 +162,27 @@ pub fn serve(
         documents: BTreeMap::new(),
         analyses: RefCell::new(BTreeMap::new()),
     };
-    while let Some(frame) = transport::frame(input)? {
+    let mut send = |message: &Value| {
+        transport::write(output, message)
+            .map_err(|error| (&cli::LSP_WRITE, error))
+    };
+    while let Some(frame) = transport::frame_with_entry(input)? {
         let message = match frame {
             Frame::Message(message) => message,
             Frame::TooLong(length) => {
-                let text = format!("a message of {length} bytes is too long");
-                transport::write(output, &error(&Value::Null, -32700, &text))?;
+                let text = labelled(
+                    &cli::LSP_BODY_SIZE,
+                    format_args!("a message of {length} bytes is too long"),
+                );
+                send(&error(&Value::Null, -32700, &text))?;
                 continue;
             }
             Frame::Unparsable(reason) => {
-                let text = format!("parse error: {reason}");
-                transport::write(output, &error(&Value::Null, -32700, &text))?;
+                let text = labelled(
+                    &cli::LSP_JSON,
+                    format_args!("parse error: {reason}"),
+                );
+                send(&error(&Value::Null, -32700, &text))?;
                 continue;
             }
         };
@@ -148,8 +192,11 @@ pub fn serve(
             if message.get("result").is_none() && message.get("error").is_none()
             {
                 let id = id.unwrap_or(Value::Null);
-                let text = "invalid request: no method";
-                transport::write(output, &error(&id, -32600, text))?;
+                let text = labelled(
+                    &cli::LSP_METHOD,
+                    "invalid request: expected a string method",
+                );
+                send(&error(&id, -32600, &text))?;
             }
             continue;
         };
@@ -165,11 +212,11 @@ pub fn serve(
                     }
                     Err((code, text)) => error(&id, code, &text),
                 };
-                transport::write(output, &reply)?;
+                send(&reply)?;
             }
             None if server.phase == Phase::Running => {
                 for published in server.notification(method, &params) {
-                    transport::write(output, &published)?;
+                    send(&published)?;
                 }
             }
             None => {}
@@ -189,13 +236,22 @@ fn error(id: &Value, code: i64, text: &str) -> Value {
 
 type Answer = Result<Value, (i64, String)>;
 
+/// Request refusals carry the label in their message. Publications have
+/// separate code and id fields and keep their original detail.
+fn labelled(entry: &Entry, detail: impl std::fmt::Display) -> String {
+    format!("{}: {}", entry.label(), decl::visible(&detail.to_string()))
+}
+
 fn initialize_interfaces(
     params: &Value,
 ) -> Result<Vec<loader::Interface>, (i64, String)> {
     let mut interfaces = Vec::new();
     if let Some(selected) = params["initializationOptions"].get("interfaces") {
         let selected = selected.as_array().ok_or_else(|| {
-            (-32602, String::from("interfaces must be an array"))
+            (
+                -32602,
+                labelled(&cli::LSP_INTERFACES, "interfaces must be an array"),
+            )
         })?;
         for entry in selected {
             let module = entry.get("module").and_then(Value::as_str);
@@ -203,7 +259,8 @@ fn initialize_interfaces(
             let (Some(module), Some(path)) = (module, path) else {
                 return Err((
                     -32602,
-                    String::from(
+                    labelled(
+                        &cli::LSP_INTERFACE,
                         "each interface requires string module and path",
                     ),
                 ));
@@ -215,10 +272,6 @@ fn initialize_interfaces(
         }
     }
     Ok(interfaces)
-}
-
-fn invalid(error: &serde_json::Error) -> (i64, String) {
-    (-32602, format!("invalid params: {error}"))
 }
 
 /// A file holding the prelude's source, which has none of its own on

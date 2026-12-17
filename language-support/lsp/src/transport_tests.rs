@@ -102,3 +102,93 @@ fn header_byte_limits_preserve_boundaries_and_eof_policy() {
     assert_eq!(error.to_string(), "header line exceeds 8192 bytes");
     assert!(repeated.consumed <= MAX_HEADER_LINE);
 }
+
+#[test]
+fn transport_labels_distinguish_missing_lengths_and_the_last_supplied_length() {
+    for (bytes, entry) in [
+        (&b"X: x\n\n"[..], &cli::LSP_MISSING_LENGTH),
+        (
+            &b"Content-Length: 1\nContent-Length: no\n\n"[..],
+            &cli::LSP_LENGTH,
+        ),
+        (&b"X: \xff\n\n"[..], &cli::LSP_HEADER_TEXT),
+    ] {
+        let (found, error) =
+            frame_with_entry(&mut Cursor::new(bytes)).unwrap_err();
+        assert_eq!(found, entry);
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    }
+    let mut input = &b"Content-Length: no\ncontent-length: 2\n\n{}"[..];
+    assert_eq!(
+        frame_with_entry(&mut input).unwrap(),
+        Some(Frame::Message(serde_json::json!({})))
+    );
+}
+
+const DETAIL: &str = "reader or writer\n雪\u{2028}line\u{2029}\tend";
+fn stopped() -> io::Error {
+    io::Error::other(io::Error::new(io::ErrorKind::InvalidData, DETAIL))
+}
+
+struct Closed;
+impl Read for Closed {
+    fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+        Err(stopped())
+    }
+}
+impl BufRead for Closed {
+    fn fill_buf(&mut self) -> io::Result<&[u8]> {
+        Err(stopped())
+    }
+    fn consume(&mut self, _: usize) {}
+}
+impl Write for Closed {
+    fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+        Err(stopped())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Err(stopped())
+    }
+}
+
+fn check_source(error: &io::Error) {
+    assert_eq!(error.kind(), io::ErrorKind::Other);
+    let source = error
+        .get_ref()
+        .unwrap()
+        .downcast_ref::<io::Error>()
+        .unwrap();
+    assert_eq!(source.kind(), io::ErrorKind::InvalidData);
+    assert_eq!(source.to_string(), DETAIL);
+}
+
+#[test]
+fn stream_errors_keep_the_original_detail_and_source() {
+    use crate::{serve, serve_with_entry, Options};
+    let options = Options::default();
+    for first in [
+        &b"Content-Len"[..],
+        &b"Content-Length: 3\n\n{"[..],
+        &b"Content-Length: 67108865\n\n{"[..],
+    ] {
+        let input = || first.chain(Closed);
+        let (entry, error) =
+            serve_with_entry(&mut input(), &mut Vec::new(), &options)
+                .unwrap_err();
+        assert_eq!(entry, &cli::LSP_READ);
+        check_source(&error);
+        check_source(
+            &serve(&mut input(), &mut Vec::new(), &options).unwrap_err(),
+        );
+    }
+    let input = || &b"Content-Length: 2\n\n{}"[..];
+    let (entry, error) =
+        serve_with_entry(&mut input(), &mut Closed, &options).unwrap_err();
+    assert_eq!(entry, &cli::LSP_WRITE);
+    check_source(&error);
+    check_source(&serve(&mut input(), &mut Closed, &options).unwrap_err());
+    assert_eq!(
+        crate::labelled(entry, error),
+        r"error[CLI123] cli.lsp.write: reader or writer\n雪\u{2028}line\u{2029}\tend"
+    );
+}

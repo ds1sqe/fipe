@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use fipe_base::error::cli;
 use lsp_types::{
     CodeActionParams, Diagnostic, DiagnosticSeverity, Hover, HoverContents,
     InlayHintParams, Location, MarkupContent, MarkupKind,
@@ -11,7 +12,7 @@ use lsp_types::{
 use serde_json::{json, Value};
 
 use super::{
-    actions, analysis, decl, diagnostic, format, origin, position,
+    actions, analysis, decl, diagnostic, format, labelled, origin, position,
     prelude_file, publish, resolve, shared, uri, Analysis, Answer, Origin,
     Server, Source,
 };
@@ -635,25 +636,27 @@ impl Server {
         serde_json::to_value(items).unwrap_or(Value::Null)
     }
 
+    #[deny(clippy::wildcard_enum_match_arm)]
     pub(super) fn formatting(&self, document: &Uri) -> Answer {
-        let failed = |text: &str| (-32803, String::from(text));
         if self.selected_interface(document.as_str()).is_some() {
-            return Err(failed(
-                "formatting selected interface buffers is unavailable",
+            return Err((
+                -32803,
+                labelled(
+                    &cli::LSP_FORMAT_INTERFACE,
+                    "formatting selected interface buffers is unavailable",
+                ),
             ));
         }
-        let analysis = self
-            .analyse(document.as_str())
-            .ok_or_else(|| failed("the document is not open"))?;
+        let analysis = self.analyse(document.as_str()).ok_or_else(|| {
+            (
+                -32803,
+                labelled(&cli::LSP_DOCUMENT, "the document is not open"),
+            )
+        })?;
         let text = &analysis.text;
-        let mut options = match uri::path(document) {
-            Some(path) => fipe_host::format::options(&path)
-                .map_err(|error| failed(&error))?,
-            None => format::Options::default(),
-        };
-        format::apply(&mut options, self.formatting.as_ref())
-            .map_err(failed)?;
-        let formatted = format::format_with(text, options).map_err(failed)?;
+        let formatted =
+            format::script(text, document, self.formatting.as_ref())
+                .map_err(|message| (-32803, message))?;
         if formatted == *text {
             return Ok(json!([]));
         }

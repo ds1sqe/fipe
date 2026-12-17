@@ -7,6 +7,7 @@ use common::{at, find, message, open, references, rename, root, uri};
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
+use fipe_base::error::{cli, Entry};
 use fipe_format::format;
 use fipe_lex::lex;
 use fipe_lsp::{serve, transport, Options};
@@ -15,6 +16,12 @@ use serde_json::{json, Value};
 
 fn examples() -> PathBuf {
     root().join("Documentation/examples")
+}
+
+fn refusal(replies: &[Value], id: u64, entry: &Entry) {
+    let text = message(replies, id)["error"]["message"].as_str().unwrap();
+    assert!(text.starts_with(&format!("{}: ", entry.label())), "{text}");
+    assert!(!text.chars().any(fipe_base::error::needs_field_escape));
 }
 
 /// Every message the server writes for `messages`, after an
@@ -252,6 +259,8 @@ fn a_local_renames_within_its_arm_and_a_prelude_name_is_refused() {
     assert_eq!(edits.as_array().unwrap().len(), 3, "{replies:?}");
     assert_eq!(message(&replies, 2)["error"]["code"], -32602);
     assert_eq!(message(&replies, 3)["error"]["code"], -32803);
+    refusal(&replies, 2, &cli::LSP_RENAME_NAME);
+    refusal(&replies, 3, &cli::LSP_RENAME_EXTERNAL);
 }
 
 fn formatting(id: u64, uri: &str) -> Value {
@@ -404,6 +413,65 @@ fn edited(replies: &[Value], id: u64, path: &Path) -> String {
 }
 
 #[test]
+fn a_module_keeps_its_source_when_its_local_alias_changes() {
+    use std::fs;
+
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("module-names");
+    let host = dir.join("host");
+    fs::create_dir_all(&host).unwrap();
+    let file = dir.join("math.fipe");
+    let declaration = host.join("math.fipe");
+    let interface = dir.join("decl.fipi");
+    fs::write(&file, "pub n = 4\n").unwrap();
+    fs::write(&declaration, "pub n: Integer\n").unwrap();
+    fs::write(&interface, "pub n: Integer\n").unwrap();
+    let entry = dir.join("entry.fipe");
+    let document = uri(&entry);
+    for (module, source, options) in [
+        ("math", &file, json!({})),
+        ("math", &declaration, json!({"host":host})),
+        (
+            "demo.math",
+            &interface,
+            json!({"interfaces":[{"module":"demo.math","path":interface}]}),
+        ),
+    ] {
+        let direct = format!("use {module}\nmath.n\n");
+        let alias = format!("use {module} as tools\ntools.n\n");
+        fs::write(&entry, &alias).unwrap();
+        let replies = common::exchange_with(
+            &options,
+            &[
+                open(&document, &direct),
+                rename(1, &document, (0, 4), "tools"),
+                rename(2, &document, (1, 0), "tools"),
+                at(3, "textDocument/definition", &document, (1, 5)),
+                common::change(&document, &alias),
+                rename(4, &document, (1, 0), "steps"),
+                at(5, "textDocument/definition", &document, (1, 6)),
+            ],
+        );
+        for id in [1, 2] {
+            let error = &message(&replies, id)["error"];
+            assert_eq!(error["code"], -32803);
+            assert_eq!(
+                error["message"],
+                "error[CLI149] cli.lsp.rename-module: a module cannot be renamed directly"
+            );
+        }
+        for id in [3, 5] {
+            assert_eq!(message(&replies, id)["result"][0]["uri"], uri(source));
+        }
+        let changes = &message(&replies, 4)["result"]["changes"];
+        assert_eq!(changes.as_object().unwrap().len(), 1);
+        assert_eq!(
+            edited(&replies, 4, &entry),
+            alias.replace("tools", "steps")
+        );
+    }
+}
+
+#[test]
 fn explicit_aliases_with_the_original_spelling_rename_independently() {
     let directory =
         Path::new(env!("CARGO_TARGET_TMPDIR")).join("rename-same-alias");
@@ -441,6 +509,7 @@ fn explicit_aliases_with_the_original_spelling_rename_independently() {
     );
     assert_eq!(edited(&replies, 3, &lib), "pub value = 7\n");
     assert_eq!(message(&replies, 6)["error"]["code"], -32602, "{replies:?}");
+    refusal(&replies, 6, &cli::LSP_RENAME_SELF);
     let uses = message(&replies, 4)["result"].as_array().unwrap();
     assert_eq!(uses.len(), 1, "{replies:?}");
     assert_eq!(
@@ -555,6 +624,7 @@ fn a_public_alias_cannot_capture_a_name_in_a_consumer() {
         rename(1, &uri(&facade), find(public, "value"), "answer"),
     ]);
     assert_eq!(message(&replies, 1)["error"]["code"], -32602, "{replies:?}");
+    refusal(&replies, 1, &cli::LSP_RENAME_CONFLICT);
 }
 
 #[test]
@@ -575,6 +645,7 @@ fn rename_uses_the_member_segment_when_a_module_and_export_share_a_name() {
     assert_eq!(edited(&replies, 1, &main), "use x\nx.answer\n");
     assert_eq!(edited(&replies, 1, &lib), "pub answer = 7\n");
     assert_eq!(message(&replies, 2)["error"]["code"], -32803, "{replies:?}");
+    refusal(&replies, 2, &cli::LSP_RENAME_MODULE);
 }
 
 #[test]
@@ -612,17 +683,21 @@ fn explicit_layout_options_reach_the_same_formatter_through_lsp() {
 
 #[test]
 fn invalid_formatting_options_are_rejected_during_initialization() {
-    for formatting in [
-        json!({"body":"wide"}),
-        json!({"fields":"bad"}),
-        json!({"width":0}),
-        json!({"width":"80"}),
-        json!({"signature":true}),
-        json!({"docs":"unknown"}),
-        json!({"docs":true}),
-        json!([]),
+    for (formatting, entry) in [
+        (json!({"body":"wide"}), &cli::FORMAT_BODY),
+        (json!({"fields":"bad"}), &cli::FORMAT_FIELDS),
+        (json!({"width":0}), &cli::FORMAT_WIDTH),
+        (json!({"width":"80"}), &cli::LSP_WIDTH_TYPE),
+        (json!({"signature":true}), &cli::LSP_STYLE_TYPE),
+        (json!({"docs":"unknown"}), &cli::FORMAT_DOCS),
+        (json!({"docs":true}), &cli::LSP_STYLE_TYPE),
+        (json!([]), &cli::LSP_FORMATTING),
+        (json!({"signature":"é\nstyle"}), &cli::FORMAT_SIGNATURE),
+        (json!({"pipes":"bad"}), &cli::FORMAT_PIPES),
+        (json!({"key\u{2028}word":"value"}), &cli::FORMAT_SETTING),
     ] {
         let replies = exchange_with_formatting(&[], &formatting);
+        refusal(&replies, 0, entry);
         assert_eq!(
             message(&replies, 0)["error"]["code"],
             -32602,
@@ -741,5 +816,82 @@ fn formatter_file_config_is_shared_and_explicit_editor_keys_override_it() {
     let replies =
         exchange(&[open(&document, source), formatting(1, &document)]);
     assert_eq!(message(&replies, 1)["error"]["code"], -32803, "{replies:?}");
+    assert!(message(&replies, 1)["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("fipefmt.yaml: error[CLI046] cli.format-width:"));
     std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn formatting_preserves_open_text_locations_and_diagnostics() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("open text");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("a é.fipe");
+    let document = uri(&path);
+    let disk = "disk=1\n";
+    std::fs::write(&path, disk).unwrap();
+    let name = fipe_host::display_path(&path);
+    let text = "u = \"ñ 🌱\" + )\r\nq: =\r\n";
+    for (encoding, character) in [("utf-8", 16), ("utf-16", 13)] {
+        let replies = exchange_with_encoding(
+            &[
+                formatting(1, &document),
+                open(&document, text),
+                formatting(2, &document),
+                common::change(&document, "x   =  1\r\n"),
+                formatting(3, &document),
+            ],
+            &json!({}),
+            encoding,
+        );
+        refusal(&replies, 1, &cli::LSP_DOCUMENT);
+        assert_eq!(
+            message(&replies, 2)["error"],
+            json!({
+                "code":-32803,
+                "message":format!(
+                    "{name}:1:13: error[SYN002] syntax.expected: expected an expression; \
+                     {name}:2:4: error[SYN002] syntax.expected: expected a type"
+                ),
+            })
+        );
+        let first = &replies[2]["params"]["diagnostics"][0];
+        assert_eq!(first["range"]["start"]["character"], character);
+        assert_eq!(first["data"]["id"], "SYN002");
+        assert_eq!(first["message"], "expected an expression");
+        assert_eq!(message(&replies, 3)["result"][0]["newText"], "x = 1\r\n");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), disk);
+    }
+}
+
+#[test]
+fn invalid_replacement_keeps_later_edits_and_published_line_endings() {
+    let document = uri(&root().join("scratch/lines.fipe"));
+    let text =
+        "n: Integer = Compile (fault \"left\\n\u{2028}\u{2029}\\tright\")\nn\n";
+    for encoding in ["utf-8", "utf-16"] {
+        let replies = exchange_with_encoding(
+            &[
+                open(&document, text),
+                rename(1, &document, (0, 0), "x\n\u{2028}\u{2029}\té"),
+                rename(2, &document, (0, 0), "count"),
+            ],
+            &json!({}),
+            encoding,
+        );
+        let published = &replies[1]["params"]["diagnostics"][0];
+        assert_eq!(published["code"], "check.message");
+        assert_eq!(published["data"]["id"], "CHK009");
+        assert_eq!(published["message"], "the value demanded at compile time Faults: left\n\u{2028}\u{2029}\tright");
+        refusal(&replies, 1, &cli::LSP_RENAME_NAME);
+        let text = message(&replies, 1)["error"]["message"].as_str().unwrap();
+        assert!(text.contains(r"x\n\u{2028}\u{2029}\té"));
+        assert!(text.contains("one name with the same initial case"));
+        let edits = message(&replies, 2)["result"]["changes"][&document]
+            .as_array()
+            .unwrap();
+        assert_eq!(edits.len(), 2);
+        assert!(edits.iter().all(|edit| edit["newText"] == "count"));
+    }
 }

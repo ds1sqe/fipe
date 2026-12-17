@@ -17,6 +17,48 @@ fn clean(messages: &[Value]) {
 }
 
 #[test]
+fn declaration_messages_count_bytes_even_with_utf16_ranges() {
+    let dir = directory("declaration-columns");
+    let selected = dir.join("decl.fipi");
+    let text = "pub u = \"é 🌱\" + )\r\n";
+    fs::write(dir.join("math.fipe"), text).unwrap();
+    fs::write(&selected, text).unwrap();
+    let options = json!({"interfaces":[{"module":"math","path":selected}]});
+    for (encoding, start) in [("utf-8", 20), ("utf-16", 17)] {
+        let init = |id, settings: &Value| {
+            let mut request = initialize(id, settings);
+            request["params"]["capabilities"]["general"]["positionEncodings"] =
+                json!([encoding]);
+            request
+        };
+        let script = dir.join("entry.fipe");
+        let replies = run(&[
+            init(1, &json!({"host":dir})),
+            init(2, &options),
+            init(3, &json!({})),
+            open(&script, text),
+            json!({
+                "jsonrpc":"2.0","id":4,"method":"textDocument/formatting",
+                "params":{"textDocument":{"uri":uri(&script)},
+                          "options":{"tabSize":4,"insertSpaces":true}}
+            }),
+        ]);
+        for (id, column) in [(1, 21), (2, 21), (4, 17)] {
+            let error = &response(&replies, id)["error"]["message"];
+            assert!(error.as_str().unwrap().contains(&format!(
+                "1:{column}: error[SYN002] syntax.expected:"
+            )));
+        }
+        let diagnostic = &diagnostics_before(&replies, 4, &script)[0];
+        assert_eq!(diagnostic["data"]["id"], "SYN002");
+        assert_eq!(
+            diagnostic["range"]["start"],
+            json!({"line":0,"character":start})
+        );
+    }
+}
+
+#[test]
 fn offline_metadata_drives_editor_actions_and_preserves_exact_sources() {
     let dir = directory("actions");
     let path = dir.join("arithmetic.fipi");
@@ -328,4 +370,105 @@ fn interface_read_detail_stays_on_one_line_and_keeps_its_source() {
     assert_eq!(error.input, selected);
     let cause = error.source().unwrap().downcast_ref::<io::Error>().unwrap();
     assert_eq!(cause.to_string(), detail);
+}
+
+#[cfg(unix)]
+#[test]
+fn host_errors_show_each_path_and_keep_the_declarations_in_order() {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+    let root = directory("host-list");
+    let dir = root.join("host é\\n\t");
+    fs::create_dir(&dir).unwrap();
+    let bytes = dir.join(OsStr::from_bytes(b"bad\xff.fipe"));
+    fs::write(&bytes, "").unwrap();
+    for name in [
+        "bad\nname.fipe",
+        r"bad\nname.fipe",
+        "bad�.fipe",
+        r"bad\xff.fipe",
+    ] {
+        fs::write(dir.join(name), "").unwrap();
+    }
+    fs::write(
+        dir.join("commands.fipe"),
+        "pub n: Integer\npub n: Integer\n",
+    )
+    .unwrap();
+    fs::write(dir.join("read.fipe"), [255]).unwrap();
+    fs::write(dir.join("two.fipe"), "pub a: =\npub b: =\n").unwrap();
+    let replies = run(&[
+        initialize(1, &json!({"host":dir})),
+        initialize(2, &json!({})),
+    ]);
+    let message = &response(&replies, 1)["error"];
+    assert_eq!(message["code"], -32602);
+    let text = message["message"].as_str().unwrap();
+    let shown = fipe_host::display_path(&dir);
+    assert!(text.starts_with(&format!("host {shown}: ")));
+    assert!(!text.chars().any(fipe_base::error::needs_field_escape));
+    let expected = [
+        r"bad\xff.fipe: error[HST019]",
+        "commands.fipe:2:5: error[DCL008]",
+        r"bad\nname.fipe: error[DCL001]",
+        r"bad\\nname.fipe: error[DCL001]",
+        r"bad\\xff.fipe: error[DCL001]",
+        "bad�.fipe: error[DCL001]",
+        "read.fipe: error[HST019]",
+        "two.fipe:1:8: error[SYN002]",
+        "two.fipe:2:8: error[SYN002]",
+    ];
+    let rows = text.split("; ").collect::<Vec<_>>();
+    assert_eq!(rows.len(), expected.len(), "{text}");
+    for (row, suffix) in rows.iter().zip(expected) {
+        assert!(row.contains(&format!("{shown}/{suffix}")), "{row}");
+        assert_eq!(row.matches("error[").count(), 1);
+    }
+    let host = loader::host(Some(&dir));
+    assert_eq!(text, format!("host {shown}: {}", host.errors.join("; ")));
+    let analysis =
+        fipe_lsp::analysis::Analysis::new("1", None, &host, &|_| None);
+    assert_eq!(analysis.diagnostics.len(), host.errors.len());
+    for ((span, detail), reason) in
+        analysis.diagnostics.iter().zip(&host.errors)
+    {
+        assert_eq!(*span, (0, 0));
+        assert_eq!(*detail, format!("host declarations: {reason}"));
+    }
+    assert!(response(&replies, 2)["result"].is_object());
+}
+
+#[cfg(unix)]
+#[test]
+fn interface_refusals_distinguish_path_spellings_and_keep_reload_details() {
+    let root = directory("paths");
+    let one = root.join("a\nname.fipi");
+    let two = root.join(r"a\nname.fipi");
+    let selected = |path: &Path| json!({"module":"api","path":path});
+    let options = |path: &Path| json!({"interfaces":[selected(path)]});
+    fs::write(&two, "pub n: Integer\n").unwrap();
+    let replies = run(&[
+        initialize(1, &json!({"interfaces":[selected(&one),selected(&two)]})),
+        initialize(2, &options(&one)),
+        initialize(3, &options(&two)),
+        open(&two, "pub n: =\n"),
+    ]);
+    let first = response(&replies, 1)["error"]["message"].as_str().unwrap();
+    assert!(first.contains(r"a\\nname.fipi): error[HST021]"));
+    assert!(first.ends_with(r"a\nname.fipi"));
+    let second = response(&replies, 2)["error"]["message"].as_str().unwrap();
+    assert!(second.contains(r"a\nname.fipi): error[HST022]"));
+    assert!(response(&replies, 3)["result"].is_object());
+    let published = replies
+        .iter()
+        .find(|item| {
+            item["params"]["diagnostics"][0]["code"] == "syntax.expected"
+        })
+        .unwrap();
+    assert_eq!(
+        published["params"]["diagnostics"][0]["message"],
+        format!(
+        "interface api ({}): error[SYN002] syntax.expected: expected a type",
+        two.display()
+    )
+    );
 }

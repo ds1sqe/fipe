@@ -1,29 +1,57 @@
 //! Rename: what may be renamed, to what, and the span of the name in
 //! each place that spells it.
+#![deny(clippy::wildcard_enum_match_arm)]
 
 use fipe_ast::documentation;
+use fipe_base::error::{cli, Entry};
 use fipe_base::token::Kind;
 use fipe_lex::lex::lex;
 use fipe_parse::parse;
 use fipe_semantic::resolve::{self, Origin, Target};
 
-/// The target a rename at a node acts on.
+type Selection<T> = Result<T, (&'static Entry, &'static str)>;
+
+const NO_NAME: (&Entry, &str) =
+    (&cli::LSP_RENAME_TARGET, "nothing here can be renamed");
+
+/// Choose the binding to rename.
 ///
-/// The head of a member chain, or the type of a type member, when the
-/// rename is at that head (`on_head`); a field or member itself, a
-/// host, prelude or module name is refused.
+/// With `on_head`, a member chain selects its head and a type member
+/// selects its type.
+///
+/// ```
+/// use fipe_lsp::actions::rename::renamed;
+/// use fipe_semantic::resolve::{Origin, Target};
+/// let module = Target::Module(Origin::Host("demo.math".into()));
+/// assert_eq!(renamed(&module, true), Err("a module cannot be renamed directly"));
+/// ```
 ///
 /// # Errors
-/// The target is not the document's or its files' to rename.
+/// The target is a field, member, module or binding outside the editable
+/// sources, or the target has no name to edit.
 pub fn renamed(target: &Target, on_head: bool) -> Result<Target, &'static str> {
+    renamed_with_entry(target, on_head).map_err(|(_, reason)| reason)
+}
+
+fn renamed_with_entry(target: &Target, on_head: bool) -> Selection<Target> {
     let target = match target {
         Target::Members { head, .. } if on_head => head.as_ref(),
         Target::TypeMember { ty, .. } if on_head => ty.as_ref(),
         Target::Members { .. } | Target::TypeMember { .. } => {
-            return Err("a field or member is not renamed: rename it where \
-                        it is declared, and its uses by hand");
+            return Err((
+                &cli::LSP_RENAME_MEMBER,
+                "a field or member is not renamed: rename it where \
+                 it is declared, and its uses by hand",
+            ));
         }
-        other => other,
+        Target::Local { .. }
+        | Target::Value { .. }
+        | Target::Constructor { .. }
+        | Target::Type { .. }
+        | Target::Module(_)
+        | Target::Variable(_)
+        | Target::SelfType
+        | Target::Word => target,
     };
     match target {
         Target::Local { .. } => Ok(target.clone()),
@@ -31,17 +59,36 @@ pub fn renamed(target: &Target, on_head: bool) -> Result<Target, &'static str> {
         | Target::Constructor { origin, .. }
         | Target::Type { origin, .. } => match origin {
             Origin::This | Origin::File(_) => Ok(target.clone()),
-            Origin::Prelude | Origin::Commands | Origin::Host(_) => {
-                Err("a prelude or host name cannot be renamed")
-            }
-            Origin::Line(_) => Err("a session line's name cannot be renamed"),
+            Origin::Prelude | Origin::Commands | Origin::Host(_) => Err((
+                &cli::LSP_RENAME_EXTERNAL,
+                "a prelude or host name cannot be renamed",
+            )),
+            Origin::Line(_) => Err((
+                &cli::LSP_RENAME_LINE,
+                "a session line's name cannot be renamed",
+            )),
         },
-        Target::Module(_) => Err("a module is renamed by renaming its file"),
-        _ => Err("nothing here can be renamed"),
+        Target::Module(_) => Err((
+            &cli::LSP_RENAME_MODULE,
+            "a module cannot be renamed directly",
+        )),
+        Target::Variable(_)
+        | Target::SelfType
+        | Target::Members { .. }
+        | Target::TypeMember { .. }
+        | Target::Word => Err(NO_NAME),
     }
 }
 
-/// The name `target` binds; a local's is the text at its site.
+/// The name `target` binds. A local's name is the text at its site.
+///
+/// ```
+/// use fipe_base::token::Span;
+/// use fipe_lsp::actions::rename::old_name;
+/// use fipe_semantic::resolve::Target;
+/// let local = Target::Local { site: Span { start: 0, end: 5 } };
+/// assert_eq!(old_name("count = 4", &local).as_deref(), Some("count"));
+/// ```
 #[must_use]
 pub fn old_name(text: &str, target: &Target) -> Option<String> {
     match target {
@@ -51,7 +98,12 @@ pub fn old_name(text: &str, target: &Target) -> Option<String> {
         Target::Value { name, .. }
         | Target::Constructor { name, .. }
         | Target::Type { name, .. } => Some(name.clone()),
-        _ => None,
+        Target::Module(_)
+        | Target::Variable(_)
+        | Target::SelfType
+        | Target::Members { .. }
+        | Target::TypeMember { .. }
+        | Target::Word => None,
     }
 }
 
@@ -115,28 +167,46 @@ impl Symbol {
     }
 }
 
-/// Select the exact source binding under the cursor.
+/// Select the source binding at a byte offset in the document.
+///
+/// ```
+/// use fipe_lsp::{actions::rename::selected, analysis::Analysis, loader::Host};
+/// let text = "count = 4\ncount\n";
+/// let analysis = Analysis::new(text, None, &Host::default(), &|_| None);
+/// let (_, name) = selected(&analysis, text.rfind("count").unwrap()).unwrap();
+/// assert_eq!(name, "count");
+/// ```
 ///
 /// # Errors
-/// The cursor names a field, module file or binding outside editable sources.
+/// The cursor is on a field, module name or other location without an
+/// editable binding.
 pub fn selected(
     analysis: &crate::analysis::Analysis,
     offset: usize,
 ) -> Result<(Symbol, String), &'static str> {
+    selected_with_entry(analysis, offset).map_err(|(_, reason)| reason)
+}
+
+pub(crate) fn selected_with_entry(
+    analysis: &crate::analysis::Analysis,
+    offset: usize,
+) -> Selection<(Symbol, String)> {
     if let Some(reference) = analysis.reference_at(offset) {
         if let Some(alias) = &reference.alias {
             if !matches!(alias.origin, Origin::This | Origin::File(_)) {
-                return Err("a prelude or host alias cannot be renamed");
+                return Err((
+                    &cli::LSP_RENAME_EXTERNAL,
+                    "a prelude or host alias cannot be renamed",
+                ));
             }
             let old = analysis
                 .text
                 .get(reference.span.start..reference.span.end)
-                .ok_or("nothing here can be renamed")?;
+                .ok_or(NO_NAME)?;
             return Ok((Symbol::Alias(alias.clone()), old.into()));
         }
-        let target = renamed(&reference.target, true)?;
-        let old = old_name(&analysis.text, &target)
-            .ok_or("nothing here can be renamed")?;
+        let target = renamed_with_entry(&reference.target, true)?;
+        let old = old_name(&analysis.text, &target).ok_or(NO_NAME)?;
         return Ok((Symbol::Target(target), old));
     }
     let declared = analysis.declaration_at(offset);
@@ -145,15 +215,14 @@ pub fn selected(
         .filter(|target| !matches!(target, Target::Local { .. }))
         .or_else(|| analysis.targets_at(offset).into_iter().next())
         .or(declared)
-        .ok_or("nothing here can be renamed")?;
+        .ok_or(NO_NAME)?;
     let on_head = analysis.target_at(offset).is_none_or(|(node, _)| {
         let start = crate::analysis::Analysis::span(&analysis.module, node)
             .map(|s| s.0);
         crate::analysis::name_at(&analysis.text, offset).map(|s| s.0) == start
     });
-    let target = renamed(&target, on_head)?;
-    let old = old_name(&analysis.text, &target)
-        .ok_or("nothing here can be renamed")?;
+    let target = renamed_with_entry(&target, on_head)?;
+    let old = old_name(&analysis.text, &target).ok_or(NO_NAME)?;
     Ok((Symbol::Target(target), old))
 }
 
@@ -217,3 +286,7 @@ pub fn mentions(text: &str, name: &str) -> bool {
                 .any(|link| link.target.split('.').next() == Some(name))
         })
 }
+
+#[cfg(test)]
+#[path = "rename_tests.rs"]
+mod tests;

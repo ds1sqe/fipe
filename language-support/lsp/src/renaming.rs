@@ -1,15 +1,65 @@
 //! Rename edits across a document and its importers.
+#![deny(clippy::wildcard_enum_match_arm)]
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use fipe_base::error::cli;
 use lsp_types::{RenameParams, Uri};
 use serde_json::{json, Value};
 
 use super::{
-    origin, position, shared, uri, Analysis, Answer, Origin, Server, Target,
+    labelled, origin, position, shared, uri, Analysis, Answer, Origin, Server,
+    Target,
 };
 use crate::actions::rename;
+
+/// Check the replacement in the selected file before looking up importers.
+fn check_replacement(
+    analysis: &Analysis,
+    offset: usize,
+    old: &str,
+    new: &str,
+) -> Result<(), (i64, String)> {
+    if !rename::valid(old, new) {
+        return Err((
+            -32602,
+            labelled(
+                &cli::LSP_RENAME_NAME,
+                format_args!(
+                    "cannot replace `{old}` with `{new}`: expected one name \
+                     with the same initial case"
+                ),
+            ),
+        ));
+    }
+    if new == "self"
+        && analysis.reference_at(offset).is_some_and(|reference| {
+            reference.alias.is_some()
+                && matches!(reference.target, Target::Module(_))
+        })
+    {
+        return Err((
+            -32602,
+            labelled(
+                &cli::LSP_RENAME_SELF,
+                "`self` is reserved for child import roots",
+            ),
+        ));
+    }
+    // A name already written in the file might be captured or
+    // shadow what the renamed name meant.
+    if new != old && analysis.mentions(new) {
+        return Err((
+            -32602,
+            labelled(
+                &cli::LSP_RENAME_CONFLICT,
+                format_args!("`{new}` is already used in this file"),
+            ),
+        ));
+    }
+    Ok(())
+}
 
 impl Server {
     /// An open document's text, or the disk's.
@@ -21,39 +71,17 @@ impl Server {
     }
 
     pub(super) fn rename(&self, params: &RenameParams) -> Answer {
-        let failed = |text: &str| (-32803, String::from(text));
         let position = &params.text_document_position;
-        let (analysis, offset) = self
-            .at(position)
-            .ok_or_else(|| failed("the document is not open"))?;
-        let (symbol, old) =
-            rename::selected(&analysis, offset).map_err(failed)?;
+        let (analysis, offset) = self.at(position).ok_or_else(|| {
+            (
+                -32803,
+                labelled(&cli::LSP_DOCUMENT, "rename needs an open script"),
+            )
+        })?;
+        let (symbol, old) = rename::selected_with_entry(&analysis, offset)
+            .map_err(|(entry, reason)| (-32803, labelled(entry, reason)))?;
         let new = params.new_name.as_str();
-        if !rename::valid(&old, new) {
-            return Err((
-                -32602,
-                format!("`{new}` is not a name of the same case as `{old}`"),
-            ));
-        }
-        if new == "self"
-            && analysis.reference_at(offset).is_some_and(|reference| {
-                reference.alias.is_some()
-                    && matches!(reference.target, Target::Module(_))
-            })
-        {
-            return Err((
-                -32602,
-                String::from("`self` is reserved for child import roots"),
-            ));
-        }
-        // A name already written in the file might be captured or
-        // shadow what the renamed name meant.
-        if new != old && analysis.mentions(new) {
-            return Err((
-                -32602,
-                format!("`{new}` is already used in this file"),
-            ));
-        }
+        check_replacement(&analysis, offset, &old, new)?;
         let document = &position.text_document.uri;
         // Each edited document's URI, text and the spans to replace.
         let mut edits: BTreeMap<String, (String, Vec<(usize, usize)>)> =
@@ -103,7 +131,10 @@ impl Server {
         {
             return Err((
                 -32602,
-                format!("`{new}` is already used in an affected file"),
+                labelled(
+                    &cli::LSP_RENAME_CONFLICT,
+                    format_args!("`{new}` is already used in an affected file"),
+                ),
             ));
         }
         let changes: serde_json::Map<String, Value> = edits

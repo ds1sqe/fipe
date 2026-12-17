@@ -80,6 +80,12 @@ fn command_discovery_finishes_before_reading_protocol_input() {
         } else {
             assert!(output.stdout.is_empty());
             assert!(output.stderr.starts_with(b"usage: fipe-lsp"));
+            let label = if args == ["--host"] {
+                "error[CLI005] cli.missing-value: "
+            } else {
+                "error[CLI121] cli.lsp.argument: "
+            };
+            assert!(String::from_utf8(output.stderr).unwrap().contains(label));
         }
     }
 }
@@ -167,5 +173,84 @@ fn the_program_reports_bad_host_and_accepts_a_corrected_initialize() {
         assert!(success.get("result").is_some());
         assert_eq!(transport::read(&mut output).unwrap().unwrap()["id"], 3);
         assert!(child.wait().unwrap().success());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn the_command_name_and_every_argument_must_be_text() {
+    use std::ffi::OsStr;
+    use std::os::unix::{ffi::OsStrExt, process::CommandExt};
+
+    let bytes = OsStr::from_bytes(b"ab\xff");
+    let status = if cfg!(debug_assertions) { 101 } else { 134 };
+    for (name, args) in [
+        (bytes, vec![OsStr::new("--help")]),
+        (OsStr::new("server"), vec![OsStr::new("--host"), bytes]),
+        (OsStr::new("server"), vec![OsStr::new("--other"), bytes]),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_fipe-lsp"))
+            .arg0(name)
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(status));
+        assert!(output.stdout.is_empty());
+        let error = String::from_utf8(output.stderr).unwrap();
+        assert!(
+            error.starts_with("fipe-lsp: error[CLI120] cli.lsp.argument-text:")
+        );
+        assert!(error.contains(r"'ab\xff'"));
+        assert_eq!(error.lines().count(), 1);
+    }
+    for (word, spelling) in [
+        ("a\n雪", r"a\n雪"),
+        (r"a\n雪", r"a\\n雪"),
+        (r"ab\xff", r"ab\\xff"),
+    ] {
+        let output = discovery(&[word], true);
+        assert_eq!(output.status.code(), Some(1));
+        let text = String::from_utf8(output.stderr).unwrap();
+        assert!(text.ends_with(&format!(
+            "fipe-lsp: error[CLI121] cli.lsp.argument: unexpected argument '{spelling}'\n"
+        )));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn command_and_protocol_output_have_separate_statuses_and_labels() {
+    use std::io::pipe;
+
+    for arg in [Some("--help"), Some("-h"), Some("--version"), None] {
+        let (reader, writer) = pipe().unwrap();
+        drop(reader);
+        let mut child = Command::new(env!("CARGO_BIN_EXE_fipe-lsp"))
+            .args(arg)
+            .stdin(Stdio::piped())
+            .stdout(writer)
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        if arg.is_none() {
+            transport::write(
+                &mut child.stdin.take().unwrap(),
+                &json!({"id":1,"method":"initialize"}),
+            )
+            .unwrap();
+        }
+        let output = child.wait_with_output().unwrap();
+        let (status, label) = if arg.is_some() {
+            (
+                if cfg!(debug_assertions) { 101 } else { 134 },
+                "error[CLI026] cli.stdout",
+            )
+        } else {
+            (1, "error[CLI123] cli.lsp.write")
+        };
+        assert_eq!(output.status.code(), Some(status));
+        let error = String::from_utf8(output.stderr).unwrap();
+        assert!(error.starts_with(&format!("fipe-lsp: {label}: ")));
+        assert_eq!(error.lines().count(), 1);
     }
 }

@@ -56,6 +56,36 @@ open document republishes the other open documents that use it, and
 `workspace/didChangeWatchedFiles` re-analyses everything, for files
 changed on disk.
 
+## Request errors
+
+A refused request keeps its JSON-RPC `id` and numeric `error.code`.
+The `error.message` field gives the cause, for example
+`error[CLI132] cli.lsp.not-initialized: the server is not initialized`.
+Run `fipe help error CLI132` or `fipe help error cli.lsp.not-initialized`
+for the rule and a suggested correction. A successful query can still
+return `null` when there is no result.
+
+Initialization lists host directory problems and declaration errors in
+order. Paths in refused requests show line endings as escapes and double
+literal backslashes. The units of a source position depend on where it
+appears.
+
+- In an initialization error for a host or selected interface declaration,
+  lines start at one and columns count UTF-8 bytes from one.
+- Formatting reports the same causes as `fipe fmt` for the open script.
+  Lines start at one and columns count Unicode scalar values from one.
+- Published diagnostic ranges and text edits count lines and columns
+  from zero. Columns count UTF-8 bytes or UTF-16 code units, as agreed
+  during initialization.
+
+For example, the `)` in `pub u = "é 🌱" + )` is at `1:21` in a declaration
+error and `1:17` in a formatting error. Its published range starts on
+line 0 at character 20 in UTF-8 or 17 in UTF-16.
+
+Rust callers can use `fipe_lsp::serve_with_entry` to obtain a transport
+error's catalogue entry alongside the original I/O error. Like
+`fipe_lsp::serve`, it sends request errors to the client.
+
 ## Offline interface inputs
 
 Editors can explicitly select declaration-only `.fipi` sources during initialization:
@@ -158,9 +188,9 @@ Set `initializationOptions.formatting` to select the same options as `fipe fmt`:
 
 The object is optional. Supported values are listed in the
 [CLI formatting options](../../client/fipe/README.md). Unknown keys/styles, invalid types and
-widths outside1..4096 are rejected during initialization. Without explicit options,
+widths outside 1..4096 are rejected during initialization. Without explicit options,
 the selected shared-column/staircase-named/value-end/expanded/indented defaults
-apply at width100. For file URIs, the nearest ancestor `fipefmt.yaml` supplies the
+apply at width 100. For file URIs, the nearest ancestor `fipefmt.yaml` supplies the
 same configuration as the CLI. Only explicitly supplied initialization keys
 override it; omitted keys retain the file/default value. The file is read on each
 formatting request, so edits take effect without restarting. Invalid file settings
@@ -216,11 +246,12 @@ What the actions do not do:
   member removed, once per request: as costly as a full check.
 - Definition of a member chain longer than one member answers nothing:
   only the head's type is known.
-- Rename refuses direct prelude, host, command, session-line and module-file
-  names, and fields or members. Explicit import aliases of Host/file modules
-  are editable. Replacements must retain case, have one segment and avoid
-  existing names in affected files. A module alias cannot become `self`, which
-  selects child imports.
+- Rename refuses direct prelude, host, command, session-line and module
+  names, and fields or members. An explicit alias such as `tools` in
+  `use demo.math as tools` can be renamed even when an interface selection
+  supplies the module name. Replacements must retain case, have one
+  segment and avoid existing names in affected files. A module alias
+  cannot become `self`, which selects child imports.
 - Rename follows companion owners to the root directory, examines its `.fipe`
   root documents (including open buffers), and follows their imported graphs.
   Other workspace operations retain their document/import/sibling scope.
@@ -257,9 +288,16 @@ fipe-lsp -h
 `--version` prints `fipe-lsp <package-version>` and exits successfully.
 Help prints usage and exits successfully. These commands take no protocol input
 and run before a session starts. Version accepts no extra operands.
-Help accepts no extra operands. Invalid process arguments write usage to stderr
-and exit 1. Ordinary stdio launches emit no discovery banner; `--host DIR`
-retains its existing option behavior.
+Help accepts no extra operands. An unexpected argument or a missing
+`--host` value prints usage and the reason on stderr and exits 1.
+Ordinary stdio launches emit no discovery banner.
+
+The command name and every argument must be Unicode text. The server
+checks this before reading files or protocol input. On Linux the shell
+status for a non-UTF-8 argument or a failed command print is 101 in a
+development build and 134 in a workspace release build. If stderr is
+available, a failed help or version print reports `CLI026`. Protocol
+read and write errors have their own labels and exit 1 when reported.
 
 An explicitly selected legacy host must be a readable directory of UTF-8
 `.fipe` declarations. An empty directory is valid. Missing `--host` operands

@@ -402,7 +402,7 @@ fn reloaded_exports_and_docs_reach_completion_without_interface_script_features(
     assert!(response(&replies, 5)["error"]["message"]
         .as_str()
         .unwrap()
-        .contains("interface"));
+        .starts_with("error[CLI144] cli.lsp.format-interface:"));
     assert_eq!(diagnostics_before(&replies, 5, &path), &json!([]));
 }
 

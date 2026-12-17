@@ -9,6 +9,7 @@ use std::{fmt, fs, io};
 
 use fipe_ast::ast::Module;
 use fipe_base::error::{hst, Entry, Kind};
+use fipe_host::display_path;
 use fipe_lex::lex::lex;
 use fipe_parse::parse::parse_partial;
 use fipe_semantic::{decl, resolve};
@@ -32,11 +33,11 @@ pub struct Interface {
 }
 
 impl Interface {
-    pub(crate) fn context(&self) -> String {
+    pub(crate) fn context(&self, show: fn(&Path) -> String) -> String {
         format!(
             "interface {} ({})",
             decl::visible(&self.module),
-            visible_path(&self.path)
+            show(&self.path)
         )
     }
 }
@@ -152,7 +153,7 @@ impl InterfaceError {
                     entry,
                     format!(
                         "{}: {detail} (and {count} more)",
-                        self.input.context()
+                        self.input.context(visible_path)
                     ),
                 ));
             }
@@ -167,7 +168,7 @@ fn declaration_message(
     path: Option<&Path>,
 ) -> String {
     let (site, message) = error.diagnostic(text);
-    let path = path.map(visible_path);
+    let path = path.map(display_path);
     let Some(span) = site else {
         return match path {
             Some(path) => format!("{path}: {message}"),
@@ -198,7 +199,26 @@ fn declaration_message(
 /// ```
 impl fmt::Display for InterfaceError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}: ", self.input.context())?;
+        self.write_with_paths(f, visible_path)
+    }
+}
+
+impl InterfaceError {
+    /// Keep published details as written. Initialization lists spell out
+    /// literal backslashes so two different paths stay distinguishable.
+    pub(crate) fn refusal(&self) -> String {
+        fmt::from_fn(|f| {
+            self.write_with_paths(f, |path| display_path(path).into_owned())
+        })
+        .to_string()
+    }
+
+    fn write_with_paths(
+        &self,
+        f: &mut fmt::Formatter<'_>,
+        show: fn(&Path) -> String,
+    ) -> fmt::Result {
+        write!(f, "{}: ", self.input.context(show))?;
         let Some(entry) = self.entry() else {
             return Ok(());
         };
@@ -212,7 +232,7 @@ impl fmt::Display for InterfaceError {
             InterfaceProblem::Duplicate { first } => write!(
                 f,
                 "duplicate module; first selected from {}",
-                visible_path(first)
+                show(first)
             ),
             InterfaceProblem::Read(error) => {
                 write!(f, "cannot read: {}", decl::visible(&error.to_string()))
@@ -344,9 +364,19 @@ impl Host {
     }
 }
 
-/// Load the declaration files of `dir`: `commands.fipe` is the command
-/// namespace, every other `<name>.fipe` the host module `name`. With no
-/// directory, the prelude alone.
+/// Load the declarations in `dir`, or just the prelude with no directory.
+///
+/// The file `commands.fipe` defines the command namespace and each other
+/// `<name>.fipe` defines a host module. Check [`Host::errors`] for problems
+/// with the directory or its declarations.
+///
+/// ```
+/// use fipe_lsp::loader::host;
+/// let file = std::env::current_exe().unwrap();
+/// let loaded = host(Some(&file));
+/// assert_eq!(loaded.errors.len(), 1);
+/// assert!(loaded.errors[0].contains("error[HST019] host.configuration:"));
+/// ```
 #[must_use]
 pub fn host(dir: Option<&Path>) -> Host {
     let mut host = Host::default();
@@ -354,9 +384,9 @@ pub fn host(dir: Option<&Path>) -> Host {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(error) => {
-            host.errors.push(format!(
-                "{}: cannot enumerate: {error}",
-                visible_path(dir)
+            host.errors.push(host_message(
+                dir,
+                format_args!("cannot enumerate: {error}"),
             ));
             return host;
         }
@@ -366,9 +396,9 @@ pub fn host(dir: Option<&Path>) -> Host {
         let entry = match entry {
             Ok(entry) => entry,
             Err(error) => {
-                host.errors.push(format!(
-                    "{}: cannot read directory entry: {error}",
-                    visible_path(dir)
+                host.errors.push(host_message(
+                    dir,
+                    format_args!("cannot read directory entry: {error}"),
                 ));
                 continue;
             }
@@ -380,10 +410,8 @@ pub fn host(dir: Option<&Path>) -> Host {
         if let Some(name) = path.file_stem().and_then(|name| name.to_str()) {
             names.push(name.to_owned());
         } else {
-            host.errors.push(format!(
-                "{}: invalid module filename",
-                visible_path(&path)
-            ));
+            host.errors
+                .push(host_message(&path, "invalid module filename"));
         }
     }
     names.sort();
@@ -394,9 +422,9 @@ pub fn host(dir: Option<&Path>) -> Host {
         let text = match fs::read_to_string(&path) {
             Ok(text) => text,
             Err(error) => {
-                host.errors.push(format!(
-                    "{}: cannot read: {error}",
-                    visible_path(&path)
+                host.errors.push(host_message(
+                    &path,
+                    format_args!("cannot read: {error}"),
                 ));
                 continue;
             }
@@ -418,6 +446,14 @@ pub fn host(dir: Option<&Path>) -> Host {
         host.sources.push((name, path, text));
     }
     host
+}
+
+fn host_message(path: &Path, reason: impl fmt::Display) -> String {
+    format!(
+        "{}: {}",
+        display_path(path),
+        crate::labelled(&hst::CONFIGURATION, reason)
+    )
 }
 
 /// A file module a document uses.

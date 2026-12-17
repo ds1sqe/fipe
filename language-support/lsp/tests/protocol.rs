@@ -82,6 +82,10 @@ fn a_body_that_is_not_json_is_a_parse_error_and_the_server_goes_on() {
         .find(|message| message["id"].is_null())
         .unwrap_or_else(|| panic!("{replies:?}"));
     assert_eq!(parse["error"]["code"], -32700);
+    assert!(parse["error"]["message"]
+        .as_str()
+        .unwrap()
+        .starts_with("error[CLI130] cli.lsp.json: parse error: "));
     assert!(replies.iter().any(|message| message["id"] == 1));
 }
 
@@ -97,6 +101,8 @@ fn a_body_too_long_is_dropped_unread_and_the_server_goes_on() {
     let (clean, replies) = run(input);
     assert!(clean, "{replies:?}");
     assert_eq!(replies[1]["error"]["code"], -32700, "{replies:?}");
+    assert_eq!(replies[1]["error"]["message"],
+        format!("error[CLI129] cli.lsp.body-size: a message of {length} bytes is too long"));
     assert!(replies.iter().any(|message| message["id"] == 999));
 }
 
@@ -126,6 +132,12 @@ fn requests_out_of_the_lifecycle_are_refused() {
         .iter()
         .any(|m| m["id"] == 3 && m["result"].is_null()));
     assert_eq!(code(&replies, 4), -32600);
+    for (id, key) in [(1, "CLI132"), (2, "CLI134"), (4, "CLI133")] {
+        assert!(common::message(&replies, id)["error"]["message"]
+            .as_str()
+            .unwrap()
+            .starts_with(&format!("error[{key}] cli.lsp.")));
+    }
 }
 
 #[test]
@@ -258,6 +270,10 @@ fn invalid_host_options_leave_initialization_waiting_and_unmodified() {
             shutdown_and_exit()[1].clone(),
         ]));
         assert_eq!(code(&replies, 1), -32602);
+        assert!(common::message(&replies, 1)["error"]["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("error[CLI139] cli.lsp.host:"));
         assert_eq!(code(&replies, 2), -32002);
         let capabilities =
             &replies.iter().find(|reply| reply["id"] == 3).unwrap()["result"]
@@ -414,10 +430,118 @@ fn header_limits_end_the_real_server_before_later_requests() {
         assert_eq!(
             error,
             if case == 0 {
-                "fipe-lsp: header line exceeds 8192 bytes\n"
+                "fipe-lsp: error[CLI124] cli.lsp.header-line: header line exceeds 8192 bytes\n"
             } else {
-                "fipe-lsp: headers exceed 32768 bytes\n"
+                "fipe-lsp: error[CLI125] cli.lsp.headers: headers exceed 32768 bytes\n"
             }
         );
     }
+}
+
+#[test]
+fn a_missing_length_and_an_empty_final_length_have_distinct_errors() {
+    for (case, header, label, detail) in [
+        (
+            3,
+            "X: 1\r\n\r\n",
+            "error[CLI127] cli.lsp.missing-length",
+            "no Content-Length",
+        ),
+        (
+            4,
+            "Content-Length: 2\r\nContent-Length:\r\n\r\n",
+            "error[CLI128] cli.lsp.length",
+            "invalid Content-Length",
+        ),
+    ] {
+        let options = Options::default();
+        let mut output = Vec::new();
+        let (entry, cause) = fipe_lsp::serve_with_entry(
+            &mut header.as_bytes(),
+            &mut output,
+            &options,
+        )
+        .unwrap_err();
+        assert_eq!(entry.label().to_string(), label);
+        for error in [
+            cause,
+            transport::frame(&mut header.as_bytes()).unwrap_err(),
+            transport::read(&mut header.as_bytes()).unwrap_err(),
+            serve(&mut header.as_bytes(), &mut output, &options).unwrap_err(),
+        ] {
+            assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+            assert_eq!(error.to_string(), detail);
+        }
+        assert!(output.is_empty());
+        let (status, stdout, stderr) = header_process(header.into(), case);
+        assert_eq!(status.code(), Some(1));
+        assert!(stdout.is_empty());
+        assert_eq!(stderr, format!("fipe-lsp: {label}: {detail}\n"));
+    }
+}
+
+#[test]
+fn refused_requests_keep_their_ids_and_allow_a_later_query() {
+    let file = uri(&root().join("scratch/positions.fipe"));
+    let mut messages = vec![
+        initialize(),
+        json!({"id":"a\n雪", "method":false}),
+        request(2, "no\nmethod\u{2028}é\u{2029}"),
+        open(&file, "x = 1\nx\n"),
+        common::at(3, "textDocument/hover", &file, (1, 0)),
+        common::at(4, "textDocument/definition", &file, (1, 0)),
+        common::at(5, "textDocument/hover", &file, (1, 0)),
+    ];
+    messages[4]["params"]["position"]["line"] = json!("1\n2");
+    messages[5]["params"]["position"]["character"] =
+        json!(u64::from(u32::MAX) + 1);
+    messages.extend(shutdown_and_exit());
+    let (clean, replies) = run(framed(&messages));
+    assert!(clean);
+    assert_eq!(
+        replies[1],
+        json!({
+            "jsonrpc":"2.0", "id":"a\n雪", "error":{
+                "code":-32600, "message":"error[CLI131] cli.lsp.method: invalid request: expected a string method"
+            }
+        })
+    );
+    assert_eq!(code(&replies, 2), -32601);
+    assert_eq!(
+        replies[2]["error"]["message"],
+        r"error[CLI135] cli.lsp.unsupported: method not found: no\nmethod\u{2028}é\u{2029}"
+    );
+    for id in [3, 4] {
+        assert_eq!(code(&replies, id), -32602);
+        let text = common::message(&replies, id)["error"]["message"]
+            .as_str()
+            .unwrap();
+        assert!(text.starts_with("error[CLI136] cli.lsp.params:"));
+        assert!(!text.chars().any(fipe_base::error::needs_field_escape));
+    }
+    assert!(common::message(&replies, 5)["result"]["contents"].is_object());
+}
+
+#[test]
+fn interface_settings_are_checked_before_reading_any_files() {
+    let mut messages = Vec::new();
+    for (id, interfaces) in [(1, json!(false)), (2, json!([{"module":1}]))] {
+        let mut message = request(id, "initialize");
+        message["params"] = json!({"initializationOptions":{
+            "interfaces":interfaces,"host":"missing host"
+        }});
+        messages.push(message);
+    }
+    messages.push(initialize());
+    messages.extend(shutdown_and_exit());
+    let (clean, replies) = run(framed(&messages));
+    assert!(clean);
+    for (id, entry) in [(1, "CLI137"), (2, "CLI138")] {
+        assert_eq!(code(&replies, id), -32602);
+        let text = common::message(&replies, id)["error"]["message"]
+            .as_str()
+            .unwrap();
+        assert!(text.starts_with(&format!("error[{entry}] cli.lsp.interface")));
+    }
+    assert!(common::message(&replies, 0)["result"].is_object());
 }
