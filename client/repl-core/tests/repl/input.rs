@@ -31,7 +31,7 @@ fn a_vertical_pipeline_is_one_entry() {
     assert_eq!(
         text,
         "fault at 1:7: error[RUN008] run.host: host: no host for commands.read\nls -l /var/log\n      \
-         ^^^^^^^^\nno accepted line\nfipe> "
+         ^^^^^^^^\nerror[REP007] repl.no-accepted-line: no accepted line\nfipe> "
     );
     let text = written(test_feed(&mut repl,
         b"names = _ => ls -l /var/log\n    | filter (e => e.size > 1)\n    | map .name\n:t\n",

@@ -66,8 +66,32 @@ fn load_without_a_stem_and_unknown_commands_say_so() {
         written(test_feed(&mut Repl::new(), b":load\n:bogus 1\n:ast x\n"));
     assert_eq!(
         text,
-        "usage: :load <stem or path>\nunknown command :bogus\n\
-         usage: :ast (the last line that parsed)\nfipe> "
+        "error[REP009] repl.load-path: missing file name. Use :load <stem or path>\n\
+         error[REP005] repl.unknown-command: unknown command :bogus 1\n\
+         error[REP006] repl.extra-argument: :ast takes no argument, got `x`\nfipe> "
+    );
+}
+
+#[test]
+fn load_uses_the_original_path_and_prints_one_diagnostic_header() {
+    let mut repl = Repl::new();
+    let dir = "(é space\nroom\t1)";
+    let input = format!(":load {dir}/123.fipe\n:load {dir}/fs.fipe\n");
+    assert_eq!(
+        written(test_feed(&mut repl, input.as_bytes())),
+        "(é space\\nroom\\t1)/123.fipe: error[REP011] repl.module-name: no module name in the file name\n\
+         (é space\\nroom\\t1)/fs.fipe: error[REP012] repl.host-module: `fs` is reserved for a host module\nfipe> "
+    );
+    let path = format!("{dir}/m.fipe");
+    let request = test_feed(&mut repl, format!(":load {path}\n").as_bytes());
+    let id = file_request(&request, &path);
+    let reply =
+        test_file(&mut repl, &id, &path, Some("pub n: Integer = True\n"))
+            .unwrap();
+    assert_eq!(
+        written(reply),
+        "(é space\\nroom\\t1)/m.fipe:1:18: error[TYP004] type.mismatch: expected Integer, found Bool\n\
+         pub n: Integer = True\n                 ^^^^\nfipe> "
     );
 }
 

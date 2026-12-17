@@ -16,7 +16,7 @@ use alloc::{
     vec::Vec,
 };
 use fipe_admit::admit::{CheckedReport, PrepareError};
-use fipe_base::error::hst;
+use fipe_base::error::{hst, rep};
 use fipe_embed::embed::{Outcome, Reply, Request};
 use fipe_semantic::decl::{self, Declarations};
 
@@ -95,7 +95,10 @@ impl<H> Repl<H> {
     pub(super) fn request_host(&mut self, dir: &str, out: &mut Outs) {
         let dir = if dir.is_empty() { HOST_DIR } else { dir };
         if dir.contains('\0') {
-            out.write(b"host path contains a NUL character\n");
+            out.error(
+                &rep::HOST_NUL,
+                &format!("host path contains a NUL character in `{dir}`"),
+            );
             return;
         }
         let id = RequestId::new();
@@ -162,7 +165,9 @@ impl<H> Repl<H> {
         let parts = match checked {
             Ok(parts) => parts,
             Err(reason) => {
-                return out.write(format!("{dir}: {reason}\n").as_bytes());
+                return out.write(
+                    format!("{}: {reason}\n", decl::visible(dir)).as_bytes(),
+                );
             }
         };
         let replacement = Replacement {

@@ -48,6 +48,7 @@ fn catalogue_matches_family_rules_and_golden_files() {
         ("ART", "artifact", include_str!("art.ids")),
         ("HST", "host", include_str!("hst.ids")),
         ("ANA", "analysis", include_str!("ana.ids")),
+        ("REP", "repl", include_str!("rep.ids")),
     ];
     assert_eq!(families().len(), expected.len());
 

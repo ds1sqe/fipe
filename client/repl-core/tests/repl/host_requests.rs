@@ -40,9 +40,12 @@ fn host_replays_whole_entries() {
 fn host_directory_is_a_path_not_repl_input() {
     let mut repl = Repl::new();
     let outs = repl.host_directory("dir\n:q").unwrap();
-    file_request(&outs, "dir\n:q/commands.fipe");
-    assert!(written(Repl::new().host_directory("dir\0suffix").unwrap())
-        .contains("NUL"));
+    let file = file_request(&outs, "dir\n:q/commands.fipe");
+    let reply = repl.file(&file, "dir\n:q/commands.fipe", None).unwrap();
+    assert_eq!(written(reply),
+        "dir\\n:q/commands.fipe: error[REP015] repl.host-file: host file not found or unreadable\nfipe> ");
+    assert_eq!(written(repl.host_directory("dir\0suffix").unwrap()),
+        "error[REP014] repl.host-nul: host path contains a NUL character in `dir\\u{0}suffix`\n");
 }
 
 #[test]

@@ -88,7 +88,29 @@ fn repl_read_error_closes_before_retaining_exit_two() {
     let (stdout, stderr, code) = shown(&output);
     assert_eq!(code, 2);
     assert_eq!(stderr, "");
-    assert!(stdout.ends_with("cannot read standard input\n"), "{stdout}");
+    assert!(
+        stdout.ends_with(
+            "error[REP017] repl.input-read: cannot read standard input\n"
+        ),
+        "{stdout}"
+    );
+}
+
+#[test]
+fn repl_command_refusals_keep_the_next_evaluation() {
+    let dir = scratch("repl-commands");
+    let input = b":bad\n:q later\n:help absent\n40 + 2";
+    let output = fipe(&dir, &["repl"], input);
+    assert_eq!(
+        shown(&output),
+        (
+            "host: adaptor/host/host/decl\n\
+             fipe> error[REP005] repl.unknown-command: unknown command :bad\n\
+             fipe> error[REP006] repl.extra-argument: :q takes no argument, got `later`\n\
+             fipe> no name `absent` in scope\nfipe> \n42\n".into(),
+            String::new(), 0
+        )
+    );
 }
 
 fn file_fault(name: &str) {

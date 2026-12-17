@@ -104,11 +104,78 @@ fn a_use_after_a_withdrawn_load_says_how_to_load_it_again() {
     let outs = test_feed(&mut repl, b"use m\n\n");
     let id = file_request(&outs, "m.fipe");
     let text = written(test_file(&mut repl, &id, "m.fipe", None).unwrap());
-    assert!(
-        text.starts_with(
-            "`m`: its `:load` of a/m.fipe was withdrawn; load it again with `:load a/m.fipe`\n"
-        ),
-        "{text}"
+    assert_eq!(
+        text,
+        "`m`: error[REP013] repl.withdrawn-load: the earlier load of a/m.fipe was withdrawn. \
+         Check the file, then repeat your original line or `:load` command with its original path.\n\
+         1:5: error[RES012] resolve.unknown-module: unknown module\nuse m\n    ^\nfipe> "
+    );
+}
+
+#[test]
+fn a_withdrawn_load_keeps_a_tab_distinct_from_backslash_t() {
+    const TAB: &str = "café\tone/m.fipe";
+    const LETTERS: &str = "café\\tone/m.fipe";
+    for (path, other, number) in [(TAB, LETTERS, 42), (LETTERS, TAB, 17)] {
+        let mut repl = Repl::new();
+        let line = format!(":load {path}\n");
+        let first = file_request(&test_feed(&mut repl, line.as_bytes()), path);
+        let fault =
+            test_file(&mut repl, &first, path, Some("pub n = 1.0 / 0.0\n"))
+                .unwrap();
+        assert!(written(fault).contains("error[RUN003]"));
+
+        let id = file_request(&test_feed(&mut repl, b"use m\n\n"), "m.fipe");
+        let missing = test_file(&mut repl, &id, "m.fipe", None).unwrap();
+        assert_eq!(
+            written(missing),
+            "`m`: error[REP013] repl.withdrawn-load: the earlier load of café\\tone/m.fipe was withdrawn. \
+             Check the file, then repeat your original line or `:load` command with its original path.\n\
+             1:5: error[RES012] resolve.unknown-module: unknown module\nuse m\n    ^\nfipe> "
+        );
+
+        let id = file_request(&test_feed(&mut repl, line.as_bytes()), path);
+        assert_ne!(id, first);
+        assert_eq!(repl.file(&id, other, None), Err(DriveError::WrongRequest));
+        let file = format!("pub n = {number}\n");
+        let loaded = test_file(&mut repl, &id, path, Some(&file)).unwrap();
+        assert_eq!(written(loaded), "fipe> ");
+        assert_eq!(
+            written(test_feed(&mut repl, b"m.n\n\n")),
+            format!("{number}\nfipe> ")
+        );
+    }
+}
+
+#[test]
+fn a_withdrawn_child_is_requested_again_through_its_parent() {
+    const PATH: &str = "book/fs.fipe";
+    let mut repl = Repl::new();
+    let request_child = |repl: &mut Repl| {
+        let book = file_request(&test_feed(repl, b"use book\n\n"), "book.fipe");
+        let source = "pub use self.fs as item\n";
+        let outs = test_file(repl, &book, "book.fipe", Some(source)).unwrap();
+        file_request(&outs, PATH)
+    };
+    let id = request_child(&mut repl);
+    let fault =
+        test_file(&mut repl, &id, PATH, Some("pub n = 1.0 / 0.0\n")).unwrap();
+    assert!(written(fault).contains("error[RUN003]"));
+    let id = request_child(&mut repl);
+    let missing = test_file(&mut repl, &id, PATH, None).unwrap();
+    assert_eq!(
+        written(missing),
+        "`book.fs`: error[REP013] repl.withdrawn-load: the earlier load of book/fs.fipe was withdrawn. \
+         Check the file, then repeat your original line or `:load` command with its original path.\n\
+         book.fipe:1:9: error[RES012] resolve.unknown-module: unknown module\n\
+         pub use self.fs as item\n        ^^^^^^^\nfipe> "
+    );
+    let id = request_child(&mut repl);
+    let loaded = test_file(&mut repl, &id, PATH, Some("pub n = 42\n")).unwrap();
+    assert_eq!(written(loaded), "fipe> ");
+    assert_eq!(
+        written(test_feed(&mut repl, b"book.item.n\n\n")),
+        "42\nfipe> "
     );
 }
 

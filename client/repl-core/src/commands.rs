@@ -1,13 +1,15 @@
 //! Colon commands and their arguments.
 
+#![deny(clippy::wildcard_enum_match_arm)]
+
 use crate::{
     describe::{names, types},
     host::HOST,
-    ir, mir, render, Mode, Outs, Repl,
+    ir, mir, render, rep, Mode, Outs, Repl,
 };
 use alloc::{format, string::String, vec::Vec};
 use fipe_base::token::Source;
-use fipe_semantic::{decl, resolve, resolve::Origin, typed};
+use fipe_semantic::{decl, resolve::Origin, typed};
 
 /// The commands: how each is written, and what it does.
 pub const COMMANDS: [(&str, &str); 10] = [
@@ -59,17 +61,17 @@ impl<H> Repl<H> {
             }
             ("t", "") => match &self.last {
                 Some((report, text)) => types(&self.session, report, text, out),
-                None => out.write(b"no accepted line\n"),
+                None => out.error(&rep::NO_ACCEPTED_LINE, "no accepted line"),
             },
             ("t", arg) => self.start(arg, Mode::Types, out),
             ("ir", "") => match &self.last {
                 Some(_) => ir::render(self.display(None).as_ref(), out),
-                None => out.write(b"no accepted line\n"),
+                None => out.error(&rep::NO_ACCEPTED_LINE, "no accepted line"),
             },
             ("ir", arg) => self.start(arg, Mode::Ir, out),
             ("mir", "") => match &self.last {
                 Some(_) => mir::render(self.display(None).as_ref(), out),
-                None => out.write(b"no accepted line\n"),
+                None => out.error(&rep::NO_ACCEPTED_LINE, "no accepted line"),
             },
             ("mir", arg) => self.start(arg, Mode::Mir, out),
             ("checks", arg) => {
@@ -79,19 +81,26 @@ impl<H> Repl<H> {
                 self.checks((!arg.is_empty()).then_some(arg), out);
             }
             ("ast", "") => self.ast(out),
-            ("ast", _) => {
-                out.write(b"usage: :ast (the last line that parsed)\n");
-            }
+            ("ast" | "q", arg) => out.error(
+                &rep::EXTRA_ARGUMENT,
+                &format!(":{name} takes no argument, got `{arg}`"),
+            ),
             ("r", "") => match &self.last {
                 Some((report, text)) => names(&self.session, report, text, out),
-                None => out.write(b"no accepted line\n"),
+                None => out.error(&rep::NO_ACCEPTED_LINE, "no accepted line"),
             },
             ("r", line) => self.start(line, Mode::Resolve, out),
-            ("load", "") => out.write(b"usage: :load <stem or path>\n"),
+            ("load", "") => out.error(
+                &rep::LOAD_PATH,
+                "missing file name. Use :load <stem or path>",
+            ),
             ("load", arg) => self.load(arg, out),
             ("host", dir) => self.request_host(dir, out),
             ("help", arg) => self.help(arg, out),
-            _ => out.write(format!("unknown command :{name}\n").as_bytes()),
+            _ => out.error(
+                &rep::UNKNOWN_COMMAND,
+                &format!("unknown command :{command}"),
+            ),
         }
     }
 
@@ -107,20 +116,26 @@ impl<H> Repl<H> {
             for command in &COMMANDS {
                 out.write(line(command).as_bytes());
             }
-        } else if let Some(name) = arg.strip_prefix(':') {
+        } else if let Some(name) = arg.strip_prefix(':').filter(|name| {
+            !name.is_empty() && !name.contains(char::is_whitespace)
+        }) {
             let found = COMMANDS
                 .iter()
                 .find(|(usage, _)| usage[1..].split(' ').next() == Some(name));
             match found {
                 Some(command) => out.write(line(command).as_bytes()),
-                None => {
-                    out.write(format!("unknown command :{name}\n").as_bytes());
-                }
+                None => out.error(
+                    &rep::UNKNOWN_COMMAND,
+                    &format!("unknown command :{name}"),
+                ),
             }
         } else if is_name(arg) {
             self.start(arg, Mode::Help, out);
         } else {
-            out.write(b"usage: :help [name or :command]\n");
+            out.error(
+                &rep::HELP_ARGUMENT,
+                &format!(":help expects a name or :command, got `{arg}`"),
+            );
         }
     }
 
@@ -161,12 +176,16 @@ impl<H> Repl<H> {
             }
             if counts.get(line).is_some_and(|count| *count > 1) {
                 let (source, prefix, offset) = match &check.place_origin {
-                    resolve::Origin::File(stem) => (
+                    Origin::File(stem) => (
                         self.shown(stem).unwrap_or_default(),
                         format!("{stem}:"),
                         0,
                     ),
-                    _ => sources
+                    Origin::This
+                    | Origin::Prelude
+                    | Origin::Commands
+                    | Origin::Host(_)
+                    | Origin::Line(_) => sources
                         .range(..=check.place.start)
                         .next_back()
                         .map_or_else(
@@ -218,12 +237,20 @@ impl<H> Repl<H> {
         let file = stem.rsplit('/').next().unwrap_or(stem);
         let name = module_name(file);
         if name.is_empty() {
-            let text = format!("{arg}: no module name in the file name\n");
+            let text = format!(
+                "{}: {}: no module name in the file name\n",
+                decl::visible(arg),
+                rep::MODULE_NAME.label()
+            );
             return out.write(text.as_bytes());
         }
         // The host's modules shadow file modules once `:host` runs.
         if HOST[1..].contains(&name.as_str()) {
-            let text = format!("{arg}: `{name}` is a host module\n");
+            let text = format!(
+                "{}: {}: `{name}` is reserved for a host module\n",
+                decl::visible(arg),
+                rep::HOST_MODULE.label()
+            );
             return out.write(text.as_bytes());
         }
         let path = format!("{stem}.fipe");

@@ -15,7 +15,12 @@ fn help_lists_every_command_on_one_line() {
     let text = written(test_feed(&mut Repl::new(), b":help :t\n:help :zz\n"));
     assert!(text.starts_with(":t [line]"), "{text}");
     assert_eq!(text.lines().count(), 3, "{text}");
-    assert!(text.contains("unknown command :zz\n"), "{text}");
+    assert!(
+        text.contains(
+            "error[REP005] repl.unknown-command: unknown command :zz\n"
+        ),
+        "{text}"
+    );
 }
 
 #[test]
@@ -32,7 +37,7 @@ fn help_on_a_name_prints_its_doc_and_type_as_t_does() {
     assert_eq!(
         text,
         "no name `nosuch` in scope\n\
-         usage: :help [name or :command]\nfipe> "
+         error[REP010] repl.help-argument: :help expects a name or :command, got `1 + 2`\nfipe> "
     );
 }
 
@@ -96,11 +101,42 @@ fn commands_use_words() {
 fn commands_accept_tabs_and_reject_extra_arguments() {
     let mut repl = Repl::new();
     assert!(written(test_feed(&mut repl, b":t\t1\n")).contains("1: Integer"));
-    assert!(written(test_feed(&mut repl, b":q extra\n"))
-        .contains("unknown command"));
-    assert!(
-        written(test_feed(&mut repl, b":ast extra\n")).contains("usage: :ast")
-    );
+    assert_eq!(written(test_feed(&mut repl, b":q extra\n")),
+        "error[REP006] repl.extra-argument: :q takes no argument, got `extra`\nfipe> ");
+    assert_eq!(written(test_feed(&mut repl, b":ast extra\n")),
+        "error[REP006] repl.extra-argument: :ast takes no argument, got `extra`\nfipe> ");
     let outs = test_feed(&mut repl, b":host\tdirectory\n");
     file_request(&outs, "directory/commands.fipe");
+}
+
+#[test]
+fn command_arguments_stay_on_their_diagnostic_line() {
+    let input =
+        ":what é\tvalue\n:ast (one\ntwo)\n:help :q extra\n:help absent\n:r 1\n";
+    assert_eq!(
+        written(test_feed(&mut Repl::new(), input.as_bytes())),
+        "error[REP005] repl.unknown-command: unknown command :what é\\tvalue\n\
+         error[REP006] repl.extra-argument: :ast takes no argument, got `(one\\ntwo)`\n\
+         error[REP010] repl.help-argument: :help expects a name or :command, got `:q extra`\n\
+         no name `absent` in scope\n\
+         no names to resolve: operators and literals name nothing\nfipe> "
+    );
+}
+
+#[test]
+fn commands_distinguish_parsed_and_accepted_history() {
+    let mut repl = Repl::new();
+    assert_eq!(
+        written(test_feed(&mut repl, b":ast\n:checks\n")),
+        "error[REP008] repl.no-parsed-line: no line has parsed\nfipe> "
+    );
+    let _ = test_feed(&mut repl, b"1.0 / 0.0\n\n");
+    assert!(written(test_feed(&mut repl, b":ast\n")).starts_with("Binary /\n"));
+    for command in [":r", ":t", ":ir", ":mir"] {
+        assert_eq!(
+            written(test_feed(&mut repl, format!("{command}\n").as_bytes())),
+            "error[REP007] repl.no-accepted-line: no accepted line\nfipe> "
+        );
+    }
+    assert_eq!(written(test_feed(&mut repl, b"42\n\n")), "42\nfipe> ");
 }

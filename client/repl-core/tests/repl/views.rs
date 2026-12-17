@@ -127,7 +127,7 @@ fn mir_without_an_argument_shows_the_last_accepted_line() {
     let mut repl = Repl::new();
     assert_eq!(
         written(test_feed(&mut repl, b":mir\n")),
-        "no accepted line\nfipe> "
+        "error[REP007] repl.no-accepted-line: no accepted line\nfipe> "
     );
     let text = written(test_feed(&mut repl, b"x = 2.5\n:mir\n"));
     assert!(text.contains("constant 0 = 2.5"), "{text}");

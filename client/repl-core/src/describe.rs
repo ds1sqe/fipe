@@ -1,9 +1,11 @@
 //! Views of a line's syntax, resolved names, types and compiled code.
 
+#![deny(clippy::wildcard_enum_match_arm)]
+
 use crate::{
     diagnostics::visible,
     render::{self, Context},
-    tree, Outs, Repl,
+    rep, tree, Outs, Repl,
 };
 use alloc::{format, string::String, vec::Vec};
 use fipe_admit::admit::{CheckedReport, CheckedSession};
@@ -17,7 +19,7 @@ use fipe_session::session::{self, Session};
 impl<H> Repl<H> {
     pub(super) fn ast(&self, out: &mut Outs) {
         let Some(report) = &self.parsed else {
-            return out.write(b"no line has parsed\n");
+            return out.error(&rep::NO_PARSED_LINE, "no line has parsed");
         };
         let Some(module) = report.module() else {
             return;

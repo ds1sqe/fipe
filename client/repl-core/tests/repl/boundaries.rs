@@ -3,6 +3,55 @@
 use super::*;
 
 #[test]
+fn driver_refusals_name_the_cause_and_keep_the_pending_operation() {
+    use fipe_base::error::Kind;
+    use fipe_repl_core::rep;
+    let mut repl = Repl::new();
+    let file = file_request(&repl.feed(b"use m\nm.value\n\n"), "m.fipe");
+    let request = repl.file(&file, "different.fipe", None).unwrap_err();
+    let busy = repl.host_sources("new", &[]).unwrap_err();
+    let accepted = repl.file(&file, "m.fipe", Some("pub value = 42")).unwrap();
+    let (run, start) = start_gate(&accepted);
+    let (ended, _, end) = end_gate(&repl.resume(&start).unwrap());
+    assert_eq!(run, ended);
+    let continuation = repl.resume(&start).unwrap_err();
+    assert_eq!(repl.close().unwrap_err(), busy);
+    assert_eq!(written(repl.resume(&end).unwrap()), "42\nfipe> ");
+    let close = repl.close().unwrap();
+    exit_gate(&mut repl, &close);
+    let closed = repl.host_directory("new").unwrap_err();
+    assert!(repl.close().unwrap().is_empty());
+
+    for (error, entry, text) in [
+        (request, &rep::WRONG_REQUEST, "error[REP001] repl.wrong-request: no pending request matches the reply kind, ID and any file path"),
+        (continuation, &rep::WRONG_CONTINUATION, "error[REP002] repl.wrong-continuation: no pending boundary matches this continuation"),
+        (busy, &rep::BUSY, "error[REP003] repl.busy: a request, boundary or replay is still pending"),
+        (closed, &rep::CLOSED, "error[REP004] repl.closed: the REPL has already exited"),
+    ] {
+        assert_eq!(error.entry(), entry);
+        assert_eq!(error.kind(), Kind::Usage);
+        assert_eq!(error.diagnostic().to_string(), text);
+    }
+}
+
+#[test]
+fn a_host_reply_keeps_its_line_break_in_the_fault_only() {
+    const DETAIL: &str = "first\nsecond\té";
+    let mut repl = hosted_ping();
+    let (_, start) = start_gate(&repl.feed(b"ping 1\n\n"));
+    let id = call_request(&repl.resume(&start).unwrap());
+    let reply =
+        answer(&mut repl, &id, |_| Reply::Value(Err(DETAIL.into()))).unwrap();
+    let (_, result, end) = end_gate(&reply);
+    let fipe_repl_core::RunEnd::Fault(fault) = result else {
+        panic!()
+    };
+    assert_eq!(fault.reason, value::Reason::Host(DETAIL.into()));
+    assert_eq!(written(repl.resume(&end).unwrap()),
+        "fault at 1:1: error[RUN008] run.host: host: first\\nsecond\\té\nping 1\n^^^^^^\nfipe> ");
+}
+
+#[test]
 fn buffered_runs_yield_before_effects_and_before_the_next_start() {
     use fipe_repl_core::RunEnd;
     let mut repl = hosted_ping();

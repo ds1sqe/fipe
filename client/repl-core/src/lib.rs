@@ -76,6 +76,13 @@ use fipe_admit::admit::{
     Limits, Offer, OfferLimits, Offers, ProducerLimits, RunError, RunLimits,
     Transport,
 };
+/// The error entries shared by the REPL and its terminal driver.
+///
+/// ```
+/// use fipe_repl_core::{rep, DriveError};
+/// assert_eq!(DriveError::Busy.entry(), &rep::BUSY);
+/// ```
+pub use fipe_base::error::rep;
 use fipe_check::check;
 pub use fipe_check::check::COMPILE_BUDGET;
 use fipe_embed::embed::Reply;
@@ -136,13 +143,13 @@ pub struct Repl<H = ()> {
     host_texts: Vec<(String, String)>,
     /// The directory the declaration sources came from.
     host_dir: String,
-    /// Paths `:load` chose for module names; others are `<name>.fipe`.
+    /// Paths used for loaded modules and their children, by module name.
     paths: Vec<(String, String)>,
     /// How many file texts, and which paths, stood before the line in
     /// progress: what a withdrawn line leaves.
     before: (usize, Vec<(String, String)>),
-    /// Paths `:load` chose on lines later withdrawn, by module name: a
-    /// later `use` of the name says why its file is not found.
+    /// Paths added by withdrawn lines, for a later request for the same
+    /// module that gets no file text.
     withdrawn_loads: Vec<(String, String)>,
     /// Whether the last output was a prompt, which exit ends with LF.
     prompted: bool,
@@ -230,6 +237,11 @@ enum Mode {
 struct Outs(Vec<Out>);
 
 impl Outs {
+    fn error(&mut self, entry: &fipe_base::error::Entry, detail: &str) {
+        let detail = fipe_semantic::decl::visible(detail);
+        self.write(format!("{}: {detail}\n", entry.label()).as_bytes());
+    }
+
     fn write(&mut self, bytes: &[u8]) {
         if let Some(Out::Write(last)) = self.0.last_mut() {
             last.extend_from_slice(bytes);

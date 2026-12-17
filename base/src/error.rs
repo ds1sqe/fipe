@@ -252,6 +252,15 @@ pub mod hst;
 /// ```
 pub mod ana;
 
+/// Interactive command, driver and platform diagnostics.
+///
+/// ```
+/// use fipe_base::error::rep;
+/// assert_eq!(rep::ALL[0], &rep::WRONG_REQUEST);
+/// assert!(rep::ALL.is_sorted_by_key(|entry| entry.id));
+/// ```
+pub mod rep;
+
 /// All families, each in id order.
 ///
 /// ```
@@ -275,6 +284,7 @@ pub const fn families() -> &'static [&'static [&'static Entry]] {
         art::ALL,
         hst::ALL,
         ana::ALL,
+        rep::ALL,
     ]
 }
 

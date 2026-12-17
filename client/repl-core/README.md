@@ -10,6 +10,25 @@ at end of input. The driver writes `Out::Write`, supplies file sources through
 `Repl::file`, and lets its host answer each call through `Repl::answer`. The
 `edit` and `highlight` modules provide terminal editing and token classes.
 
+## Diagnostics
+
+For a refused driver operation, use `DriveError::diagnostic()` to print
+the label and reason, for example
+`error[REP003] repl.busy: a request, boundary or replay is still pending`.
+`entry()` gives the catalogue entry and `kind()` its classification.
+`Display` gives the reason alone. The `rep` module re-exports the entries
+for drivers that report their own file or input errors.
+
+The core writes command diagnostics through `Out::Write`. A missing
+previous line is a command error. A valid query with no matching name,
+such as `:help absent`, gives an ordinary reply. For an explanation,
+run `fipe help error REP003` or `fipe help error repl.busy`.
+
+Pass the path from `Out::File` unchanged to `file`, even when a diagnostic
+shows a control character as `\n` or `\t`. Give the file's UTF-8 text or
+`None` if it cannot be read as text. A missing host file ends that load.
+The current host and the session's accepted lines remain available.
+
 ## Checked lines
 
 The REPL checks lines with a `fipe_admit::admit::CheckedSession` and runs them on

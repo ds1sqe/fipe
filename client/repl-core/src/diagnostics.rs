@@ -1,5 +1,7 @@
 //! Locating and rendering diagnostics, refusals and runtime faults.
 
+#![deny(clippy::wildcard_enum_match_arm)]
+
 use crate::{host_path, render::Context, Outs, Repl};
 use alloc::{format, string::String};
 use core::fmt::Write as _;
@@ -28,8 +30,9 @@ impl<H> Repl<H> {
         }
         let source = self.session.source();
         if end > source.len() {
-            return out
-                .write(format!("fault: {}\n", visible(reason)).as_bytes());
+            return out.write(
+                format!("fault: {}\n", decl::visible(reason)).as_bytes(),
+            );
         }
         let before = &source[..start];
         let number = before.matches("\n\n").count() + 1;
@@ -102,14 +105,14 @@ impl<H> Repl<H> {
                 }
             }
         }
-        match &origin {
-            Origin::This => located("", line, span, &reason, out),
+        let name = match &origin {
+            Origin::This => return located("", line, span, &reason, out),
             Origin::Line(_) => {
-                located("", self.session.source(), span, &reason, out);
+                return located("", self.session.source(), span, &reason, out);
             }
             Origin::File(stem) => {
                 let path = format!("{}:", self.path(stem));
-                located(
+                return located(
                     &path,
                     self.shown(stem).unwrap_or_default(),
                     span,
@@ -117,21 +120,21 @@ impl<H> Repl<H> {
                     out,
                 );
             }
-            Origin::Prelude | Origin::Commands | Origin::Host(_) => {
-                let name = match &origin {
-                    Origin::Host(name) => name.as_str(),
-                    Origin::Prelude => "prelude",
-                    _ => "commands",
-                };
-                if let Some((path, source)) = self.source_of(name) {
-                    located(&format!("{path}:"), source, span, &reason, out);
-                } else {
-                    out.write(
-                        format!("{name}: {reason} (source unavailable)\n")
-                            .as_bytes(),
-                    );
-                }
-            }
+            Origin::Host(name) => name.as_str(),
+            Origin::Prelude => "prelude",
+            Origin::Commands => "commands",
+        };
+        if let Some((path, source)) = self.source_of(name) {
+            located(&format!("{path}:"), source, span, &reason, out);
+        } else {
+            out.write(
+                format!(
+                    "{}: {} (source unavailable)\n",
+                    decl::visible(name),
+                    decl::visible(&reason)
+                )
+                .as_bytes(),
+            );
         }
     }
 
@@ -195,8 +198,8 @@ pub fn located(
     let padding = text
         .get(start..at)
         .map_or(0, |text| visible(text).chars().count());
-    let prefix = visible(prefix);
-    let reason = visible(reason);
+    let prefix = decl::visible(prefix);
+    let reason = decl::visible(reason);
     // Padding by repetition: a format width panics above 65535.
     let mut rendered = format!("{prefix}{line}:{col}: {reason}\n{row}\n");
     rendered.push_str(&" ".repeat(padding));

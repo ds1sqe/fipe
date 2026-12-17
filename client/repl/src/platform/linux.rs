@@ -14,6 +14,7 @@
 //! strand large blocks in a chunk.
 
 #![allow(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
 compile_error!("the `linux` platform is x86_64 Linux only");
@@ -314,14 +315,17 @@ extern "C" fn start(stack: *const usize) -> ! {
     exit(0)
 }
 
+/// Write each piece of a diagnostic directly, even when out of memory.
+struct Stderr;
+
+impl fmt::Write for Stderr {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        write_fd(2, text.as_bytes()).map_err(|()| fmt::Error)
+    }
+}
+
 #[panic_handler]
 fn panic(info: &PanicInfo) -> ! {
-    struct Stderr;
-    impl fmt::Write for Stderr {
-        fn write_str(&mut self, text: &str) -> fmt::Result {
-            write_fd(2, text.as_bytes()).map_err(|()| fmt::Error)
-        }
-    }
     cooked();
     let _ = writeln!(Stderr, "fipe-repl: {info}");
     exit(101)
@@ -344,7 +348,11 @@ struct State {
 
 /// No memory is left: say so and exit, never panic.
 fn exhausted() -> ! {
-    let _ = write_fd(2, b"fipe-repl: out of memory\n");
+    let _ = writeln!(
+        Stderr,
+        "fipe-repl: {}: out of memory",
+        crate::rep::MEMORY.label()
+    );
     exit(3)
 }
 

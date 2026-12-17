@@ -1,5 +1,7 @@
 //! Driving input through checking, execution and replies from the driver.
 
+#![deny(clippy::wildcard_enum_match_arm)]
+
 use crate::{
     describe::{names, types},
     diagnostics::{from_file, located, refused, unknown, visible},
@@ -7,7 +9,7 @@ use crate::{
     host::HOST,
     host_path, ir, mir,
     protocol::{DriveError, Out, RequestId, ResumeId, RunEnd, RunId},
-    render, Execution, Mode, Outs, Pending, Repl, Reset, Terminal, Wait,
+    render, rep, Execution, Mode, Outs, Pending, Repl, Reset, Terminal, Wait,
 };
 use alloc::{
     boxed::Box,
@@ -22,12 +24,25 @@ use fipe_admit::admit::{
 use fipe_ast::ast;
 use fipe_embed::embed::{Outcome, Reply, Request};
 use fipe_lex::lex::lex;
+use fipe_semantic::decl;
 use fipe_value::value::Value;
 use fipe_vm::vm::{Fault, Stop};
 
 impl<H> Repl<H> {
-    /// The answer to the last [`Out::File`]: its text, or `None` when
-    /// the path does not exist.
+    /// Answer the last [`Out::File`] with its text. Pass `None` when
+    /// the file is missing or cannot be read as UTF-8. Use the exact
+    /// requested path, including any control characters.
+    ///
+    /// ```
+    /// use fipe_repl_core::{Out, Repl};
+    /// let mut repl = Repl::new();
+    /// let request = repl.host_directory("my host").unwrap();
+    /// let [Out::File { id, path }] = &request[..] else { panic!() };
+    /// assert_eq!(path, "my host/commands.fipe");
+    /// let reply = repl.file(id, path, None).unwrap();
+    /// let [Out::Write(text)] = &reply[..] else { panic!() };
+    /// assert!(text.starts_with(b"my host/commands.fipe: error[REP015] repl.host-file: "));
+    /// ```
     ///
     /// # Errors
     /// [`DriveError::WrongRequest`] unless this identity and path are pending.
@@ -77,9 +92,12 @@ impl<H> Repl<H> {
                 } else if let Some((name, path)) =
                     self.withdrawn_loads.iter().find(|(name, _)| *name == stem)
                 {
+                    let path = decl::visible(path);
                     out.write(
                         format!(
-                            "`{name}`: its `:load` of {path} was withdrawn; load it again with `:load {path}`\n"
+                            "`{name}`: {}: the earlier load of {path} was withdrawn. \
+                             Check the file, then repeat your original line or `:load` command with its original path.\n",
+                            rep::WITHDRAWN_LOAD.label()
                         )
                         .as_bytes(),
                     );
@@ -94,7 +112,14 @@ impl<H> Repl<H> {
                 }
             }
             Some(Wait::Host { dir, mut texts, .. }) => match text {
-                None => out.write(format!("{path}: not found\n").as_bytes()),
+                None => out.write(
+                    format!(
+                        "{}: {}: host file not found or unreadable\n",
+                        decl::visible(path),
+                        rep::HOST_FILE.label()
+                    )
+                    .as_bytes(),
+                ),
                 Some(text) => {
                     texts.push(text.to_string());
                     if let Some(name) = HOST.get(texts.len()) {

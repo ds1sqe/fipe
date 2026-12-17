@@ -14,6 +14,7 @@
 
 #![cfg_attr(feature = "linux", no_std)]
 #![deny(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 #[cfg(all(feature = "std", feature = "linux"))]
 compile_error!("enable exactly one platform feature: `std` or `linux`");
@@ -37,9 +38,9 @@ pub use fipe_repl_core::Parking;
 use fipe_repl_core::{
     edit::{Editor, Event, Keys, View},
     highlight::Class,
-    OffersOf, Out, Repl, BUDGET, COMPILE_BUDGET,
+    rep, OffersOf, Out, Repl, BUDGET, COMPILE_BUDGET,
 };
-use fipe_semantic::decl::Declarations;
+use fipe_semantic::decl::{visible, Declarations};
 
 const USAGE: &str = "usage: fipe-repl [--cwd <dir>] [--host <dir>] \
     [--strict] [--budget <n>] [--compile-budget <n>]\n";
@@ -255,7 +256,7 @@ fn dispose<H>(
                 }
             }
             Err(fipe_repl_core::DriveError::Busy) => {}
-            Err(error) => panic!("cannot close REPL: {error:?}"),
+            Err(error) => panic!("cannot close REPL: {}", error.diagnostic()),
         }
         let boundary = outs
             .iter()
@@ -303,7 +304,11 @@ fn act<H>(
             Out::File { id, path } => {
                 let text = platform::read_file(&path);
                 if text.is_none() {
-                    let message = format!("{path}: cannot read file\n");
+                    let message = format!(
+                        "{}: {}: cannot read file as UTF-8 text\n",
+                        visible(&path),
+                        rep::FILE_READ.label()
+                    );
                     match last.as_deref_mut() {
                         Some(last) => {
                             write_edited(output, message.as_bytes(), "", last)?;
@@ -578,7 +583,11 @@ const fn sgr(class: Class) -> u8 {
 /// Bytes from stdin; 0 at end of input. A read error ends the REPL.
 fn read(output: &mut Output, buffer: &mut [u8]) -> Result<usize, ()> {
     platform::read(buffer).inspect_err(|()| {
-        let _ = output.write(b"cannot read standard input\n");
+        let message = format!(
+            "{}: cannot read standard input\n",
+            rep::INPUT_READ.label()
+        );
+        let _ = output.write(message.as_bytes());
     })
 }
 
@@ -590,25 +599,49 @@ fn arguments() -> Result<Options, String> {
     let mut budget = BUDGET;
     let mut compile_budget = COMPILE_BUDGET;
     while let Some(arg) = args.next() {
-        if arg == "--strict" {
-            strict = true;
-            continue;
-        }
-        match (arg.as_str(), args.next()) {
-            ("--host", Some(dir)) => host = Some(dir),
-            ("--budget", Some(units)) => match units.parse() {
-                Ok(units) => budget = units,
-                Err(_) => return Err(USAGE.into()),
-            },
-            ("--compile-budget", Some(units)) => match units.parse() {
-                Ok(units) => compile_budget = units,
-                Err(_) => return Err(USAGE.into()),
-            },
-            ("--cwd", Some(dir)) if platform::chdir(&dir) => {}
-            ("--cwd", Some(dir)) => {
-                return Err(format!("{dir}: no such directory\n"))
+        let mut value = || {
+            args.next().ok_or_else(|| {
+                format!(
+                    "{}: missing value for {arg}\n{USAGE}",
+                    rep::MISSING_VALUE.label()
+                )
+            })
+        };
+        match arg.as_str() {
+            "--strict" => strict = true,
+            "--host" => host = Some(value()?),
+            "--budget" | "--compile-budget" => {
+                let units = value()?;
+                let number = units.parse().map_err(|error| {
+                    format!(
+                        "{}: {arg} needs an unsigned 64-bit integer, got `{}` ({error})\n{USAGE}",
+                        rep::BUDGET.label(), visible(&units)
+                    )
+                })?;
+                if arg == "--budget" {
+                    budget = number;
+                } else {
+                    compile_budget = number;
+                }
             }
-            _ => return Err(USAGE.into()),
+            "--cwd" => {
+                let dir = value()?;
+                if !platform::chdir(&dir) {
+                    let path = if dir.is_empty() { "\"\"" } else { &dir };
+                    return Err(format!(
+                        "{}: {}: cannot change working directory for --cwd\n",
+                        visible(path),
+                        rep::DIRECTORY.label()
+                    ));
+                }
+            }
+            _ => {
+                return Err(format!(
+                    "{}: unrecognized argument `{}`\n{USAGE}",
+                    rep::OPTION.label(),
+                    visible(&arg)
+                ))
+            }
         }
     }
     Ok(Options {

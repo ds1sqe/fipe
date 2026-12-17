@@ -17,6 +17,28 @@ An entry is the input up to a blank line; `....> ` prompts for its next
 line. A line starting with `:` is a command; `:help` lists them, one line
 each, and `:help name` prints a name's doc and type as `:t` does.
 
+Both commands print interactive errors with a catalogue label. For
+example, `:q later` leaves the session open and prints this line.
+
+```text
+error[REP006] repl.extra-argument: :q takes no argument, got `later`
+```
+
+Run `fipe help error REP006` or
+`fipe help error repl.extra-argument` for the explanation and fix.
+Command help, a name query with no match and the notice for an already
+loaded module remain ordinary replies.
+
+An unreadable file first produces a read diagnostic. The core then
+reports what the missing text means for the import or host load.
+For example, an absent host file gives `REP016` followed by `REP015`.
+Control characters in diagnostic fields are shown on one line.
+
+The standalone command prints option errors on standard output and
+exits with status 2. An input error also exits with status 2. The
+alternative Linux program reports a memory refusal on standard error
+with `REP022` and exits with status 3.
+
 At a terminal the line is edited in place: Left, Right, Home and End
 (Ctrl-A, Ctrl-E) move; Backspace, Delete, Ctrl-K, Ctrl-U and Ctrl-W
 delete; Up and Down recall earlier lines; Tab completes the names in
@@ -60,9 +82,12 @@ before a call keeps the host from answering it. The CLI adapter writes its Host
 output there, before and after effects. A rendering error or
 fatal `around` stops later input/effects, preserves already computed End/Reset
 outcomes, closes before acknowledging another Start, restores cooked mode and
-exits with code 2. Output stops after its first error; partial bytes and discarded tails are
-not retried or recoverable. This is explicit disposal, not payload cleanup or
-rollback. Raw mode requires both stdin and stdout to be terminals. Cleanup applies
+exits with code 2. This is explicit disposal, not payload cleanup or rollback.
+
+The driver issues no more writes after the first output error. On the
+`std` platform Rust may still try to flush its global stdout buffer during
+process exit, so a buffered prompt can appear then.
+Raw mode requires both stdin and stdout to be terminals. Cleanup applies
 to observed errors; external process termination, including an inherited fatal
 SIGPIPE disposition, has no restoration guarantee.
 

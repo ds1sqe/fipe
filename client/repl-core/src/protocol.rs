@@ -1,9 +1,13 @@
 //! REPL outputs, request and boundary IDs, run ends, refusals and driver-supplied host functions.
 
+#![deny(clippy::wildcard_enum_match_arm)]
+
 use alloc::{rc::Rc, string::String, vec::Vec};
+use core::fmt;
 use fipe_admit::admit::{
     CallId, CheckedDeclarations, CheckedMachine, Offers, RunError, RunLimits,
 };
+use fipe_base::error::{rep, Entry, Kind};
 use fipe_embed::embed::Reply;
 use fipe_hir::hir::Tables;
 use fipe_vm::vm::Fault;
@@ -109,6 +113,69 @@ pub enum DriveError {
     Busy,
     /// The instance has completed its exit protocol.
     Closed,
+}
+
+impl DriveError {
+    /// The catalogue entry for this driver refusal.
+    ///
+    /// ```
+    /// use fipe_repl_core::DriveError;
+    /// assert_eq!(DriveError::WrongRequest.entry().id, "REP001");
+    /// ```
+    #[must_use]
+    pub const fn entry(&self) -> &'static Entry {
+        match self {
+            Self::WrongRequest => &rep::WRONG_REQUEST,
+            Self::WrongContinuation => &rep::WRONG_CONTINUATION,
+            Self::Busy => &rep::BUSY,
+            Self::Closed => &rep::CLOSED,
+        }
+    }
+
+    /// The diagnostic kind of this refusal.
+    ///
+    /// ```
+    /// use fipe_base::error::Kind;
+    /// use fipe_repl_core::DriveError;
+    /// assert_eq!(DriveError::Closed.kind(), Kind::Usage);
+    /// ```
+    #[must_use]
+    pub const fn kind(&self) -> Kind {
+        self.entry().kind
+    }
+
+    /// The catalogue label and the reason for the refusal.
+    ///
+    /// ```
+    /// use fipe_repl_core::DriveError;
+    /// assert_eq!(DriveError::WrongContinuation.diagnostic().to_string(),
+    ///     "error[REP002] repl.wrong-continuation: no pending boundary matches this continuation");
+    /// ```
+    #[must_use]
+    pub fn diagnostic(&self) -> impl fmt::Display + '_ {
+        fmt::from_fn(move |f| write!(f, "{}: {self}", self.entry().label()))
+    }
+}
+
+/// The reason alone, for a driver that supplies its own label.
+///
+/// ```
+/// use fipe_repl_core::DriveError;
+/// assert_eq!(DriveError::Closed.to_string(), "the REPL has already exited");
+/// ```
+impl fmt::Display for DriveError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::WrongRequest => {
+                "no pending request matches the reply kind, ID and any file path"
+            }
+            Self::WrongContinuation => {
+                "no pending boundary matches this continuation"
+            }
+            Self::Busy => "a request, boundary or replay is still pending",
+            Self::Closed => "the REPL has already exited",
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
