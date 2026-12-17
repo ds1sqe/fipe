@@ -52,9 +52,10 @@ mod doc;
 mod doctest;
 mod format;
 mod help;
+mod output;
 
 use fipe_admit::admit::Executable;
-use fipe_base::error::{hst, nat, Entry};
+use fipe_base::error::{cli, hst, nat, Entry};
 use fipe_codegen_x64_elf::{elf, link, lower};
 use fipe_host::{EnvGrants, Environment, Host, Policy, SourceProfile};
 use fipe_host_runner::{
@@ -64,9 +65,11 @@ use fipe_host_runner::{
 #[cfg(test)]
 use fipe_native::codec::{self, Recorded};
 use fipe_native::codec::{Envelope, NativeInput, Unit};
+use fipe_native::display_argument;
 use fipe_semantic::decl::visible;
 use std::{
-    ffi::OsString,
+    borrow::Cow,
+    ffi::{OsStr, OsString},
     fs,
     io::{self, Write as _},
     path::{Path, PathBuf},
@@ -75,8 +78,9 @@ use std::{
 
 const USAGE: &str = "\
 usage: fipe run FILE [--budget N] [--allow-write DIR]... [-- ARG...]
-       fipe run FILE --host-profile standard|none [--budget N] [--no-args] \
-[-- ARG...]
+       fipe run FILE --host-profile standard [--budget N] [-- [ARG...]]
+       fipe run FILE --host-profile standard [--budget N] --no-args [--]
+       fipe run FILE --host-profile none [--budget N] [--]
        fipe host-declarations DIR
        fipe test FILE [--budget N] [--compile-budget N] [--host none|standard] \
 [--host-profile legacy|standard|none]
@@ -86,8 +90,9 @@ usage: fipe run FILE [--budget N] [--allow-write DIR]... [-- ARG...]
        fipe fmt [--check] [--declarations] [LAYOUT...] FILE...
        fipe repl [--strict] [--budget N] [--compile-budget N] \
 [--allow-write DIR]...
-       fipe repl --host-profile standard|none [--no-args] [--strict] \
+       fipe repl --host-profile standard [--no-args] [--strict] \
 [--budget N] [--compile-budget N]
+       fipe repl --host-profile none [--strict] [--budget N] [--compile-budget N]
        fipe build FILE -o EXE [--runtime LIB] [--llvm] \
 [--host-profile legacy|standard|none]
        fipe help
@@ -97,8 +102,8 @@ usage: fipe run FILE [--budget N] [--allow-write DIR]... [-- ARG...]
 
 /// The options a command line carries.
 #[derive(Default)]
-struct Options {
-    files: Vec<String>,
+struct Options<'a> {
+    files: Vec<&'a OsStr>,
     budget: Option<u64>,
     compile_budget: Option<u64>,
     allow: Vec<PathBuf>,
@@ -116,54 +121,87 @@ struct Options {
     args: Vec<OsString>,
 }
 
-/// The options among `allowed`, files as the rest. Everything before
-/// `--` except the build output and runtime is read lossily. A guarded
-/// profile refuses text that is not UTF-8 itself ([`utf8`]).
-fn parse(args: &[OsString], allowed: &[&str]) -> Result<Options, String> {
+fn with_usage(entry: &Entry, detail: impl std::fmt::Display) -> String {
+    format!("{}: {detail}\n{USAGE}", entry.label())
+}
+
+/// Keep original operands for diagnostics. The legacy source and write
+/// paths still use the command's lossy conversion. A guarded profile
+/// checks the original arguments with [`utf8`].
+#[deny(clippy::wildcard_enum_match_arm)]
+fn parse<'a>(
+    args: &'a [OsString],
+    allowed: &[&str],
+) -> Result<Options<'a>, String> {
     let mut options = Options::default();
     let mut args = args.iter();
-    while let Some(arg) = args.next() {
-        let arg = arg.to_string_lossy();
+    while let Some(argument) = args.next() {
+        let arg = argument.to_string_lossy();
         if !allowed.contains(&&*arg) {
             if arg.starts_with('-') && arg != "-" {
-                return Err(format!("unknown option {arg}\n{USAGE}"));
+                return Err(with_usage(
+                    &cli::OPTION,
+                    format_args!(
+                        "unknown option {}",
+                        display_argument(argument)
+                    ),
+                ));
             }
-            options.files.push(arg.into_owned());
+            options.files.push(argument);
             continue;
         }
         let mut raw = || {
-            args.next()
-                .ok_or_else(|| format!("{arg} takes a value\n{USAGE}"))
+            args.next().ok_or_else(|| {
+                with_usage(
+                    &cli::MISSING_VALUE,
+                    format_args!("{arg} takes a value"),
+                )
+            })
         };
-        let mut value =
-            || raw().map(|value| value.to_string_lossy().into_owned());
-        let number = |value: String| {
-            value
-                .parse()
-                .map_err(|_| format!("{arg} takes a number\n{USAGE}"))
+        let number = |value: &OsStr| {
+            value.to_str().and_then(|v| v.parse().ok()).ok_or_else(|| {
+                with_usage(
+                    &cli::BUDGET,
+                    format_args!(
+                        "{arg} takes a number, got {}",
+                        display_argument(value)
+                    ),
+                )
+            })
         };
-        let once = || format!("{arg} is accepted once\n{USAGE}");
+        let once = || {
+            with_usage(
+                &cli::REPEATED_OPTION,
+                format_args!("{arg} is accepted once"),
+            )
+        };
         match &*arg {
             "--budget" => {
-                options.budget = Some(number(value()?)?);
+                options.budget = Some(number(raw()?)?);
                 options.budgets += 1;
             }
             "--compile-budget" => {
-                options.compile_budget = Some(number(value()?)?);
+                options.compile_budget = Some(number(raw()?)?);
             }
-            "--allow-write" => options.allow.push(PathBuf::from(value()?)),
+            "--allow-write" => options
+                .allow
+                .push(PathBuf::from(raw()?.to_string_lossy().into_owned())),
             "--host-profile" => {
                 if options.profile.is_some() {
                     return Err(once());
                 }
-                let name = value()?;
-                options.profile =
-                    Some(profile_named(&name).ok_or_else(|| {
-                        format!(
-                            "--host-profile takes legacy, standard or none, \
-                             not {name}\n{USAGE}"
-                        )
-                    })?);
+                let name = raw()?;
+                let Some(profile) = name.to_str().and_then(profile_named)
+                else {
+                    return Err(with_usage(
+                        &cli::SOURCES,
+                        format_args!(
+                            "--host-profile takes legacy, standard or none, got {}",
+                            display_argument(name)
+                        ),
+                    ));
+                };
+                options.profile = Some(profile);
             }
             "--no-args" => {
                 if options.no_args {
@@ -185,51 +223,56 @@ fn parse(args: &[OsString], allowed: &[&str]) -> Result<Options, String> {
     Ok(options)
 }
 
+#[deny(clippy::wildcard_enum_match_arm)]
 fn main() -> ExitCode {
     let raw: Vec<_> = std::env::args_os().skip(1).collect();
-    if raw
-        .first()
-        .is_some_and(|command| command == "host-declarations")
-    {
-        return match host_declarations(&raw[1..]) {
-            Ok(code) => ExitCode::from(code),
-            Err((code, message)) => {
-                eprintln!("{message}");
-                ExitCode::from(code)
-            }
-        };
-    }
-    if raw.first().is_some_and(|command| command == "doc") {
-        return ExitCode::from(doc::run(&raw[1..]));
-    }
-    if raw.first().is_some_and(|command| command == "test") {
-        return ExitCode::from(doctest::run(&raw[1..]));
-    }
-    if raw.first().is_some_and(|command| command == "fmt") {
-        return ExitCode::from(format::run(&raw[1..]));
-    }
     let ran = match raw.first().and_then(|command| command.to_str()) {
+        Some("host-declarations") => host_declarations(&raw[1..]),
+        Some("doc") => Ok(doc::run(&raw[1..])),
+        Some("test") => Ok(doctest::run(&raw[1..])),
+        Some("fmt") => Ok(format::run(&raw[1..])),
         Some("--version") if raw.len() == 1 => {
-            println!("fipe {}", env!("CARGO_PKG_VERSION"));
+            output::stdout(format_args!(
+                "fipe {}\n",
+                env!("CARGO_PKG_VERSION")
+            ));
             Ok(0)
         }
+        Some("--version") => Err(usage(with_usage(
+            &cli::VERSION_OPERAND,
+            format_args!(
+                "unexpected argument after --version: {}",
+                display_argument(&raw[1])
+            ),
+        ))),
         Some("run") => run(&raw[1..]),
         Some("check") => check(&raw[1..]),
         Some("repl") => repl(&raw[1..]),
         Some("build") => build(&raw[1..]),
         Some("help") => help::run(&raw[1..]),
         Some("--help" | "-h") => {
-            print!("{USAGE}");
+            output::stdout(format_args!("{USAGE}"));
             Ok(0)
         }
-        _ => Err((2, String::from(USAGE))),
+        _ => Err(usage(raw.first().map_or_else(
+            || with_usage(&cli::MISSING_COMMAND, "expected a command"),
+            |command| {
+                with_usage(
+                    &cli::COMMAND,
+                    format_args!(
+                        "unknown command {}",
+                        display_argument(command)
+                    ),
+                )
+            },
+        ))),
     };
     match ran {
         Ok(code) => ExitCode::from(code),
         Err((code, message)) => {
-            eprint!("{message}");
+            output::stderr(format_args!("{message}"));
             if !message.ends_with('\n') {
-                eprintln!();
+                output::stderr(format_args!("\n"));
             }
             ExitCode::from(code)
         }
@@ -244,19 +287,30 @@ const fn usage(error: String) -> (u8, String) {
 }
 
 /// Export fixed Standard metadata, without running a program or merging hosts.
-fn host_declarations(arguments: &[std::ffi::OsString]) -> Ran {
+fn host_declarations(arguments: &[OsString]) -> Ran {
+    const EXPORT_USAGE: &str = "usage: fipe host-declarations DIR";
     let [directory] = arguments else {
-        return Err(usage("usage: fipe host-declarations DIR".into()));
+        return Err(usage(format!(
+            "{}: expected one directory, got {}\n{EXPORT_USAGE}",
+            cli::DECLARATIONS_DIRECTORY.label(),
+            arguments.len()
+        )));
     };
     if directory.as_encoded_bytes().starts_with(b"-") {
-        return Err(usage("usage: fipe host-declarations DIR".into()));
+        return Err(usage(format!(
+            "{}: unexpected option {}\n{EXPORT_USAGE}",
+            cli::DECLARATIONS_OPTION.label(),
+            display_argument(directory)
+        )));
     }
     let directory = Path::new(directory);
     fs::create_dir(directory).map_err(|error| {
-        (
-            2,
-            format!("fipe host-declarations: {}: {error}", directory.display()),
-        )
+        usage(format!(
+            "fipe host-declarations: {}: {}: {}",
+            display_argument(directory.as_os_str()),
+            cli::DECLARATIONS_CREATE.label(),
+            visible(&error.to_string())
+        ))
     })?;
     for (namespace, source) in fipe_host::sources() {
         let path = directory.join(format!("{namespace}.fipe"));
@@ -268,24 +322,43 @@ fn host_declarations(arguments: &[std::ffi::OsString]) -> Ran {
             file.write_all(source.as_bytes())
         };
         write().map_err(|error| {
-            (2, format!("fipe host-declarations: {}: {error}; incomplete destination {} left in place",
-                path.display(), directory.display()))
+            usage(format!(
+                "fipe host-declarations: {}: {}: {}; incomplete destination \
+                 {} left in place",
+                display_argument(path.as_os_str()),
+                cli::DECLARATIONS_WRITE.label(),
+                visible(&error.to_string()),
+                display_argument(directory.as_os_str())
+            ))
         })?;
     }
     Ok(0)
 }
 
-/// The one file a command takes.
-fn one_file(options: &Options) -> Result<&str, (u8, String)> {
+/// The entry file. The run command reports misplaced script arguments
+/// before reaching this check.
+fn one_file<'a>(options: &Options<'a>) -> Result<Cow<'a, str>, (u8, String)> {
     match options.files.as_slice() {
-        [file] => Ok(file),
-        _ => Err(usage(String::from(USAGE))),
+        [file] => Ok(file.to_string_lossy()),
+        [] => Err(usage(with_usage(
+            &cli::MISSING_SOURCE,
+            "missing source file",
+        ))),
+        [_, extra, ..] => Err(usage(with_usage(
+            &cli::EXTRA_SOURCE,
+            format_args!("extra source {}", display_argument(extra)),
+        ))),
     }
 }
 
 fn policy(allow: &[PathBuf]) -> Result<Policy, (u8, String)> {
-    Policy::new(Path::new("."), allow)
-        .map_err(|error| (2, format!("fipe: the write roots: {error}")))
+    Policy::new(Path::new("."), allow).map_err(|error| {
+        usage(format!(
+            "fipe: the write roots: {}: {}",
+            cli::WRITE_ROOTS.label(),
+            visible(&error.to_string())
+        ))
+    })
 }
 
 /// The time groups `fipe run` grants: all three.
@@ -306,6 +379,7 @@ fn profile_named(name: &str) -> Option<SourceProfile> {
 }
 
 /// The name `--host-profile` takes for `profile`.
+#[deny(clippy::wildcard_enum_match_arm)]
 const fn profile_name(profile: SourceProfile) -> &'static str {
     match profile {
         SourceProfile::Legacy => "legacy",
@@ -332,39 +406,51 @@ fn utf8(args: &[OsString]) -> Result<(), (u8, String)> {
 /// or to the REPL when there is no `file`, or its exit 2 before
 /// loading. Standard supplies and grants the arguments only: `get`,
 /// `vars` and `cwd` stay unavailable.
+#[deny(clippy::wildcard_enum_match_arm)]
 fn guarded(
     args: &[OsString],
     options: &Options,
     file: Option<&str>,
     profile: SourceProfile,
 ) -> Result<Environment, (u8, String)> {
-    let refuse = |what: &str| {
+    let refuse = |entry: &Entry, what: &str| {
         usage(format!(
-            "fipe: {what} with --host-profile {}",
+            "fipe: {}: {what} with --host-profile {}",
+            entry.label(),
             profile_name(profile)
         ))
     };
     utf8(args)?;
     if !options.allow.is_empty() {
-        return Err(refuse("--allow-write is not accepted"));
+        return Err(refuse(&cli::ALLOW_WRITE, "--allow-write is not accepted"));
     }
     if options.budgets > 1 {
-        return Err(refuse("--budget is accepted once"));
+        return Err(refuse(&cli::REPEATED_BUDGET, "--budget is accepted once"));
     }
     if file == Some("-") {
-        return Err(refuse("FILE - is not accepted"));
+        return Err(refuse(&cli::RUN_DASH, "FILE - is not accepted"));
     }
     if profile == SourceProfile::None {
-        if options.no_args || !options.args.is_empty() {
-            return Err(refuse("script arguments are not accepted"));
+        if options.no_args {
+            return Err(refuse(
+                &cli::NO_SCRIPT_ARGUMENTS,
+                "--no-args is not accepted",
+            ));
+        }
+        if !options.args.is_empty() {
+            return Err(refuse(
+                &cli::NO_SCRIPT_ARGUMENTS,
+                "script arguments are not accepted",
+            ));
         }
         return Ok(Environment::new());
     }
     if options.no_args {
         if !options.args.is_empty() {
-            return Err(usage(
-                "fipe: --no-args conflicts with script arguments".into(),
-            ));
+            return Err(usage(format!(
+                "fipe: {}: --no-args conflicts with script arguments",
+                cli::SCRIPT_ARGUMENTS.label()
+            )));
         }
         // Granted but not supplied: `env.args` answers `Unavailable`.
         let mut environment = Environment::new();
@@ -391,6 +477,7 @@ fn guarded(
     Ok(environment)
 }
 
+#[deny(clippy::wildcard_enum_match_arm)]
 fn run(args: &[OsString]) -> Ran {
     let options = parse(
         args,
@@ -405,24 +492,29 @@ fn run(args: &[OsString]) -> Ran {
     .map_err(usage)?;
     if let [_, extra, ..] = options.files.as_slice() {
         return Err(usage(format!(
-            "fipe: unexpected operand {extra}; the script's arguments \
-             follow --\n"
+            "fipe: {}: unexpected operand {}; the script's arguments \
+             follow --\n",
+            cli::SCRIPT_OPERAND.label(),
+            display_argument(extra)
         )));
     }
     let file = one_file(&options)?;
     let profile = options.profile.unwrap_or_default();
     let environment = match profile {
         SourceProfile::Legacy if options.no_args => {
-            return Err(usage(
-                "fipe: --no-args needs --host-profile standard".into(),
-            ));
+            return Err(usage(format!(
+                "fipe: {}: --no-args needs --host-profile standard",
+                cli::NO_ARGS_SOURCES.label()
+            )));
         }
         SourceProfile::Legacy => None,
-        _ => Some(guarded(args, &options, Some(file), profile)?),
+        SourceProfile::Standard | SourceProfile::None => {
+            Some(guarded(args, &options, Some(&file), profile)?)
+        }
     };
     // A disabled, missing or unsafe cache runs cold, silently.
     let cache = Cache::user().ok().flatten();
-    let path = Path::new(file);
+    let path = Path::new(&*file);
     let script = cache
         .as_ref()
         .map_or_else(
@@ -468,7 +560,10 @@ fn run(args: &[OsString]) -> Ran {
 fn check(args: &[OsString]) -> Ran {
     let options = parse(args, &["--host-profile"]).map_err(usage)?;
     if options.files.is_empty() {
-        return Err(usage(String::from(USAGE)));
+        return Err(usage(with_usage(
+            &cli::MISSING_SOURCE,
+            "missing source file",
+        )));
     }
     let profile = options.profile.unwrap_or_default();
     if profile != SourceProfile::Legacy {
@@ -476,18 +571,19 @@ fn check(args: &[OsString]) -> Ran {
     }
     let mut code = 0;
     for file in &options.files {
+        let file = file.to_string_lossy();
         // Legacy keeps its unguarded check; a guarded profile checks and
         // admits as `run` would, and runs nothing.
         let loaded = match profile {
-            SourceProfile::Legacy => load(Path::new(file)).map(drop),
+            SourceProfile::Legacy => load(Path::new(&*file)).map(drop),
             SourceProfile::Standard | SourceProfile::None => {
-                load_checked_in(Path::new(file), profile).map(drop)
+                load_checked_in(Path::new(&*file), profile).map(drop)
             }
         };
         match loaded {
             Ok(()) => {}
             Err(error @ LoadError::Check(_)) => {
-                eprintln!("{error}");
+                output::stderr(format_args!("{error}\n"));
                 code = code.max(1);
             }
             Err(
@@ -495,7 +591,7 @@ fn check(args: &[OsString]) -> Ran {
                 | LoadError::MissingOwner { .. }
                 | LoadError::Prepare(_)),
             ) => {
-                eprintln!("{error}");
+                output::stderr(format_args!("{error}\n"));
                 code = 2;
             }
         }
@@ -511,6 +607,7 @@ fn repl_flush(host: &mut Host) -> Result<(), String> {
         .map_err(|error| format!("cannot write output: {error}"))
 }
 
+#[deny(clippy::wildcard_enum_match_arm)]
 fn repl(args: &[OsString]) -> Ran {
     let options = parse(
         args,
@@ -524,15 +621,19 @@ fn repl(args: &[OsString]) -> Ran {
         ],
     )
     .map_err(usage)?;
-    if !options.files.is_empty() {
-        return Err(usage(String::from(USAGE)));
+    if let Some(file) = options.files.first() {
+        return Err(usage(with_usage(
+            &cli::REPL_OPERAND,
+            format_args!("unexpected operand {}", display_argument(file)),
+        )));
     }
     let profile = options.profile.unwrap_or_default();
     let host = match profile {
         SourceProfile::Legacy if options.no_args => {
-            return Err(usage(
-                "fipe: --no-args needs --host-profile standard".into(),
-            ));
+            return Err(usage(format!(
+                "fipe: {}: --no-args needs --host-profile standard",
+                cli::NO_ARGS_SOURCES.label()
+            )));
         }
         // Time is granted by profile, as `fipe run` grants it.
         SourceProfile::Legacy => {
@@ -585,10 +686,9 @@ fn build(args: &[OsString]) -> Ran {
         utf8(args)?;
     }
     let file = one_file(&options)?;
-    let output = options
-        .output
-        .as_deref()
-        .ok_or_else(|| usage(String::from(USAGE)))?;
+    let output = options.output.as_deref().ok_or_else(|| {
+        usage(with_usage(&cli::BUILD_OUTPUT, "missing -o output"))
+    })?;
     if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
         return Err((
             1,
@@ -599,7 +699,7 @@ fn build(args: &[OsString]) -> Ran {
         ));
     }
     let (bytes, input) =
-        carried(Path::new(file), profile).map_err(|error| (2, error))?;
+        carried(Path::new(&*file), profile).map_err(|error| (2, error))?;
     let failed = |error: String| (1, format!("fipe: {error}"));
     let runtime = options
         .runtime
@@ -613,7 +713,7 @@ fn build(args: &[OsString]) -> Ran {
     let output_error = |entry: &Entry, error: io::Error| {
         failed(format!(
             "{}: {}: {}",
-            fipe_native::display_argument(output.as_os_str()),
+            display_argument(output.as_os_str()),
             entry.label(),
             visible(&error.to_string())
         ))

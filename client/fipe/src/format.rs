@@ -1,4 +1,5 @@
 //! In-place syntax formatting; paths remain OS strings throughout.
+use crate::output::stderr;
 use fipe_format::format;
 use std::{
     ffi::OsString,
@@ -13,7 +14,9 @@ pub fn run(arguments: &[OsString]) -> u8 {
         .is_some_and(|argument| argument == "--generate-config")
     {
         if arguments.len() != 1 {
-            eprintln!("fipe fmt: --generate-config must be used alone");
+            stderr(format_args!(
+                "fipe fmt: --generate-config must be used alone\n"
+            ));
             return 2;
         }
         return generate();
@@ -45,7 +48,10 @@ pub fn run(arguments: &[OsString]) -> u8 {
                 .and_then(|option| option.split_once('='))
             {
                 if let Err(error) = validation.set(key, value) {
-                    eprintln!("fipe fmt: {}: {error}", key.escape_debug());
+                    stderr(format_args!(
+                        "fipe fmt: {}: {error}\n",
+                        key.escape_debug()
+                    ));
                     return 2;
                 }
                 overrides.push((key.to_owned(), value.to_owned()));
@@ -60,14 +66,16 @@ pub fn run(arguments: &[OsString]) -> u8 {
                 reason = "Keep unsupported OS arguments quoted and control bytes escaped."
             )]
             {
-                eprintln!("fipe fmt: unsupported option {argument:?}");
+                stderr(format_args!(
+                    "fipe fmt: unsupported option {argument:?}\n"
+                ));
             }
             return 2;
         }
         paths.push(PathBuf::from(argument));
     }
     if paths.is_empty() {
-        eprintln!("usage: fipe fmt --generate-config\n       fipe fmt [--check] [--declarations] [--docs=STYLE] [--signature=STYLE] [--fields=STYLE] [--body=STYLE] [--pipes=STYLE] [--width=N] FILE...");
+        stderr(format_args!("usage: fipe fmt --generate-config\n       fipe fmt [--check] [--declarations] [--docs=STYLE] [--signature=STYLE] [--fields=STYLE] [--body=STYLE] [--pipes=STYLE] [--width=N] FILE...\n"));
         return 2;
     }
     let configured = paths
@@ -83,7 +91,7 @@ pub fn run(arguments: &[OsString]) -> u8 {
     let configured = match configured {
         Ok(configured) => configured,
         Err(error) => {
-            eprintln!("fipe fmt: {error}");
+            stderr(format_args!("fipe fmt: {error}\n"));
             return 2;
         }
     };
@@ -93,7 +101,7 @@ pub fn run(arguments: &[OsString]) -> u8 {
         match one(path, check, index, formatting, declarations) {
             Ok(code) => status = status.max(code),
             Err(error) => {
-                eprintln!("{}: {error}", path.display());
+                stderr(format_args!("{}: {error}\n", path.display()));
                 status = 2;
             }
         }
@@ -111,13 +119,13 @@ fn generate() -> u8 {
             match file.write_all(fipe_host::format::TEMPLATE.as_bytes()) {
                 Ok(()) => 0,
                 Err(error) => {
-                    eprintln!("fipe fmt: fipefmt.yaml: {error}; incomplete file left in place");
+                    stderr(format_args!("fipe fmt: fipefmt.yaml: {error}; incomplete file left in place\n"));
                     2
                 }
             }
         }
         Err(error) => {
-            eprintln!("fipe fmt: fipefmt.yaml: {error}");
+            stderr(format_args!("fipe fmt: fipefmt.yaml: {error}\n"));
             2
         }
     }
@@ -147,7 +155,7 @@ fn one(
     let formatted = match result {
         Ok(formatted) => formatted,
         Err(error) => {
-            eprintln!("{}: {error}", path.display());
+            stderr(format_args!("{}: {error}\n", path.display()));
             return Ok(1);
         }
     };
@@ -155,7 +163,7 @@ fn one(
         return Ok(0);
     }
     if check {
-        eprintln!("{}: formatting differs", path.display());
+        stderr(format_args!("{}: formatting differs\n", path.display()));
         return Ok(1);
     }
     if metadata.permissions().readonly() {

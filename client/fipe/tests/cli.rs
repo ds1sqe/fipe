@@ -130,3 +130,6 @@ mod native;
 mod repl;
 #[path = "cli/runners.rs"]
 mod runners;
+#[cfg(unix)]
+#[path = "cli/streams.rs"]
+mod streams;

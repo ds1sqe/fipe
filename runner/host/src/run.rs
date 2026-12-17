@@ -127,8 +127,9 @@ pub trait HostRun: crate::sealed::Host + Sized {
     /// made no effect and wrote nothing else; pending sink output is
     /// preserved without being flushed. A gate refusal gives the entry
     /// path as run context: `the run is not admitted for <path>: <why>`.
-    /// Locators do not prove source ownership, so no source site is shown;
-    /// reader and output refusals keep the words of
+    /// Control characters and line separators in that path are displayed
+    /// as escapes. Locators do not prove source ownership, so no source
+    /// site is shown. Reader and output refusals keep the words of
     /// [`HostRun::run_trusted`]. Nothing falls back to the trusted path.
     ///
     /// An admitted run gives its observation and the exit code: 0 a
@@ -156,9 +157,16 @@ pub trait HostRun: crate::sealed::Host + Sized {
     /// let script = load_checked(&path)?;
     /// let mut host = Host::new(Policy::none());
     /// let (result, exit) = host.run(&script, &mut std::io::empty(), None);
-    /// std::fs::remove_dir_all(dir)?;
     /// assert_eq!(exit, 0);
     /// assert_eq!(result.unwrap().success, b"42\n");
+    /// std::fs::write(&path, "a b => a")?;
+    /// let script = load_checked(&path)?;
+    /// let (result, exit) = host.run(&script, &mut std::io::empty(), None);
+    /// std::fs::remove_dir_all(dir)?;
+    /// assert_eq!(exit, 2);
+    /// let line = String::from_utf8(result.unwrap_err().error)?;
+    /// assert_eq!(line.lines().count(), 1);
+    /// assert!(line.contains("main.fipe: error[ADM010] admission.input-arity:"));
     /// # Ok(())
     /// # }
     /// ```
@@ -626,7 +634,7 @@ impl RunInternals for Host {
 pub fn not_admitted(script: &CheckedScript, error: &RunError) -> String {
     format!(
         "the run is not admitted for {}: {}\n",
-        script.path.display(),
+        decl::visible(&script.path.to_string_lossy()),
         error.diagnostic()
     )
 }

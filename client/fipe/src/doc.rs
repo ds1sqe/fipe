@@ -1,4 +1,5 @@
 //! Explicit Markdown API export from the original, checked source graph.
+use crate::output::stderr;
 use exports::canonical;
 use fipe_ast::ast::Module;
 use fipe_base::token::Span;
@@ -29,13 +30,13 @@ const USAGE: &str =
 
 pub fn run(arguments: &[OsString]) -> u8 {
     let Ok((input, output, profile)) = arguments_for(arguments) else {
-        eprintln!("{USAGE}");
+        stderr(format_args!("{USAGE}\n"));
         return 2;
     };
     match generate(&input, &output, profile) {
         Ok(()) => 0,
         Err((status, error)) => {
-            eprintln!("fipe doc: {error}");
+            stderr(format_args!("fipe doc: {error}\n"));
             status
         }
     }

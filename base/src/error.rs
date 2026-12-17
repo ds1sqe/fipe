@@ -285,6 +285,15 @@ pub mod rep;
 /// ```
 pub mod nat;
 
+/// Command arguments and output diagnostics.
+///
+/// ```
+/// use fipe_base::error::cli;
+/// assert_eq!(cli::ALL[0], &cli::MISSING_COMMAND);
+/// assert!(cli::ALL.is_sorted_by_key(|entry| entry.id));
+/// ```
+pub mod cli;
+
 /// All families, each in id order.
 ///
 /// ```
@@ -310,6 +319,7 @@ pub const fn families() -> &'static [&'static [&'static Entry]] {
         ana::ALL,
         rep::ALL,
         nat::ALL,
+        cli::ALL,
     ]
 }
 

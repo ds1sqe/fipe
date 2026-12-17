@@ -6,10 +6,14 @@ declarations, the sink policy, input, exit codes and write roots).
 
 ```sh
 fipe run FILE [--budget N] [--allow-write DIR]... [-- ARG...]
+fipe run FILE --host-profile standard [--budget N] [-- [ARG...]]
+fipe run FILE --host-profile standard [--budget N] --no-args [--]
+fipe run FILE --host-profile none [--budget N] [--]
 fipe check FILE...
 fipe doc FILE -o DIR
 fipe repl [--strict] [--budget N] [--compile-budget N] [--allow-write DIR]...
-fipe repl --host-profile standard|none [--no-args] [--strict] [--budget N] [--compile-budget N]
+fipe repl --host-profile standard [--no-args] [--strict] [--budget N] [--compile-budget N]
+fipe repl --host-profile none [--strict] [--budget N] [--compile-budget N]
 fipe build FILE -o EXE [--runtime LIB] [--llvm]
 fipe help
 fipe help error [ID|CODE]
@@ -30,13 +34,21 @@ refusal; admission reads stdin only after the run is proved. A run
 admission cannot prove is reported as
 
 ```text
-the run is not admitted for FILE: <why>
+the run is not admitted for FILE: error[ID] code: <why>
 ```
 
-`FILE` is the entry path as run context. Admission locators cannot prove
+`FILE` is the entry path as run context. Control characters and line
+separators in this path appear as escapes. Admission locators cannot prove
 source ownership, so no line, column or source fragment is shown, even
 when the refusal comes from the entry file. The script is never run some
 other way.
+
+The default source selection is `legacy`. With `--host-profile standard`,
+the script can use `std.env`. Arguments after `--` supply the list for
+`env.args ()`. Without arguments it returns `Ok []`. With `--no-args`
+it returns `Err Unavailable`, so leave the list empty. With
+`--host-profile none`, omit both `--no-args` and script arguments.
+A trailing `--` by itself supplies no arguments in any of these forms.
 
 On Linux with `env -S`, an executable script can start with
 `#!/usr/bin/env -S fipe run` (`fipe` must be on `PATH`). Set its executable
@@ -54,11 +66,18 @@ out` writes to stdout in order with the lines, and a Fault in a
 declaration is located under `adaptor/host/host/decl`. Every clock is granted
 as `run` grants it; a `sleep` parks its line on the host's timer, and
 Ctrl-C is read only once the sleep is due. `:host DIR` still
-switches to a directory's declarations, whose calls then Fault. With
-`--host-profile standard` or `none` the session starts over that
-profile's library instead (`use std.env`, `use std.path`), with no write
-root; `standard` grants every clock and `none` none; under `standard`,
-`env.args ()` is `Ok []`, or `Err Unavailable` with `--no-args`.
+switches to a directory's declarations, whose calls then Fault.
+
+Both `--host-profile standard` and `--host-profile none` provide
+`std.path` with no write root. Only `standard` provides `std.env` and
+grants every clock. The first session below gives `Ok []` for
+`env.args ()`. The second gives `Err Unavailable`.
+
+```sh
+printf 'use std.env\n\nenv.args ()\n\n' | fipe repl --host-profile standard
+printf 'use std.env\n\nenv.args ()\n\n' | fipe repl --host-profile standard --no-args
+```
+
 `:host DIR` replaces the library with the directory's declarations
 alone. Under `standard`, as in `run`, a program that calls `json.parse`
 or `json.stringify` from `std.codec.json` is refused before any effect,
@@ -118,6 +137,33 @@ Version accepts no extra operands. Invalid usage exits 2.
 arguments except for the `help error` forms below. These commands take no
 protocol input and run before a session starts. Nested command options do
 not become global discovery options.
+
+## Command output
+
+If the command cannot print its own output, it stops at that write.
+A standard output error gives `error[CLI026] cli.stdout` on standard
+error when available. A standard error write failure ends the command
+without a further message. Earlier output and file changes can remain.
+
+A failed command print exits with status 101 in development. On Unix
+builds with `panic = "abort"`, including the workspace release build,
+it exits with status 134. The shell status stays the same. Callers
+that inspect process termination now see a normal exit in place of
+signal 6 on those Unix builds.
+
+Rust may flush buffered standard output at exit. In development this
+can deliver a pending line if the reader starts accepting bytes again.
+Unix release builds keep a local line buffer. On Linux and macOS they
+write through a copy of the output handle when one is available.
+Without a copy, an unfinished line can still reach the reader at exit.
+For example, if the process runs out of file descriptors after reading
+a test file, the reader may see `ok ` before a long path when a full
+pipe becomes writable just after the first write error.
+
+The script host and the REPL handle their own streams. A new output
+error during an admitted run gives status 1 and preserves any primary
+fault. The REPL driver ends with status 2 on an output error. A buffered
+prompt can still appear when Rust flushes standard output at exit.
 
 ## Explain a diagnostic
 

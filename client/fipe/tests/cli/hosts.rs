@@ -144,44 +144,44 @@ fn host_profile_refusals_exit_two_before_loading() {
         (
             with("standard", &["s.fipe", "--allow-write", "."]),
             refused(
-                "--allow-write is not accepted with --host-profile standard",
+                "error[CLI019] cli.allow-write: --allow-write is not accepted with --host-profile standard",
             ),
         ),
         (
             with("none", &["s.fipe", "--allow-write", "."]),
-            refused("--allow-write is not accepted with --host-profile none"),
+            refused("error[CLI019] cli.allow-write: --allow-write is not accepted with --host-profile none"),
         ),
         (
             with("standard", &["s.fipe", "--budget", "9", "--budget", "9"]),
-            refused("--budget is accepted once with --host-profile standard"),
+            refused("error[CLI020] cli.repeated-budget: --budget is accepted once with --host-profile standard"),
         ),
         (
             with("standard", &["-"]),
-            refused("FILE - is not accepted with --host-profile standard"),
+            refused("error[CLI021] cli.run-dash: FILE - is not accepted with --host-profile standard"),
         ),
         (
             with("none", &["s.fipe", "--", "a"]),
             refused(
-                "script arguments are not accepted with --host-profile none",
+                "error[CLI022] cli.no-script-arguments: script arguments are not accepted with --host-profile none",
             ),
         ),
         (
             with("none", &["s.fipe", "--no-args"]),
             refused(
-                "script arguments are not accepted with --host-profile none",
+                "error[CLI022] cli.no-script-arguments: --no-args is not accepted with --host-profile none",
             ),
         ),
         (
             with("standard", &["s.fipe", "--no-args", "--", "a"]),
-            refused("--no-args conflicts with script arguments"),
+            refused("error[CLI024] cli.script-arguments: --no-args conflicts with script arguments"),
         ),
         (
             with("legacy", &["s.fipe", "--no-args"]),
-            refused("--no-args needs --host-profile standard"),
+            refused("error[CLI023] cli.no-args-sources: --no-args needs --host-profile standard"),
         ),
         (
             shown(&fipe(&dir, &["run", "s.fipe", "--no-args"], b"")),
-            refused("--no-args needs --host-profile standard"),
+            refused("error[CLI023] cli.no-args-sources: --no-args needs --host-profile standard"),
         ),
     ];
     for (ran, expected) in cases {
@@ -204,15 +204,15 @@ fn host_profile_is_one_known_selector_and_legacy_budgets_are_unchanged() {
     for (ran, prefix) in [
         (
             with("standard", &["s.fipe", "--host-profile", "standard"]),
-            "--host-profile is accepted once\n",
+            "error[CLI007] cli.repeated-option: --host-profile is accepted once\n",
         ),
         (
             with("standard", &["s.fipe", "--no-args", "--no-args"]),
-            "--no-args is accepted once\n",
+            "error[CLI007] cli.repeated-option: --no-args is accepted once\n",
         ),
         (
             with("native", &["s.fipe"]),
-            "--host-profile takes legacy, standard or none, not native\n",
+            "error[CLI008] cli.sources: --host-profile takes legacy, standard or none, got native\n",
         ),
         (
             shown(&fipe(
@@ -226,7 +226,7 @@ fn host_profile_is_one_known_selector_and_legacy_budgets_are_unchanged() {
                 ],
                 b"",
             )),
-            "--host-profile is accepted once\n",
+            "error[CLI007] cli.repeated-option: --host-profile is accepted once\n",
         ),
     ] {
         let (stdout, stderr, exit) = ran;
@@ -247,4 +247,41 @@ fn host_profile_is_one_known_selector_and_legacy_budgets_are_unchanged() {
         ("3\n".into(), String::new(), 0)
     );
     assert_eq!(run(&["--budget", "100000", "--budget", "1"]).2, 1);
+}
+
+#[test]
+fn a_trailing_separator_keeps_an_empty_argument_list() {
+    let dir = scratch("profile-empty-list");
+    fs::write(dir.join("one.fipe"), "1\n").unwrap();
+    for options in [&["standard"][..], &["standard", "--no-args"], &["none"]] {
+        let args =
+            [&["run", "one.fipe", "--host-profile"][..], options, &["--"]]
+                .concat();
+        assert_eq!(
+            shown(&fipe(&dir, &args, b"")),
+            ("1\n".into(), String::new(), 0)
+        );
+    }
+}
+
+#[test]
+fn a_missing_write_directory_keeps_the_load_order() {
+    let dir = scratch("command-write-roots");
+    fs::write(dir.join("one.fipe"), "1\n").unwrap();
+    for args in [
+        &["run", "one.fipe", "--allow-write", "missing"][..],
+        &["repl", "--allow-write", "missing"],
+    ] {
+        let (stdout, stderr, status) = shown(&fipe(&dir, args, b""));
+        assert_eq!(status, 2);
+        assert!(stdout.is_empty());
+        assert!(stderr.starts_with(
+            "fipe: the write roots: error[CLI018] cli.write-roots: "
+        ));
+    }
+    let missing = ["run", "absent.fipe", "--allow-write", "missing"];
+    let (stdout, stderr, status) = shown(&fipe(&dir, &missing, b""));
+    assert_eq!(status, 2);
+    assert!(stdout.is_empty());
+    assert!(stderr.starts_with("absent.fipe: error[HST001] host.read: "));
 }

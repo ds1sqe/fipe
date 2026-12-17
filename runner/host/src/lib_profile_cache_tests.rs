@@ -131,3 +131,19 @@ fn an_interface_that_does_not_bind_is_checked_again_cold() {
     );
     assert_eq!(rebuilt.get(), 1);
 }
+
+#[test]
+fn admission_shows_the_entry_path_as_one_field() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../Documentation/examples/hello.fipe");
+    let mut script = load_checked(&path).unwrap();
+    let name = "café a\tb\nc\r\u{85}\u{2028}\u{2029}.fipe";
+    script.path = name.into();
+    assert_eq!(
+        not_admitted(&script, &RunError::InvalidCall),
+        "the run is not admitted for café a\\tb\\nc\\r\\u{85}\\u{2028}\\u{2029}.fipe: \
+         error[ADM022] admission.invalid-call: the machine cannot accept this \
+         operation in its current state\n"
+    );
+    assert_eq!(script.path, Path::new(name));
+}

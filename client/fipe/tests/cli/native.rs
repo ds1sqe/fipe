@@ -58,14 +58,14 @@ fn native_build_rejects_unsupported_hosts_before_effects() {
     assert!(error.is_empty());
     assert_eq!(status, 0);
     for (arguments, expected) in [
-        (&[][..], usage.clone()),
-        (&["ok.fipe"][..], usage.clone()),
-        (&["--bad"][..], format!("unknown option --bad\n{usage}")),
+        (&[][..], format!("error[CLI009] cli.missing-source: missing source file\n{usage}")),
+        (&["ok.fipe"][..], format!("error[CLI013] cli.build-output: missing -o output\n{usage}")),
+        (&["--bad"][..], format!("error[CLI004] cli.option: unknown option --bad\n{usage}")),
         (
             &["ok.fipe", "extra.fipe", "-o", "fresh.exe"][..],
-            usage.clone(),
+            format!("error[CLI011] cli.extra-source: extra source extra.fipe\n{usage}"),
         ),
-        (&["ok.fipe", "-o"][..], format!("-o takes a value\n{usage}")),
+        (&["ok.fipe", "-o"][..], format!("error[CLI005] cli.missing-value: -o takes a value\n{usage}")),
     ] {
         assert_eq!(
             shown(&native_build_command(&dir, arguments, None)),

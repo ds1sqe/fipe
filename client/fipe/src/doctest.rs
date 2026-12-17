@@ -1,4 +1,5 @@
 //! Explicit documentation tests over the original retained file graph.
+use crate::output::{stderr, stdout};
 use fipe_ast::{
     ast::{Entry, ExprKind, Module},
     documentation::{self, Text},
@@ -99,14 +100,14 @@ pub fn run(args: &[OsString]) -> u8 {
     let options = match options(args) {
         Ok(options) => options,
         Err(message) => {
-            eprintln!("{message}");
+            stderr(format_args!("{message}\n"));
             return 2;
         }
     };
     let graph = match Graph::read_in(&options.file, options.profile) {
         Ok(graph) => graph,
         Err(error) => {
-            eprintln!("{error}");
+            stderr(format_args!("{error}\n"));
             return match error {
                 LoadError::Check(_) => 1,
                 LoadError::Read { .. }
@@ -147,21 +148,24 @@ pub fn run(args: &[OsString]) -> u8 {
                 match result {
                     Ok(()) => {
                         passed += 1;
-                        println!("ok {site}");
+                        stdout(format_args!("ok {site}\n"));
                     }
                     Err(error) => {
                         failed += 1;
                         exit = exit.max(error.code);
-                        eprintln!("FAIL {site}\n{}", error.message);
+                        stderr(format_args!(
+                            "FAIL {site}\n{}\n",
+                            error.message
+                        ));
                     }
                 }
             }
         }
     }
-    println!(
-        "{passed} passed; {failed} failed; {} tests",
+    stdout(format_args!(
+        "{passed} passed; {failed} failed; {} tests\n",
         passed + failed
-    );
+    ));
     exit
 }
 
@@ -622,10 +626,10 @@ impl Directory {
 impl Drop for Directory {
     fn drop(&mut self) {
         if let Err(error) = fs::remove_dir_all(&self.0) {
-            eprintln!(
-                "cannot remove case directory {}: {error}",
+            stderr(format_args!(
+                "cannot remove case directory {}: {error}\n",
                 self.0.display()
-            );
+            ));
         }
     }
 }

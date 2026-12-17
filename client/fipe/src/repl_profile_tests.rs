@@ -10,13 +10,13 @@ fn refused(args: &[&str]) -> (u8, String) {
 fn repl_profile_options_are_refused_as_run_refuses_them() {
     assert_eq!(
         refused(&["--no-args"]),
-        (2, "fipe: --no-args needs --host-profile standard".into())
+        (2, "fipe: error[CLI023] cli.no-args-sources: --no-args needs --host-profile standard".into())
     );
     assert_eq!(
         refused(&["--host-profile", "none", "--no-args"]),
         (
             2,
-            "fipe: script arguments are not accepted with \
+            "fipe: error[CLI022] cli.no-script-arguments: --no-args is not accepted with \
                  --host-profile none"
                 .into()
         )
@@ -25,12 +25,15 @@ fn repl_profile_options_are_refused_as_run_refuses_them() {
         refused(&["--host-profile", "standard", "--allow-write", "."]),
         (
             2,
-            "fipe: --allow-write is not accepted with \
+            "fipe: error[CLI019] cli.allow-write: --allow-write is not accepted with \
                  --host-profile standard"
                 .into()
         )
     );
     let (code, message) = refused(&["--host-profile", "other"]);
     assert_eq!(code, 2);
-    assert!(message.starts_with("--host-profile takes"), "{message}");
+    assert!(
+        message.starts_with("error[CLI008] cli.sources: --host-profile takes"),
+        "{message}"
+    );
 }

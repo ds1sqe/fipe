@@ -91,9 +91,10 @@ fatal `around` stops later input/effects, preserves already computed End/Reset
 outcomes, closes before acknowledging another Start, restores cooked mode and
 exits with code 2. This is explicit disposal, not payload cleanup or rollback.
 
-The driver issues no more writes after the first output error. On the
-`std` platform Rust may still try to flush its global stdout buffer during
-process exit, so a buffered prompt can appear then.
+The driver issues no more writes after the first output error. This
+applies both to the standalone REPL and to `fipe repl`. On the `std`
+platform Rust may still try to flush its global stdout buffer during
+process exit, so a buffered prompt can appear then even on exit 2.
 Raw mode requires both stdin and stdout to be terminals. Cleanup applies
 to observed errors; external process termination, including an inherited fatal
 SIGPIPE disposition, has no restoration guarantee.

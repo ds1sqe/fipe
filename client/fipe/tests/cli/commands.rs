@@ -30,7 +30,7 @@ fn check_exits_by_the_worst_file() {
     );
     let (_, stderr, code) = shown(&fipe(&dir, &["check"], b""));
     assert_eq!(code, 2);
-    assert!(stderr.starts_with("usage: fipe run FILE"), "{stderr}");
+    assert!(stderr.starts_with("error[CLI009] cli.missing-source: missing source file\nusage: fipe run FILE"), "{stderr}");
     let (stdout, _, code) = shown(&fipe(&dir, &["help"], b""));
     assert_eq!(code, 0);
     assert!(stdout.starts_with("usage: fipe run FILE"), "{stdout}");
@@ -39,12 +39,17 @@ fn check_exits_by_the_worst_file() {
     assert_eq!(code, 2);
     assert_eq!(
         stderr,
-        "fipe: unexpected operand ERROR; the script's arguments follow --\n"
+        "fipe: error[CLI010] cli.script-operand: unexpected operand ERROR; the script's arguments follow --\n"
     );
     let wrong = fipe(&dir, &["run", "ok.fipe", "--budget", "x"], b"");
     let (_, stderr, code) = shown(&wrong);
     assert_eq!(code, 2);
-    assert!(stderr.starts_with("--budget takes a number\n"), "{stderr}");
+    assert!(
+        stderr.starts_with(
+            "error[CLI006] cli.budget: --budget takes a number, got x\n"
+        ),
+        "{stderr}"
+    );
 }
 
 #[test]
@@ -214,6 +219,7 @@ fn help_error_lists_families_and_counts() {
         "ANA analysis 4",
         "REP repl 22",
         "NAT native 72",
+        "CLI cli 26",
     ] {
         let fields = lines.next().unwrap().split_whitespace();
         assert!(fields.eq(row.split_whitespace()), "{text}");
@@ -232,8 +238,71 @@ fn help_error_requires_an_exact_id_or_code() {
         assert_eq!(
             shown(&output).1,
             format!(
-                "unknown error key '{key}'\nRun 'fipe help error' to list the families.\n"
+                "error[CLI025] cli.error-key: unknown error key '{key}'\nRun 'fipe help error' to list the families.\n"
             )
         );
+    }
+}
+
+#[test]
+fn profile_usage_is_the_same_on_help_and_after_a_refusal() {
+    let dir = scratch("profile-usage");
+    let (usage, error, status) = shown(&fipe(&dir, &["help"], b""));
+    assert_eq!((error.as_str(), status), ("", 0));
+    for line in [
+        "fipe run FILE --host-profile standard [--budget N] [-- [ARG...]]",
+        "fipe run FILE --host-profile standard [--budget N] --no-args [--]",
+        "fipe run FILE --host-profile none [--budget N] [--]",
+        "fipe repl --host-profile standard [--no-args] [--strict] \
+         [--budget N] [--compile-budget N]",
+        "fipe repl --host-profile none [--strict] [--budget N] [--compile-budget N]",
+    ] {
+        assert!(usage.lines().any(|s| s.trim_start() == line), "{line}");
+    }
+    for (args, detail) in [
+        (&[][..], "error[CLI001] cli.missing-command: expected a command"),
+        (&["other"], "error[CLI002] cli.command: unknown command other"),
+        (&["--version", "now"], "error[CLI003] cli.version-operand: unexpected argument after --version: now"),
+        (&["run", "--x"], "error[CLI004] cli.option: unknown option --x"),
+        (&["repl", "x"], "error[CLI012] cli.repl-operand: unexpected operand x"),
+    ] {
+        assert_eq!(
+            shown(&fipe(&dir, args, b"")),
+            (String::new(), format!("{detail}\n{usage}"), 2)
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn command_fields_quote_the_original_argument_bytes() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let dir = scratch("command-fields");
+    let raw = OsStr::from_bytes(b"Sam's caf\xc3\xa9\n\t\xe2\x80\xa8\\n\xff");
+    let shown_arg = r"'Sam\'s café\n\t\u{2028}\\n\xff'";
+    for (args, expected) in [
+        (
+            &["help", "error"][..],
+            format!(
+                "error[CLI025] cli.error-key: unknown error key {shown_arg}\n\
+                     Run 'fipe help error' to list the families.\n"
+            ),
+        ),
+        (
+            &["run", "main.fipe"][..],
+            format!(
+                "fipe: error[CLI010] cli.script-operand: unexpected operand \
+                     {shown_arg}; the script's arguments follow --\n"
+            ),
+        ),
+    ] {
+        let result = Command::new(env!("CARGO_BIN_EXE_fipe"))
+            .current_dir(&dir)
+            .args(args)
+            .arg(raw)
+            .output()
+            .unwrap();
+        assert_eq!(shown(&result), (String::new(), expected, 2));
     }
 }

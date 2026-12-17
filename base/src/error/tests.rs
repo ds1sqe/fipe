@@ -68,6 +68,7 @@ fn catalogue_matches_family_rules_and_golden_files() {
         ("ANA", "analysis", include_str!("ana.ids")),
         ("REP", "repl", include_str!("rep.ids")),
         ("NAT", "native", include_str!("nat.ids")),
+        ("CLI", "cli", include_str!("cli.ids")),
     ];
     assert_eq!(families().len(), expected.len());
 
