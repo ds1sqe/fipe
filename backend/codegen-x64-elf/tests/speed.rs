@@ -1,9 +1,6 @@
-//! The VM against the native backend on a deep recursion, a doubly
-//! recursive `fib` and a `map`/`fold` loop: the median wall time of
-//! several runs of each. A measurement, not a gate, so it is ignored;
-//! run it by hand in release:
-//! `cargo test --release --locked --offline --test speed -- --ignored
-//! --nocapture`.
+//! Compare median VM and native wall times. Run from the workspace root
+//! with `cargo +1.98.1 test -p fipe-codegen-x64-elf --release --locked
+//! --offline --test speed -- --ignored --nocapture`.
 use fipe_embed::embed::Outcome;
 use fipe_native::codec::Unit;
 use fipe_value::value::structural::show;
@@ -17,29 +14,33 @@ mod common;
 
 const RUNS: usize = 7;
 
-/// Each program, by name; `startup` is the executable's fixed cost,
-/// recompiling the unit it carries.
-const PROGRAMS: &[(&str, &str)] = &[
-    ("startup", "0"),
+/// Name, source and expected display. The typed additions and the vector
+/// argument let admission follow the calls at the original input sizes.
+const PROGRAMS: &[(&str, &str, &str)] = &[
+    ("startup", "0", "0"),
     (
         "deep recursion",
-        "down: Integer -> Integer = \
-         n => if n == 0 { 0 } else { n + (down (n - 1)) }\n\
+        "plus: Integer -> Integer -> Integer = a b => a + b\n\
+         down: Integer -> Integer = \
+         n => if n == 0 { 0 } else { plus n (down (n - 1)) }\n\
          down 1000000",
+        "500000500000",
     ),
     (
         "fib",
-        "fib: Integer -> Integer = \
-         n => if n < 2 { n } else { (fib (n - 1)) + (fib (n - 2)) }\n\
+        "plus: Integer -> Integer -> Integer = a b => a + b\n\
+         fib: Integer -> Integer = \
+         n => if n < 2 { n } else { plus (fib (n - 1)) (fib (n - 2)) }\n\
          fib 25",
+        "75025",
     ),
     (
         "map/fold",
-        "dbl: Vec<Integer> -> Vec<Integer> = xs => xs.concat xs\n\
-         grow: Integer -> Vec<Integer> = \
-         k => if k == 0 { [1] } else { dbl (grow (k - 1)) }\n\
-         xs = grow 18\n\
+        "grow: Integer -> Vec<Integer> -> Vec<Integer> = \
+         k xs => if k == 0 { xs } else { grow (k - 1) (xs.concat xs) }\n\
+         xs = grow 18 [1]\n\
          xs | map (n => n * 3) | fold 0 (acc n => acc + n)",
+        "786432",
     ),
 ];
 
@@ -53,38 +54,43 @@ fn median(mut times: Vec<Duration>) -> Duration {
 fn the_native_backend_against_the_vm() {
     println!("| program | VM | native | VM / native |");
     println!("| --- | --- | --- | --- |");
-    for (name, source) in PROGRAMS {
+    for &(name, source, expected) in PROGRAMS {
         let (unit, program) = Unit::new(source, Vec::new(), Vec::new())
             .unwrap_or_else(|error| panic!("{name}: {error}"));
         let executable =
             common::executable(&name.replace([' ', '/'], "-"), &unit, &program);
-        let mut shown = String::new();
         let vm = median(
             (0..RUNS)
                 .map(|_| {
                     let start = Instant::now();
-                    let Outcome::Done(Ok(value)) =
-                        Machine::new(None).run(&program)
-                    else {
+                    let outcome = Machine::new(None).run(&program);
+                    let time = start.elapsed();
+                    let Outcome::Done(Ok(value)) = outcome else {
                         panic!("{name}: the VM run does not end with a value")
                     };
-                    let time = start.elapsed();
-                    shown = show(&value, &program.tables.borrow());
+                    let shown = show(&value, &program.tables.borrow());
+                    assert_eq!(shown, expected, "{name}");
                     time
                 })
                 .collect(),
         );
+        let expected_stdout = format!("{expected}\n").into_bytes();
         let native = median(
             (0..RUNS)
                 .map(|_| {
                     let start = Instant::now();
                     let output = Command::new(&executable)
                         .env_remove("FIPE_BUDGET")
-                        .output()
-                        .unwrap();
+                        .output();
                     let time = start.elapsed();
-                    let stdout = String::from_utf8_lossy(&output.stdout);
-                    assert_eq!(stdout, format!("{shown}\n"), "{name}");
+                    let output = output.unwrap();
+                    assert!(
+                        output.status.success(),
+                        "{name}: {}: {}",
+                        output.status,
+                        String::from_utf8_lossy(&output.stderr)
+                    );
+                    assert_eq!(output.stdout, expected_stdout, "{name}");
                     time
                 })
                 .collect(),

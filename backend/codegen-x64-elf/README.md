@@ -362,13 +362,31 @@ path packages besides what `fipe-host` brings), the unsafe boundary (only
 `../../runtime/native/src/abi.rs` and its test module `abi_tests.rs`) and
 the link libraries.
 
-`tests/speed.rs` measures the VM against the native backend on a deep
-recursion, `fib` and a `map`/`fold` loop; it is ignored, a measurement
-and not a gate:
+Run the ignored timing test in `tests/speed.rs` from the repository root.
 
 ```sh
-cargo test --release --locked --offline --test speed -- --ignored --nocapture
+cargo +1.98.1 test -p fipe-codegen-x64-elf --release --locked --offline \
+    --test speed -- --ignored --nocapture
 ```
+
+Each row reports the median wall time of seven runs on each backend.
+The VM runs an already compiled program. Native time includes launching
+the executable, checking its embedded source at startup and collecting
+its output. Building and linking are outside the timer. After each run
+the test checks the displayed VM value or the native exit status and
+exact output bytes. There is no timing threshold.
+
+| Program | Work | Expected value |
+| --- | --- | ---: |
+| Startup | Return a constant | 0 |
+| Deep recursion | Sum the integers from 1 to 1,000,000 | 500000500000 |
+| `fib` | Compute `fib 25` by double recursion | 75025 |
+| `map`/`fold` | Double `[1]` 18 times, triple each element and sum | 786432 |
+
+The test builds each unit without host declarations. A separate
+`fipe build` includes the standard host declarations and can need a
+larger stack for the same recursion. See [Running](#running) for
+`FIPE_STACK`.
 
 See the [support policy](../../Documentation/development.md#compatibility-and-support)
 for the Rust 1.98.1 floor and platform qualification status.

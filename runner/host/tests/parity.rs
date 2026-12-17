@@ -371,9 +371,11 @@ fn script_fuel(
 #[test]
 #[ignore = "real checked and trusted Standard runs in fresh directories"]
 fn standalone_scripts_keep_their_vm_fuel() {
+    // Measured with both headers and both run paths, including the VM's
+    // charge for checking the type of each host reply.
     let expected = [
-        32, 5420, 210, 2631, 8211, 361, 8185, 395, 116, 1015, 331, 83, 2181,
-        19, 13, 0, 49,
+        32, 5421, 216, 2632, 8211, 361, 8190, 402, 125, 1015, 349, 91, 2181,
+        19, 14, 0, 49,
     ];
     for ((group, name, args, file), expected) in SCRIPTS.iter().zip(expected) {
         for header in [plain_header(), fipe_host::declarations()] {
