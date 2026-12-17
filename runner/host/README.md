@@ -13,6 +13,11 @@ stores checked entries under a private directory.
 
 `LoadError::entry` returns the first reason in load order. A check
 list retains each `Diagnostic::entry` alongside its labelled `message`.
+Use the original `Diagnostic::path` or `File::path()` to find a source.
+For a diagnostic line, `fipe_host::display_path` doubles backslashes
+and shows controls, line separators and bytes outside UTF-8 as escapes.
+Load, admission and cache errors use this spelling for their paths.
+
 For host input, `read_for_run` returns a typed `Refusal`. The `input` and
 `read_input` functions still give the reason as plain text.
 

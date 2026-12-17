@@ -5,6 +5,30 @@ use fipe_lex::lex::lex;
 use fipe_parse::parse::parse;
 use fipe_value::value::Reason;
 
+#[cfg(unix)]
+#[test]
+fn displayed_paths_keep_bytes_and_literal_escapes_distinct() {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+    for (bytes, shown) in [
+        (&b"a\xff"[..], r"a\xff"),
+        (b"a\xfe", r"a\xfe"),
+        ("a�".as_bytes(), "a�"),
+        (br"a\xff", r"a\\xff"),
+        (b"a\n", r"a\n"),
+        (br"a\n", r"a\\n"),
+        (b"a\xfe\t\\\r\xff", r"a\xfe\t\\\r\xff"),
+        (b"\xe2\x82", r"\xe2\x82"),
+        (
+            "Sam's café\u{85}\u{2028}\u{2029}".as_bytes(),
+            r"Sam's café\u{85}\u{2028}\u{2029}",
+        ),
+    ] {
+        let path = Path::new(OsStr::from_bytes(bytes));
+        assert_eq!(display_path(path), shown);
+        assert_eq!(path.as_os_str().as_bytes(), bytes);
+    }
+}
+
 #[test]
 fn the_std_host_source_can_be_omitted_beside_a_file_of_the_same_name() {
     let tables = Tables {

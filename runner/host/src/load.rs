@@ -12,7 +12,7 @@ use fipe_base::{
     token::{Source, Span},
 };
 use fipe_check::check::{self, Standalone};
-use fipe_host::{declarations, SourceProfile};
+use fipe_host::{declarations, display_path, SourceProfile};
 use fipe_lex::lex::lex;
 use fipe_parse::parse::parse;
 use fipe_semantic::{decl, resolve};
@@ -46,8 +46,8 @@ pub struct CheckedScript {
     pub(crate) profile: SourceProfile,
 }
 
-/// A diagnostic located in the file it is about. Display quotes
-/// control characters without changing the path or message.
+/// A diagnostic located in the file it is about. Display uses
+/// [`display_path`] without changing the path or message.
 ///
 /// ```
 /// use fipe_host_runner::Diagnostic;
@@ -67,6 +67,8 @@ pub struct CheckedScript {
 /// assert_eq!(second.to_string(), "count\\nrows.fipe:1:3: one\\ttwo");
 /// assert_eq!(second.message, "one\ttwo");
 /// assert_eq!(second.path.to_str(), Some("count\nrows.fipe"));
+/// let literal = Diagnostic { path: r"count\nrows.fipe".into(), ..second };
+/// assert_eq!(literal.to_string(), r"count\\nrows.fipe:1:3: one\ttwo");
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Diagnostic {
@@ -81,11 +83,10 @@ pub struct Diagnostic {
 
 impl fmt::Display for Diagnostic {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let path = self.path.to_string_lossy();
         write!(
             f,
             "{}:{}:{}: {}",
-            decl::visible(&path),
+            display_path(&self.path),
             self.line,
             self.column,
             decl::visible(&self.message)
@@ -93,13 +94,17 @@ impl fmt::Display for Diagnostic {
     }
 }
 
-/// Why a script cannot run.
+/// Why a script cannot run. Paths are shown with [`display_path`].
 ///
 /// ```
 /// use fipe_host_runner::LoadError;
 /// let error = LoadError::MissingOwner { path: "entry.fipe".into(), stem: "book".into() };
 /// assert_eq!(error.to_string(),
 ///     "entry.fipe: error[HST002] host.missing-owner: missing original graph owner book");
+/// let read = LoadError::Read {
+///     path: r"entry\n.fipe".into(), error: std::io::Error::other("busy"),
+/// };
+/// assert_eq!(read.to_string(), r"entry\\n.fipe: error[HST001] host.read: cannot read: busy");
 /// ```
 #[derive(Debug)]
 pub enum LoadError {
@@ -160,7 +165,7 @@ impl fmt::Display for LoadError {
                 write!(
                     f,
                     "{}: {}: cannot read: {}",
-                    decl::visible(&path.to_string_lossy()),
+                    display_path(path),
                     hst::READ.label(),
                     decl::visible(&error.to_string())
                 )
@@ -169,7 +174,7 @@ impl fmt::Display for LoadError {
                 write!(
                     f,
                     "{}: {}: missing original graph owner {}",
-                    decl::visible(&path.to_string_lossy()),
+                    display_path(path),
                     hst::MISSING_OWNER.label(),
                     decl::visible(stem)
                 )

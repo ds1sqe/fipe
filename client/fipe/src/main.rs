@@ -68,7 +68,6 @@ use fipe_native::codec::{Envelope, NativeInput, Unit};
 use fipe_native::display_argument;
 use fipe_semantic::decl::visible;
 use std::{
-    borrow::Cow,
     ffi::{OsStr, OsString},
     fs,
     io::{self, Write as _},
@@ -125,9 +124,8 @@ fn with_usage(entry: &Entry, detail: impl std::fmt::Display) -> String {
     format!("{}: {detail}\n{USAGE}", entry.label())
 }
 
-/// Keep original operands for diagnostics. The legacy source and write
-/// paths still use the command's lossy conversion. A guarded profile
-/// checks the original arguments with [`utf8`].
+/// Keep paths as supplied by the OS. A guarded profile checks the
+/// original arguments with [`utf8`] before loading.
 #[deny(clippy::wildcard_enum_match_arm)]
 fn parse<'a>(
     args: &'a [OsString],
@@ -136,9 +134,10 @@ fn parse<'a>(
     let mut options = Options::default();
     let mut args = args.iter();
     while let Some(argument) = args.next() {
-        let arg = argument.to_string_lossy();
-        if !allowed.contains(&&*arg) {
-            if arg.starts_with('-') && arg != "-" {
+        let Some(arg) = argument.to_str().filter(|arg| allowed.contains(arg))
+        else {
+            if argument.as_encoded_bytes().starts_with(b"-") && argument != "-"
+            {
                 return Err(with_usage(
                     &cli::OPTION,
                     format_args!(
@@ -149,7 +148,7 @@ fn parse<'a>(
             }
             options.files.push(argument);
             continue;
-        }
+        };
         let mut raw = || {
             args.next().ok_or_else(|| {
                 with_usage(
@@ -175,7 +174,7 @@ fn parse<'a>(
                 format_args!("{arg} is accepted once"),
             )
         };
-        match &*arg {
+        match arg {
             "--budget" => {
                 options.budget = Some(number(raw()?)?);
                 options.budgets += 1;
@@ -183,9 +182,7 @@ fn parse<'a>(
             "--compile-budget" => {
                 options.compile_budget = Some(number(raw()?)?);
             }
-            "--allow-write" => options
-                .allow
-                .push(PathBuf::from(raw()?.to_string_lossy().into_owned())),
+            "--allow-write" => options.allow.push(PathBuf::from(raw()?)),
             "--host-profile" => {
                 if options.profile.is_some() {
                     return Err(once());
@@ -337,9 +334,9 @@ fn host_declarations(arguments: &[OsString]) -> Ran {
 
 /// The entry file. The run command reports misplaced script arguments
 /// before reaching this check.
-fn one_file<'a>(options: &Options<'a>) -> Result<Cow<'a, str>, (u8, String)> {
+fn one_file<'a>(options: &Options<'a>) -> Result<&'a OsStr, (u8, String)> {
     match options.files.as_slice() {
-        [file] => Ok(file.to_string_lossy()),
+        [file] => Ok(file),
         [] => Err(usage(with_usage(
             &cli::MISSING_SOURCE,
             "missing source file",
@@ -389,7 +386,7 @@ const fn profile_name(profile: SourceProfile) -> &'static str {
 }
 
 /// A guarded profile's refusal of a command line that is not UTF-8,
-/// before anything is read lossily into a script or a path.
+/// before loading or supplying the script's arguments.
 fn utf8(args: &[OsString]) -> Result<(), (u8, String)> {
     args.iter()
         .find(|arg| arg.to_str().is_none())
@@ -410,7 +407,7 @@ fn utf8(args: &[OsString]) -> Result<(), (u8, String)> {
 fn guarded(
     args: &[OsString],
     options: &Options,
-    file: Option<&str>,
+    file: Option<&OsStr>,
     profile: SourceProfile,
 ) -> Result<Environment, (u8, String)> {
     let refuse = |entry: &Entry, what: &str| {
@@ -427,7 +424,7 @@ fn guarded(
     if options.budgets > 1 {
         return Err(refuse(&cli::REPEATED_BUDGET, "--budget is accepted once"));
     }
-    if file == Some("-") {
+    if file == Some(OsStr::new("-")) {
         return Err(refuse(&cli::RUN_DASH, "FILE - is not accepted"));
     }
     if profile == SourceProfile::None {
@@ -509,12 +506,12 @@ fn run(args: &[OsString]) -> Ran {
         }
         SourceProfile::Legacy => None,
         SourceProfile::Standard | SourceProfile::None => {
-            Some(guarded(args, &options, Some(&file), profile)?)
+            Some(guarded(args, &options, Some(file), profile)?)
         }
     };
     // A disabled, missing or unsafe cache runs cold, silently.
     let cache = Cache::user().ok().flatten();
-    let path = Path::new(&*file);
+    let path = Path::new(file);
     let script = cache
         .as_ref()
         .map_or_else(
@@ -571,13 +568,13 @@ fn check(args: &[OsString]) -> Ran {
     }
     let mut code = 0;
     for file in &options.files {
-        let file = file.to_string_lossy();
+        let path = Path::new(file);
         // Legacy keeps its unguarded check; a guarded profile checks and
         // admits as `run` would, and runs nothing.
         let loaded = match profile {
-            SourceProfile::Legacy => load(Path::new(&*file)).map(drop),
+            SourceProfile::Legacy => load(path).map(drop),
             SourceProfile::Standard | SourceProfile::None => {
-                load_checked_in(Path::new(&*file), profile).map(drop)
+                load_checked_in(path, profile).map(drop)
             }
         };
         match loaded {
@@ -699,7 +696,7 @@ fn build(args: &[OsString]) -> Ran {
         ));
     }
     let (bytes, input) =
-        carried(Path::new(&*file), profile).map_err(|error| (2, error))?;
+        carried(Path::new(file), profile).map_err(|error| (2, error))?;
     let failed = |error: String| (1, format!("fipe: {error}"));
     let runtime = options
         .runtime

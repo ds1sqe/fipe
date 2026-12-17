@@ -1,10 +1,14 @@
 //! The sink policy: main lines, writes to `out` and Faults as bytes on
 //! the success and error output.
-use fipe_base::{error::Entry, token::Source};
+use fipe_base::{
+    error::{needs_field_escape, Entry},
+    token::Source,
+};
 use fipe_embed::embed::run::Fault;
 use fipe_hir::hir::Tables;
 use fipe_semantic::decl;
 use fipe_value::value::{structural, Prelude, Record, Value};
+use std::{borrow::Cow, path::Path};
 
 /// The success and error output of one run.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -113,6 +117,42 @@ impl Sink {
             .extend(located(fault, tables, sources).as_bytes());
         self.error.push(b'\n');
     }
+}
+
+/// Show a path on one diagnostic line. Keep the original path for lookup.
+///
+/// Leave printable text, including spaces, as written. Double literal
+/// backslashes, escape controls and line separators, and write each
+/// byte outside UTF-8 as `\xNN`.
+///
+/// ```
+/// use fipe_host::display_path;
+/// use std::path::Path;
+/// assert_eq!(display_path(Path::new("a b\ncafé")), r"a b\ncafé");
+/// assert_eq!(display_path(Path::new(r"a b\ncafé")), r"a b\\ncafé");
+/// # #[cfg(unix)] {
+/// use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+/// assert_eq!(display_path(Path::new(OsStr::from_bytes(b"a\xff"))), r"a\xff");
+/// assert_eq!(display_path(Path::new(r"a\xff")), r"a\\xff");
+/// # }
+/// ```
+#[must_use]
+pub fn display_path(path: &Path) -> Cow<'_, str> {
+    if let Some(text) = path.to_str().filter(|text| !text.contains('\\')) {
+        return decl::visible(text);
+    }
+    let mut shown = String::new();
+    for chunk in path.as_os_str().as_encoded_bytes().utf8_chunks() {
+        for ch in chunk.valid().chars() {
+            if ch == '\\' || needs_field_escape(ch) {
+                shown.extend(ch.escape_default());
+            } else {
+                shown.push(ch);
+            }
+        }
+        shown.extend(chunk.invalid().escape_ascii().map(char::from));
+    }
+    Cow::Owned(shown)
 }
 
 /// Locate a fault in its namespace's source.

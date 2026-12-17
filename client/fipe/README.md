@@ -43,7 +43,20 @@ source ownership, so no line, column or source fragment is shown, even
 when the refusal comes from the entry file. The script is never run some
 other way.
 
-The default source selection is `legacy`. With `--host-profile standard`,
+With the default `legacy` profile, `run`, `check` and `build` open the
+source paths as supplied by the operating system. Both `run` and `repl`
+use each `--allow-write` directory the same way. Arguments after `--`
+are text for the script. In `cli.args`, each sequence outside UTF-8
+becomes the replacement character U+FFFD.
+
+Source diagnostics leave spaces and printable Unicode in place. They
+double literal backslashes and escape controls and line separators.
+On Unix, the byte FF appears as `\xff`, a literal backslash followed
+by `xff` appears as `\\xff`, and U+FFFD appears as `�`. A line feed
+appears as `\n` and a backslash followed by `n` as `\\n`.
+
+`--host-profile standard` and `--host-profile none` require UTF-8
+arguments before loading. With `--host-profile standard`,
 the script can use `std.env`. Arguments after `--` supply the list for
 `env.args ()`. Without arguments it returns `Ok []`. With `--no-args`
 it returns `Err Unavailable`, so leave the list empty. With

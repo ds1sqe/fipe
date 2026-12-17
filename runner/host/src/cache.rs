@@ -7,6 +7,7 @@
 #![deny(clippy::wildcard_enum_match_arm)]
 use fipe_admit::admit;
 use fipe_base::error::{hst, Entry, Kind};
+use fipe_host::display_path;
 use fipe_semantic::decl::visible;
 use std::{
     env, error, fmt,
@@ -28,12 +29,17 @@ const DAY: Duration = Duration::from_hours(24);
 /// An entry or a temporary file older than this is pruned.
 const MAX_AGE: Duration = Duration::from_hours(30 * 24);
 
-/// A refused cache directory or entry.
+/// A refused cache directory or entry. Paths use [`display_path`].
+/// An entry name is text supplied to [`Cache::read`].
 ///
 /// ```
 /// use fipe_host_runner::cache::CacheError;
 /// let error = CacheError::Name("item".into());
 /// assert_eq!(error.to_string(), "item: error[HST011] host.cache.name: not a cache entry name");
+/// let error = CacheError::Io {
+///     path: r"store\n".into(), error: std::io::Error::other("busy"),
+/// };
+/// assert_eq!(error.to_string(), r"store\\n: error[HST009] host.cache.io: busy");
 /// ```
 #[derive(Debug)]
 pub enum CacheError {
@@ -91,7 +97,7 @@ impl fmt::Display for CacheError {
                 write!(
                     f,
                     "{}: {label}: {}",
-                    visible(&path.to_string_lossy()),
+                    display_path(path),
                     visible(&error.to_string())
                 )
             }
@@ -99,7 +105,7 @@ impl fmt::Display for CacheError {
                 write!(
                     f,
                     "{}: {label}: the cache directory {}",
-                    visible(&path.to_string_lossy()),
+                    display_path(path),
                     visible(reason)
                 )
             }
@@ -110,14 +116,14 @@ impl fmt::Display for CacheError {
                 write!(
                     f,
                     "{}: {label}: not this cache's entry",
-                    visible(&path.to_string_lossy())
+                    display_path(path)
                 )
             }
             Self::Corrupt(path) => {
                 write!(
                     f,
                     "{}: {label}: the cache entry is corrupt",
-                    visible(&path.to_string_lossy())
+                    display_path(path)
                 )
             }
         }

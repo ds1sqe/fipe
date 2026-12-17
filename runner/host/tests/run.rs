@@ -787,6 +787,49 @@ fn only_printed_host_paths_and_owner_names_escape_newlines() {
         "one two.fipe: error[HST002] host.missing-owner: missing original graph owner a\\nb"));
 }
 
+#[cfg(unix)]
+#[test]
+fn a_child_diagnostic_retains_its_original_parent_and_source() {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+    let temp = Temp::new();
+    let root = temp.0.join(OsStr::from_bytes(b"room\xfe"));
+    let path = root.join(OsStr::from_bytes(b"book\xff\\n.fipe"));
+    let read = Graph::read(&path).unwrap_err();
+    assert!(
+        matches!(&read, LoadError::Read { path: saved, .. } if *saved == path)
+    );
+    assert!(read
+        .to_string()
+        .contains(r"room\xfe/book\xff\\n.fipe: error[HST001]"));
+    let child = path.with_extension("").join("child.fipe");
+    fs::create_dir_all(child.parent().unwrap()).unwrap();
+    fs::write(&path, "use self.child\nchild.n\n").unwrap();
+    let source = "# café\npub n: Integer = True\n";
+    fs::write(&child, source).unwrap();
+    let graph = Graph::read(&path).unwrap();
+    assert_eq!(graph.entry().0.path(), path);
+    let (file, _) = graph.files().next().unwrap();
+    assert_eq!(file.path(), child);
+    assert_eq!(file.text(), source);
+    let missing = graph
+        .with_imports(Some("other"), graph.entry().1)
+        .unwrap_err();
+    assert!(missing
+        .to_string()
+        .contains(r"room\xfe/book\xff\\n.fipe: error[HST002]"));
+    let error = load(&path).unwrap_err();
+    let LoadError::Check(list) = &error else {
+        panic!("expected a check error")
+    };
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].path, child);
+    assert_eq!((list[0].line, list[0].column), (2, 18));
+    assert!(error.to_string().ends_with(
+        r"room\xfe/book\xff\\n/child.fipe:2:18: error[TYP004] type.mismatch: expected Integer, found Bool"
+    ));
+    assert_eq!(fs::read_to_string(&list[0].path).unwrap(), source);
+}
+
 #[test]
 fn check_lists_keep_each_reason_and_prepare_keeps_its_own() {
     use fipe_admit::admit::PrepareError;

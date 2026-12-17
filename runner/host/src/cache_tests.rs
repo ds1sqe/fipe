@@ -100,6 +100,70 @@ fn cache_errors_label_each_directory_and_entry_check() {
 }
 
 #[test]
+fn cache_errors_keep_the_path_of_each_store() {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+    let temp = Temp::new("paths");
+    let key = name("script", 'a');
+    let mut stores = Vec::new();
+    for (bytes, shown) in [
+        (&b"room\xfe"[..], r"room\xfe"),
+        ("room�".as_bytes(), "room�"),
+        (br"room\xfe", r"room\\xfe"),
+    ] {
+        let root = temp.0.join(OsStr::from_bytes(bytes));
+        let cache = Cache::at(&root).unwrap();
+        assert_eq!(cache.root(), root.canonicalize().unwrap());
+        let directory = cache.root().join(LAYOUT).join(BUILD);
+        let path = cache.root().join(LAYOUT).join(&key);
+        let named = |entry: &Entry, suffix: &str| {
+            let error = cache.read(&key).unwrap_err();
+            assert_eq!(error.entry(), entry);
+            let message = error.to_string();
+            let expected =
+                format!("{shown}/{LAYOUT}/{suffix}: {}:", entry.label());
+            assert!(message.contains(&expected), "{message}");
+            assert_eq!(message.lines().count(), 1);
+            error
+        };
+        assert!(matches!(
+            named(&hst::CACHE_IO, BUILD),
+            CacheError::Io { path, error }
+                if path == directory && error.kind() == io::ErrorKind::NotFound
+        ));
+        cache.put(&key, bytes);
+        let contents = fs::read(&path).unwrap();
+        fs::write(&path, []).unwrap();
+        assert!(matches!(
+            named(&hst::CACHE_HEADER, &key),
+            CacheError::Foreign(file) if file == path
+        ));
+        fs::write(&path, &contents[..contents.len() - 1]).unwrap();
+        assert!(matches!(
+            named(&hst::CACHE_CHECKSUM, &key),
+            CacheError::Corrupt(file) if file == path
+        ));
+        fs::write(&path, &contents).unwrap();
+        fs::set_permissions(&directory, fs::Permissions::from_mode(0o720))
+            .unwrap();
+        assert!(matches!(
+            named(&hst::CACHE_DIRECTORY, BUILD),
+            CacheError::Unsafe { path, .. } if path == directory
+        ));
+        fs::set_permissions(&directory, fs::Permissions::from_mode(0o700))
+            .unwrap();
+        stores.push((cache, bytes));
+    }
+    for (cache, bytes) in stores {
+        assert_eq!(cache.read(&key).unwrap(), bytes);
+        let error = cache.read(r"item\n").unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            r"item\n: error[HST011] host.cache.name: not a cache entry name"
+        );
+    }
+}
+
+#[test]
 fn an_entry_round_trips_and_is_replaced() {
     let temp = Temp::new("round");
     let cache = Cache::at(&temp.0.join("store")).unwrap();

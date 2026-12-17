@@ -126,6 +126,9 @@ mod formatting;
 mod hosts;
 #[path = "cli/native.rs"]
 mod native;
+#[cfg(unix)]
+#[path = "cli/paths.rs"]
+mod paths;
 #[path = "cli/repl.rs"]
 mod repl;
 #[path = "cli/runners.rs"]

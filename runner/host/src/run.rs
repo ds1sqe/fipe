@@ -12,7 +12,7 @@ use fipe_embed::embed::{
     Outcome, Reply,
 };
 use fipe_hir::hir;
-use fipe_host::{Host, Sink};
+use fipe_host::{display_path, Host, Sink};
 use fipe_host_contract::{offers::CallId, CheckedDeclarations};
 use fipe_mir::mir::Program;
 use fipe_semantic::decl;
@@ -127,10 +127,10 @@ pub trait HostRun: crate::sealed::Host + Sized {
     /// made no effect and wrote nothing else; pending sink output is
     /// preserved without being flushed. A gate refusal gives the entry
     /// path as run context: `the run is not admitted for <path>: <why>`.
-    /// Control characters and line separators in that path are displayed
-    /// as escapes. Locators do not prove source ownership, so no source
-    /// site is shown. Reader and output refusals keep the words of
-    /// [`HostRun::run_trusted`]. Nothing falls back to the trusted path.
+    /// The entry path uses [`display_path`]. Locators do not prove source
+    /// ownership, so no site is shown. Reader and output refusals keep
+    /// the wording of [`HostRun::run_trusted`]. Nothing falls back to the
+    /// trusted path.
     ///
     /// An admitted run gives its observation and the exit code: 0 a
     /// value, 1 an `Err` value, Fault or new output failure. A failure of
@@ -166,6 +166,8 @@ pub trait HostRun: crate::sealed::Host + Sized {
     /// assert_eq!(exit, 2);
     /// let line = String::from_utf8(result.unwrap_err().error)?;
     /// assert_eq!(line.lines().count(), 1);
+    /// let shown = fipe_host::display_path(&path);
+    /// assert!(line.starts_with(&format!("the run is not admitted for {shown}:")));
     /// assert!(line.contains("main.fipe: error[ADM010] admission.input-arity:"));
     /// # Ok(())
     /// # }
@@ -634,7 +636,7 @@ impl RunInternals for Host {
 pub fn not_admitted(script: &CheckedScript, error: &RunError) -> String {
     format!(
         "the run is not admitted for {}: {}\n",
-        decl::visible(&script.path.to_string_lossy()),
+        display_path(&script.path),
         error.diagnostic()
     )
 }
