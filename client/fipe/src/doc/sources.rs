@@ -26,10 +26,7 @@ pub(super) fn file_source(
         Some(file.stem()),
     );
     if !errors.is_empty() {
-        return Err((
-            1,
-            format!("{}: resolution failed: {errors:?}", file.path().display()),
-        ));
+        return Err((1, file.resolution_errors(&errors).to_string()));
     }
     let (typed, _) =
         infer::infer_partial(module, &resolved, declarations, modules);

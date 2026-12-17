@@ -43,7 +43,8 @@ catalogue! {
     REPEATED_OPTION: "CLI007", "cli.repeated-option", Usage,
         "An option that can occur only once was repeated.",
         "The --host-profile and --no-args options can each appear at most \
-         once, even when the same value is given twice.",
+         once. The doc command also takes -o only once, even if both \
+         occurrences name the same directory.",
         "Keep one copy of the reported option with its intended value if it \
          takes one. Check options added by a calling script too.";
 
@@ -56,9 +57,9 @@ catalogue! {
 
     MISSING_SOURCE: "CLI009", "cli.missing-source", Usage,
         "The command needs a source file.",
-        "The run and build commands each take one entry file. The check \
-         command takes one or more files. An option value does not count as \
-         a file argument.",
+        "The run, build, doc and test commands each take one entry file. \
+         The check command takes one or more files. An option value does \
+         not count as a file argument.",
         "Supply the source path as a separate argument. For fipe run, put \
          it before any -- that starts the script's arguments.";
 
@@ -70,11 +71,12 @@ catalogue! {
          example fipe run main.fipe -- input.csv.";
 
     EXTRA_SOURCE: "CLI011", "cli.extra-source", Usage,
-        "The build command has more than one source file.",
-        "A build takes one main file and reads the modules it imports. The \
-         output path belongs to the -o option.",
-        "Keep one main file and give the executable name after -o, for \
-         example fipe build main.fipe -o main --runtime libfipe_native_runtime.a.";
+        "The command has more than one source file.",
+        "The build, doc and test commands each take one entry file and \
+         read the modules it imports.",
+        "Keep one entry file. Use -o for the executable in build or the \
+         new directory in doc. The test command takes no output path. \
+         Run separate commands for independent entry files.";
 
     REPL_OPERAND: "CLI012", "cli.repl-operand", Usage,
         "The repl command has an unexpected operand.",
@@ -184,4 +186,127 @@ catalogue! {
         "Check the destination and the system message. Keep the reader open \
          through the end of output. Check any effects of the command before \
          repeating it.";
+
+    DOC_OUTPUT: "CLI027", "cli.doc-output", Usage,
+        "The doc command needs an output directory.",
+        "The command writes its Markdown pages together in a new directory \
+         named by -o.",
+        "Give -o followed by an unused directory name under an existing \
+         parent, for example fipe doc main.fipe -o pages.";
+
+    DOC_CREATE: "CLI028", "cli.doc-create", Io,
+        "The doc command could not create the output directory.",
+        "The destination must be new. The command creates only the last \
+         directory in the path and leaves existing destinations alone.",
+        "Check the path and system message. Choose an unused name under \
+         an existing parent where you can create a directory.";
+
+    DOC_WRITE: "CLI029", "cli.doc-write", Io,
+        "The doc command could not create or finish writing a page.",
+        "The command creates each page separately. For an imported file \
+         the page name contains two hexadecimal digits per byte of its \
+         full stem. This can exceed the filesystem's name limit.",
+        "Inspect the incomplete directory and the system message. For a \
+         long page name, shorten the module name and its uses. Check \
+         available space for a short write. Retry in a new directory.";
+
+    DOC_READ: "CLI030", "cli.doc-read", Io,
+        "The doc command could not inspect or read a generated page.",
+        "After writing the pages the command checks the files and reads \
+         their UTF-8 text to verify generated links.",
+        "Check the path and system message. Keep the output directory \
+         readable and its contents unchanged through verification. Retry \
+         in a new directory.";
+
+    DOC_PAGE: "CLI031", "cli.doc-page", Io,
+        "A generated link points to a path that is not a regular file.",
+        "The doc command verifies links against the pages it wrote. Each \
+         page must still be a regular file at its original path.",
+        "Inspect the reported path in the incomplete directory. Generate \
+         the pages again in a new directory and wait for the command to \
+         finish before changing its contents.";
+
+    DOC_ANCHOR: "CLI032", "cli.doc-anchor", Check,
+        "A generated link has no unique anchor in its page.",
+        "Each generated link needs exactly one matching anchor in the \
+         written Markdown. An anchor in the original documentation can \
+         repeat one supplied by the generator.",
+        "Inspect the named page and anchor. Rename any matching anchor in \
+         the source prose and update links to it. Keep the pages unchanged \
+         during generation and retry in a new directory.";
+
+    DOC_DEFECT: "CLI033", "cli.doc.defect", Defect,
+        "The documentation generator produced an invalid destination.",
+        "Generated page names and anchors follow fixed spelling rules. \
+         The generator must assign each destination only once.",
+        "Report the diagnostic, Fipe version and a small example with its \
+         imports that produces this destination.";
+
+    TEST_HOST: "CLI034", "cli.test-host", Usage,
+        "The test host is not recognized.",
+        "The --host option selects who answers host calls while running \
+         an example. The separate --host-profile option selects sources \
+         for checking.",
+        "Use --host none to refuse host calls or --host standard to run \
+         with a fresh working directory for each test.";
+
+    TEST_FENCE: "CLI035", "cli.test-fence", Syntax,
+        "A documentation test has no closing fence.",
+        "An example marked fipe test must end with a fence of the same \
+         character at least as long as the opening fence.",
+        "Add the closing backticks or tildes on their own documentation \
+         line after the last line of the example.";
+
+    TEST_EXPRESSION: "CLI036", "cli.test-expression", Check,
+        "A documentation test has no final expression.",
+        "An empty example or one ending with a declaration or binding \
+         leaves no test result.",
+        "End the example with a check of the expected result, for example \
+         answer == 42 after binding answer.";
+
+    TEST_FALSE: "CLI037", "cli.test-false", Check,
+        "A documentation test returned False.",
+        "Only the built-in Bool value True passes. The final condition \
+         evaluated to False.",
+        "Compare the example's inputs and expected result with the \
+         documented behavior. Correct the implementation or the \
+         expectation that disagrees with it.";
+
+    TEST_VALUE: "CLI038", "cli.test-value", Check,
+        "A documentation test returned a value of another type.",
+        "The final expression must return the built-in Bool. Printed \
+         output and a user-defined value named True do not count.",
+        "Compare the actual result with the expected value, for example \
+         (double 3) == 6. For an illustrative example only, use a fipe \
+         fence without the test marker.";
+
+    TEST_CREATE: "CLI039", "cli.test-create", Io,
+        "The test host could not create a case directory.",
+        "With --host standard each test needs a fresh working directory \
+         under the system temporary directory.",
+        "Check the system message and temporary directory setting. \
+         Choose an existing parent where you can create directories.";
+
+    TEST_DIRECTORY: "CLI040", "cli.test-directory", Io,
+        "The test host could not resolve its case directory.",
+        "The standard test host needs the full path of the new directory \
+         to set up file operations for this example.",
+        "Check the system message. Keep the temporary directory and its \
+         parent available throughout the test run.";
+
+    TEST_REMOVE: "CLI041", "cli.test-remove", Io,
+        "The test host could not remove a case directory.",
+        "After running an example the standard test host removes the \
+         working directory and its contents. A cleanup problem leaves \
+         the test result unchanged.",
+        "Inspect the path and system message. Check for files still in \
+         use, then remove any remaining temporary files when finished.";
+
+    TEST_DEFECT: "CLI042", "cli.test.defect", Defect,
+        "The documentation test runner lost track of a source.",
+        "The runner retains the original files and maps each example \
+         back to its documentation. All runtime sources must already be \
+         loaded and every reported span must belong to a known source.",
+        "Report the diagnostic, Fipe version and a small example with its \
+         imports. Keep the original indentation and line endings.";
 }

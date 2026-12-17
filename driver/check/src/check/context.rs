@@ -1,4 +1,6 @@
 //! Executable fragments in an original module's lexical context.
+#![deny(clippy::wildcard_enum_match_arm)]
+
 use super::{finish, resolved_stages, Error, Options};
 use crate::{
     ast::{Entry, Module},
@@ -7,6 +9,7 @@ use crate::{
     typed::files::FileCache,
 };
 use alloc::{string::String, vec::Vec};
+use fipe_base::error::{self, chk, Kind};
 
 /// The original module context of an independently checked fragment.
 #[derive(Clone, Copy, Debug)]
@@ -38,6 +41,44 @@ pub enum ContextError {
     /// The boundary crosses a top-level item or expression.
     Boundary,
     Diagnostics(Vec<Error>),
+}
+
+impl ContextError {
+    /// The request error or the first source diagnostic. An empty list
+    /// has no entry. Keep each source diagnostic when displaying the list.
+    ///
+    /// ```
+    /// use fipe_check::check::ContextError;
+    /// let error = ContextError::MissingOwner("book.notes".into());
+    /// assert_eq!(error.entry().unwrap().id, "CHK010");
+    /// assert_eq!(ContextError::Diagnostics(vec![]).entry(), None);
+    /// ```
+    #[must_use]
+    pub const fn entry(&self) -> Option<&'static error::Entry> {
+        match self {
+            Self::MissingOwner(_) => Some(&chk::MISSING_OWNER),
+            Self::Boundary => Some(&chk::FRAGMENT_BOUNDARY),
+            Self::Diagnostics(errors) => match errors.as_slice().first() {
+                Some(error) => Some(error.entry()),
+                None => None,
+            },
+        }
+    }
+
+    /// The kind of the first reason, if present.
+    ///
+    /// ```
+    /// use fipe_base::error::Kind;
+    /// use fipe_check::check::ContextError;
+    /// assert_eq!(ContextError::Boundary.kind(), Some(Kind::Usage));
+    /// ```
+    #[must_use]
+    pub const fn kind(&self) -> Option<Kind> {
+        match self.entry() {
+            Some(entry) => Some(entry.kind),
+            None => None,
+        }
+    }
 }
 
 /// Check an executable fragment with its original module identity and privacy.

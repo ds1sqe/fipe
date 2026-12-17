@@ -328,6 +328,96 @@ fn usage_reads_checks_and_existing_destinations_preserve_sentinels() {
     );
 }
 
+#[test]
+fn usage_distinguishes_input_output_options_and_source_selection() {
+    let f = Fixture::new();
+    f.file("a.fipe", "pub n = 1\n");
+    for (args, cause) in [
+        (&["doc"][..], "CLI009] cli.missing-source"),
+        (&["doc", "a.fipe"], "CLI027] cli.doc-output"),
+        (&["doc", "a.fipe", "-o"], "CLI005] cli.missing-value"),
+        (
+            &["doc", "a.fipe", "-o", "out", "-o"],
+            "CLI007] cli.repeated-option",
+        ),
+        (&["doc", "a.fipe", "b.fipe"], "CLI011] cli.extra-source"),
+        (
+            &["doc", "a.fipe", "--host-profile", "wrong"],
+            "CLI008] cli.sources",
+        ),
+        (&["doc", "a.fipe", "--host"], "CLI004] cli.option"),
+    ] {
+        let output = f.run(args, 2);
+        assert!(output.stdout.is_empty());
+        let message = String::from_utf8(output.stderr).unwrap();
+        assert!(
+            message.starts_with(&format!("error[{cause}: ")),
+            "{message}"
+        );
+        assert!(message.contains("\nusage: fipe doc FILE -o DIR "));
+    }
+    assert!(!f.0.join("out").exists());
+    f.file("-a.fipe", "pub n = 1\n");
+    f.run(&["doc", "-o", "out", "--", "-a.fipe"], 0);
+    assert!(f.0.join("out/index.md").is_file());
+}
+
+#[test]
+fn generated_anchor_conflicts_leave_the_page_for_inspection() {
+    let f = Fixture::new();
+    f.file("a.fipe", "## <a id=\"module\"></a>\npub n = 1\n");
+    let output = f.run(&["doc", "a.fipe", "-o", "book"], 2);
+    assert_eq!(
+        String::from_utf8(output.stderr).unwrap(),
+        "fipe doc: index.md#module: error[CLI032] cli.doc-anchor: generated anchor must occur exactly once; incomplete destination book left in place\n"
+    );
+    let pages = f.pages("book");
+    assert_eq!(
+        pages["index.md"].matches("<a id=\"module\"></a>").count(),
+        2
+    );
+    f.file("a.fipe", "## <a id=\"note\"></a>\npub n = 1\n");
+    let retry = f.run(&["doc", "a.fipe", "-o", "book"], 2);
+    assert!(String::from_utf8_lossy(&retry.stderr)
+        .starts_with("fipe doc: book: error[CLI028] cli.doc-create: "));
+    assert_eq!(f.pages("book"), pages);
+    f.run(&["doc", "a.fipe", "-o", "new"], 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn directory_diagnostics_distinguish_original_bytes_and_literal_text() {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+    let f = Fixture::new();
+    f.file("a.fipe", "pub n = 1\n");
+    for (name, shown) in [
+        (OsStr::new("é a\nb"), r"é a\nb"),
+        (OsStr::from_bytes(b"word\xff"), r"word\xff"),
+        (OsStr::new(r"word\xff"), r"word\\xff"),
+        (OsStr::new("word�"), "word�"),
+    ] {
+        let run = || {
+            Command::new(env!("CARGO_BIN_EXE_fipe"))
+                .args(["doc", "a.fipe", "-o"])
+                .arg(name)
+                .current_dir(&f.0)
+                .output()
+                .unwrap()
+        };
+        assert!(run().status.success());
+        let page = f.0.join(name).join("index.md");
+        let original = fs::read(&page).unwrap();
+        let output = run();
+        assert_eq!(output.status.code(), Some(2));
+        let message = String::from_utf8(output.stderr).unwrap();
+        assert!(message.starts_with(&format!(
+            "fipe doc: {shown}: error[CLI028] cli.doc-create: "
+        )));
+        assert_eq!(message.lines().count(), 1);
+        assert_eq!(fs::read(page).unwrap(), original);
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn os_paths_symlinks_and_partial_write_failures_are_truthful() {
@@ -367,6 +457,8 @@ fn os_paths_symlinks_and_partial_write_failures_are_truthful() {
     f.file("partial.fipe", &format!("use {long}\npub n = 1\n"));
     f.file(&format!("{long}.fipe"), "pub n = 2\n");
     let output = f.run(&["doc", "partial.fipe", "-o", "partial"], 2);
+    assert!(String::from_utf8_lossy(&output.stderr)
+        .contains("error[CLI029] cli.doc-write: "));
     assert!(String::from_utf8_lossy(&output.stderr)
         .contains("incomplete destination partial left in place"));
     assert!(f.0.join("partial").is_dir());

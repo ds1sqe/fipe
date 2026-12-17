@@ -75,4 +75,21 @@ catalogue! {
         "Find the operation that produced the message and correct its \
          inputs. Guard a call to fault by handling the exceptional case \
          before the call.";
+
+    MISSING_OWNER: "CHK010", "check.missing-owner", Name,
+        "The checker cannot find the file that owns the fragment.",
+        "A file fragment uses the private bindings of an existing module. \
+         The checker looks it up by its full stem among the supplied files.",
+        "Pass the original file module under its full stem, including any \
+         parent names, and use that stem in Context::File. For the entry \
+         script use Context::Entry.";
+
+    FRAGMENT_BOUNDARY: "CHK011", "check.fragment-boundary", Usage,
+        "The fragment starts inside a top-level item or expression.",
+        "Context::Entry uses a byte offset in the combined module to tell \
+         earlier setup apart from the fragment. A single entry cannot \
+         belong to both parts.",
+        "Finish the original entry, add a blank line and append the \
+         fragment. Parse that combined source and set fragment_start to \
+         the number of bytes before the fragment, including the separator.";
 }

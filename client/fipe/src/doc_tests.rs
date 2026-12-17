@@ -149,3 +149,81 @@ fn generated_fences_outgrow_backtick_runs_and_page_writes_never_truncate() {
     assert!(write_page(&path, "replacement").is_err());
     assert_eq!(fs::read_to_string(path).unwrap(), "sentinel");
 }
+
+#[test]
+fn file_source_reports_each_resolution_error_in_its_own_text() {
+    let scratch = Scratch::new();
+    let root = scratch.0.join("entry.fipe");
+    fs::write(&root, "use child\nx = missing\ny = absent\n").unwrap();
+    fs::write(
+        scratch.0.join("child.fipe"),
+        "# é\n\nx = missing\ny = absent\n",
+    )
+    .unwrap();
+    let graph = Graph::read(&root).unwrap();
+    let declarations = SourceProfile::Legacy.declarations();
+    for (index, (file, module)) in std::iter::once(graph.entry())
+        .chain(graph.files())
+        .enumerate()
+    {
+        let (status, message) = file_source(
+            file,
+            module,
+            index == 0,
+            &declarations,
+            graph.modules(),
+        )
+        .err()
+        .unwrap();
+        assert_eq!(status, 1);
+        let path = display_path(file.path());
+        let first = index + 2;
+        let last = first + 1;
+        let detail = "error[RES003] resolve.unknown-name: unknown name";
+        assert_eq!(
+            message,
+            format!("{path}:{first}:5: {detail}\n{path}:{last}:5: {detail}")
+        );
+    }
+}
+
+#[test]
+fn generation_and_verification_name_each_page_problem() {
+    let scratch = Scratch::new();
+    let name = "book.md";
+    let destination = Destination {
+        page: name.into(),
+        anchor: "module".into(),
+    };
+    let verify = || {
+        verify_written(&scratch.0, std::slice::from_ref(&destination))
+            .unwrap_err()
+    };
+    assert!(verify().contains("error[CLI030] cli.doc-read: "));
+    let path = scratch.0.join(name);
+    fs::create_dir(&path).unwrap();
+    assert!(verify().contains("error[CLI031] cli.doc-page: "));
+    fs::remove_dir(&path).unwrap();
+    fs::write(&path, [0xff]).unwrap();
+    assert!(verify().contains("error[CLI030] cli.doc-read: "));
+    fs::write(&path, "No anchor").unwrap();
+    assert!(
+        verify().starts_with("book.md#module: error[CLI032] cli.doc-anchor: ")
+    );
+
+    let directory = scratch.0.join("new");
+    let pages = BTreeMap::from([("a\nb.md".into(), String::new())]);
+    assert_eq!(
+        write_pages(&directory, &pages, &[]).unwrap_err(),
+        r"error[CLI033] cli.doc.defect: invalid page component a\nb.md"
+    );
+    assert!(!directory.exists());
+    let detail = io::Error::other("line\nnext\trest");
+    let message =
+        page_error(Path::new("a b\ncafé.md"), &cli::DOC_WRITE, &detail);
+    assert_eq!(
+        message,
+        r"a b\ncafé.md: error[CLI029] cli.doc-write: line\nnext\trest"
+    );
+    assert_eq!(detail.to_string(), "line\nnext\trest");
+}

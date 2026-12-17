@@ -2,6 +2,8 @@
 //! the listing, reading and writing it performs, the write roots it
 //! keeps, its input and its exit codes.
 mod common;
+#[path = "run/imports.rs"]
+mod imports;
 
 use common::{Shared, Temp};
 use fipe_host::{Host, Policy};

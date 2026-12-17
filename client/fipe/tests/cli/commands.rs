@@ -207,7 +207,7 @@ fn help_error_lists_families_and_counts() {
         "SYN syntax 15",
         "DOC doc 5",
         "WRN warning 1",
-        "CHK check 9",
+        "CHK check 11",
         "RES resolve 23",
         "TYP type 48",
         "DCL decl 10",
@@ -219,7 +219,7 @@ fn help_error_lists_families_and_counts() {
         "ANA analysis 4",
         "REP repl 22",
         "NAT native 72",
-        "CLI cli 26",
+        "CLI cli 42",
     ] {
         let fields = lines.next().unwrap().split_whitespace();
         assert!(fields.eq(row.split_whitespace()), "{text}");

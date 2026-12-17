@@ -10,7 +10,8 @@ fipe run FILE --host-profile standard [--budget N] [-- [ARG...]]
 fipe run FILE --host-profile standard [--budget N] --no-args [--]
 fipe run FILE --host-profile none [--budget N] [--]
 fipe check FILE...
-fipe doc FILE -o DIR
+fipe doc FILE -o DIR [--host-profile legacy|standard|none]
+fipe test FILE [--budget N] [--compile-budget N] [--host none|standard] [--host-profile legacy|standard|none]
 fipe repl [--strict] [--budget N] [--compile-budget N] [--allow-write DIR]...
 fipe repl --host-profile standard [--no-args] [--strict] [--budget N] [--compile-budget N]
 fipe repl --host-profile none [--strict] [--budget N] [--compile-budget N]
@@ -55,8 +56,9 @@ On Unix, the byte FF appears as `\xff`, a literal backslash followed
 by `xff` appears as `\\xff`, and U+FFFD appears as `�`. A line feed
 appears as `\n` and a backslash followed by `n` as `\\n`.
 
-`--host-profile standard` and `--host-profile none` require UTF-8
-arguments before loading. With `--host-profile standard`,
+For `run`, `check`, `build` and `repl`, `--host-profile standard` and
+`--host-profile none` require UTF-8 arguments before loading. The `doc`
+and `test` commands keep OS paths with every profile. With `--host-profile standard`,
 the script can use `std.env`. Arguments after `--` supply the list for
 `env.args ()`. Without arguments it returns `Ok []`. With `--no-args`
 it returns `Err Unavailable`, so leave the list empty. With
@@ -338,7 +340,7 @@ No automatic deletion or durability guarantee is provided.
 
 ## Explicit documentation tests
 
-`fipe test FILE [--budget N] [--compile-budget N] [--host none|standard]`
+`fipe test FILE [--budget N] [--compile-budget N] [--host none|standard] [--host-profile legacy|standard|none]`
 executes only fences whose metadata is exactly the two words `fipe test`.
 It visits the entry and reachable file modules once, including all supported
 parameter documentation presentations. Examples run in their original module's
@@ -367,6 +369,27 @@ both the owning fence and the actual failing source, then continues independent
 cases. Exit 0 means all selected tests passed (also for a clear zero-test report),
 1 means tests failed, and 2 means usage, source-read or setup failure.
 
+`ok` lines and the pass and fail counts go to standard output. The
+`FAIL` heading on standard error names the opening fence. Each diagnostic
+below it carries its own ID and code. For example, `False` on the next
+line of a test in `example.fipe` gives
+
+```text
+FAIL example.fipe:1:4
+example.fipe:2:4: error[CLI037] cli.test-false: test returned Bool false
+```
+
+Use `fipe help error CLI037` or `fipe help error cli.test-false` for
+the same explanation. A check or run error keeps its own code and
+source position. This includes an import in the example, an earlier
+binding in the owner and a call in another file. Diagnostic paths use
+the spelling described above. The path on a passing `ok` line keeps
+its ordinary spelling. Captured program output follows the diagnostic
+with its original tabs and line endings.
+
+`--host-profile` selects sources for checking, as it does for `doc`.
+`--host` selects who answers calls during each example. Give the source
+selection once. If a budget or `--host` is repeated, its last value applies.
 The default `--host none` refuses Host calls. Explicit `--host standard` uses the
 existing Standard policy with a fresh temporary working directory per case;
 it never changes the process working directory or redirects source loading there.
@@ -376,11 +399,14 @@ Runtime and per-evaluation compile budgets default to 1048576 steps each. They
 bound their existing counters, not all frontend work or blocking Host I/O; there
 is no hard wall-time guarantee. Parsing, normal run/check, formatting, editor help
 and documentation rendering never execute these fences.
+If the host cannot remove a case directory, `CLI041` identifies the
+directory and the test result stands.
 
 ## Generate Markdown API documentation
 
-`fipe doc FILE -o DIR` checks the original entry and its reachable file modules
-against Standard, then writes Markdown API pages into a **new** directory.
+`fipe doc FILE -o DIR [--host-profile legacy|standard|none]` checks the original
+entry and its reachable file modules against the selected sources (default
+`legacy`), then writes Markdown API pages into a **new** directory.
 It never runs the entry, function bodies or example fences, including `fipe test`.
 Use `--` before an input path beginning with a dash (put `-o DIR` before `--`).
 Paths stay OS strings. Exit 0 means generation and generated-link verification
@@ -430,5 +456,10 @@ The command creates the directory exclusively and every page with `create_new`.
 Its parent must already exist. A later failure reports the actual failed path
 and leaves the incomplete new directory for inspection; it never removes it or
 unrelated files. The same sources produce identical bytes in fresh directories.
+`CLI028` reports a directory creation problem and `CLI029` a page write
+problem. `CLI032` identifies a generated link whose anchor is missing
+or repeated in the written Markdown. Check for a matching anchor in
+the original prose. Source diagnostics keep their language codes and
+appear in order, one per line, before any output directory is created.
 Markdown generation is explicit: `check`, `run`, `fmt`, editor help and `test`
 do not create API pages or change the selected formatting defaults.

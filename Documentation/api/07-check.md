@@ -64,10 +64,14 @@ have the display label `main`. Every invocation owns a fresh file cache and emit
 normal module initialization once per original module instance, even if the
 fragment is constant. The caller supplies fresh VM and Host state for isolation.
 
-`ContextError::MissingOwner(stem)` and `Boundary` report invalid context requests
-without invented source spans. `Diagnostics(Vec<check::Error>)` carries normal
-located errors. Runtime and compile budgets retain their normal meanings; this
-operation is not a parser, inference or blocking-I/O wall-time limit.
+`ContextError::MissingOwner(stem)` (`CHK010`) and `Boundary` (`CHK011`)
+report invalid context requests without invented source spans.
+`Diagnostics(Vec<check::Error>)` carries normal located errors.
+`ContextError::entry()` and `kind()` describe the request problem or the
+first diagnostic. Both return `None` for an empty list. When printing a
+list, locate each diagnostic in its own source and keep its own entry.
+Runtime and compile budgets retain their normal meanings. They do
+not limit the time spent parsing, inferring types or waiting for I/O.
 
 For file contexts, a `This` span belongs to the standalone fragment; a `File(stem)`
 span belongs to the unchanged supplied source. For entry contexts, `This` spans
@@ -355,3 +359,11 @@ existing loader. Its independent `with_imports` overlay uses
 after the owner's final private lexical value definitions. The helper shares
 ordinary lexical import scanning and pattern binding traversal, including
 nonmodule shadows; it performs no source I/O or export widening.
+
+`Graph::with_imports` interprets the spans of import refusals in the
+owner's text. When the fragment uses separate offsets, pass
+`Graph::with_mapped_imports` a mapping from each fragment import span
+to a byte range in the original owner. `Ok(None)` means an import lacks
+a mapping or the mapped range is outside the file or splits a UTF-8
+character. Owner resolution errors and imports discovered in other
+files retain their original locations.

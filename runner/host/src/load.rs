@@ -393,7 +393,45 @@ impl File {
     pub fn text(&self) -> &str {
         &self.text
     }
+
+    /// Locate each resolution error in this file's original text.
+    ///
+    /// ```
+    /// use fipe_host_runner::Graph;
+    /// use fipe_semantic::resolve;
+    /// let dir = std::env::temp_dir().join(format!("names-{}", std::process::id()));
+    /// std::fs::create_dir(&dir).unwrap();
+    /// let path = dir.join("names.fipe");
+    /// std::fs::write(&path, "\nmissing\n").unwrap();
+    /// let graph = Graph::read(&path).unwrap();
+    /// let (file, module) = graph.entry();
+    /// let (_, errors) = resolve::resolve_partial_at(
+    ///     module, &fipe_host::declarations(), graph.modules(), Some(file.stem()),
+    /// );
+    /// let error = file.resolution_errors(&errors);
+    /// assert!(error.to_string().contains(":2:1: error[RES003]"));
+    /// std::fs::remove_dir_all(dir).unwrap();
+    /// ```
+    #[must_use]
+    pub fn resolution_errors(&self, errors: &[resolve::Error]) -> LoadError {
+        LoadError::Check(
+            errors
+                .iter()
+                .map(|error| {
+                    located(
+                        &self.path,
+                        &self.text,
+                        error.span,
+                        error.reason.entry(),
+                        &error.reason,
+                    )
+                })
+                .collect(),
+        )
+    }
 }
+
+type ImportRoots = Vec<(String, Span)>;
 
 /// Immutable original source graph, shared by execution and documentation tools.
 #[derive(Clone, Debug)]
@@ -489,6 +527,24 @@ impl Graph {
 
     /// Independent overlay for a fragment, seeded by its owner's private scope.
     /// Original modules, exports and import edges remain unchanged.
+    /// A refusal at an import in the fragment uses its span as an offset
+    /// in the owner. For code extracted from documentation, translate
+    /// those spans with [`Self::with_mapped_imports`].
+    ///
+    /// ```
+    /// use fipe_host_runner::Graph;
+    /// use fipe_lex::lex::lex;
+    /// use fipe_parse::parse::parse;
+    /// let dir = std::env::temp_dir().join(format!("owner-{}", std::process::id()));
+    /// std::fs::create_dir(&dir).unwrap();
+    /// let file = dir.join("owner.fipe");
+    /// std::fs::write(&file, "n = 1\n").unwrap();
+    /// let graph = Graph::read(&file).unwrap();
+    /// let fragment = parse(lex("n == 1")).unwrap();
+    /// let overlay = graph.with_imports(None, &fragment).unwrap();
+    /// assert_eq!(overlay.entry().0.text(), "n = 1\n");
+    /// std::fs::remove_dir_all(dir).unwrap();
+    /// ```
     ///
     /// # Errors
     /// Owner resolution, source reads or syntax diagnostics.
@@ -497,6 +553,66 @@ impl Graph {
         owner: Option<&str>,
         fragment: &Module,
     ) -> Result<Self, LoadError> {
+        let (file, roots) = self.fragment_imports(owner, fragment)?;
+        self.overlay(file, roots)
+    }
+
+    /// As [`Self::with_imports`], translating only the fragment's import
+    /// spans from fragment bytes to original owner bytes. The owner's
+    /// own errors and imports found in other files use their own sources.
+    ///
+    /// Returns `Ok(None)` if any import has no mapping or the mapped
+    /// span is not a valid slice of the owner's UTF-8 text. No fragment
+    /// imports are read in that case.
+    ///
+    /// ```
+    /// use fipe_base::token::Span;
+    /// use fipe_host::SourceProfile;
+    /// use fipe_host_runner::Graph;
+    /// use fipe_lex::lex::lex;
+    /// use fipe_parse::parse::parse;
+    /// let dir = std::env::temp_dir().join(format!("example-{}", std::process::id()));
+    /// std::fs::create_dir(&dir).unwrap();
+    /// let path = dir.join("owner.fipe");
+    /// let prefix = "# Example\n# ";
+    /// std::fs::write(&path, format!("{prefix}use std.path\n42\n")).unwrap();
+    /// std::fs::write(dir.join("std.fipe"), "").unwrap();
+    /// let graph = Graph::read_in(&path, SourceProfile::Standard).unwrap();
+    /// let fragment = parse(lex("use std.path\nTrue")).unwrap();
+    /// let error = graph.with_mapped_imports(None, &fragment, &|span| Some(Span {
+    ///     start: prefix.len() + span.start,
+    ///     end: prefix.len() + span.end,
+    /// })).unwrap_err();
+    /// assert!(error.to_string().contains("owner.fipe:2:7: error[HST003]"));
+    /// std::fs::remove_dir_all(dir).unwrap();
+    /// ```
+    ///
+    /// # Errors
+    /// Owner resolution, source reads or import diagnostics.
+    pub fn with_mapped_imports(
+        &self,
+        owner: Option<&str>,
+        fragment: &Module,
+        map: &dyn Fn(Span) -> Option<Span>,
+    ) -> Result<Option<Self>, LoadError> {
+        let (file, mut roots) = self.fragment_imports(owner, fragment)?;
+        for (_, span) in &mut roots {
+            let Some(mapped) = map(*span) else {
+                return Ok(None);
+            };
+            if file.text.get(mapped.start..mapped.end).is_none() {
+                return Ok(None);
+            }
+            *span = mapped;
+        }
+        self.overlay(file, roots).map(Some)
+    }
+
+    fn fragment_imports(
+        &self,
+        owner: Option<&str>,
+        fragment: &Module,
+    ) -> Result<(&File, ImportRoots), LoadError> {
         let (file, module) = match owner {
             None => self.entry(),
             Some(stem) => self
@@ -517,22 +633,16 @@ impl Graph {
             Some(&file.stem),
         );
         if !errors.is_empty() {
-            return Err(LoadError::Check(
-                errors
-                    .iter()
-                    .map(|error| {
-                        located(
-                            &file.path,
-                            &file.text,
-                            error.span,
-                            error.reason.entry(),
-                            &error.reason,
-                        )
-                    })
-                    .collect(),
-            ));
+            return Err(file.resolution_errors(&errors));
         }
-        let roots = resolve::imported_modules_after(fragment, &prior);
+        Ok((file, resolve::imported_modules_after(fragment, &prior)))
+    }
+
+    fn overlay(
+        &self,
+        file: &File,
+        roots: ImportRoots,
+    ) -> Result<Self, LoadError> {
         let mut overlay = self.clone();
         overlay.discover(file.stem.clone(), file.path.clone(), roots)?;
         Ok(overlay)
@@ -542,7 +652,7 @@ impl Graph {
         &mut self,
         owner: String,
         path: PathBuf,
-        roots: Vec<(String, Span)>,
+        roots: ImportRoots,
     ) -> Result<(), LoadError> {
         let declarations = self.profile.declarations();
         let prepared = self.profile.prepared();

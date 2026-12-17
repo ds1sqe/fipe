@@ -7,3 +7,5 @@ CHK006 check.cast
 CHK007 check.unreachable
 CHK008 check.host
 CHK009 check.message
+CHK010 check.missing-owner
+CHK011 check.fragment-boundary

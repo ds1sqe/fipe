@@ -257,7 +257,7 @@ The CLI exposes this role as `fipe fmt --declarations`. Ordinary `format_with`
 and LSP formatting remain Script context; selected interface formatting stays
 unavailable. Input role is separate from the deferred layout-default decision.
 
-`fipe test FILE [--budget N] [--compile-budget N] [--host none|standard]` is the
+`fipe test FILE [--budget N] [--compile-budget N] [--host none|standard] [--host-profile legacy|standard|none]` is the
 explicit execution consumer. It enumerates `logical_documentation_blocks` and
 `parse_body` exactly once, selects `Example::is_test`, then checks each case using
 `check_context` over the retained Host graph. It uses semantic namespace origins
@@ -268,15 +268,25 @@ maps are reported explicitly. A helper fault reports both the owning test and
 its actual original file. See the CLI README for exit statuses, budgets and Host
 policy limits. Ordinary documentation consumers do not execute examples.
 
+`Graph::with_mapped_imports` resolves the owner in its original text
+first. The runner supplies a function mapping each example import span
+to its original file span. It adds `example.code_span.start` to both
+byte offsets before looking up the range in the block's `Text`.
+An import discovered in a further file uses that file's text.
+The `FAIL` heading identifies the selected example while each diagnostic
+points to its own source. Missing mappings give a setup error.
 
 ## Generated Markdown consumer
 
-`fipe doc FILE -o DIR` consumes the retained `fipe_host_runner::Graph`, validates it with
-`check_at` in the original entry home, and uses each original file's final
+`fipe doc FILE -o DIR [--host-profile legacy|standard|none]` consumes the
+retained `fipe_host_runner::Graph`, validates the original entry home
+with `check_at` or `check_prepared_files_at`, and uses each original file's final
 `Resolved::exports` to select API cards. Identical name/target/site exports are
 one identity even when a nominal predicate occupies both namespaces. Supplied
 homes use admitted `Namespace` public metadata and actual AST/source, since the
 declared resolver intentionally has no ordinary export vector.
+`File::resolution_errors` locates each reason in the original file.
+The command finishes checking and rendering before creating the directory.
 
 The generator consumes logical blocks and `parse_body` once per selected owner.
 It indexes canonical `Origin`/`Target` identities and original public name sites;

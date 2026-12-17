@@ -2,11 +2,15 @@
 use crate::output::stderr;
 use exports::canonical;
 use fipe_ast::ast::Module;
-use fipe_base::token::Span;
+use fipe_base::{
+    error::{cli, Entry},
+    token::Span,
+};
 use fipe_check::check;
-use fipe_host::SourceProfile;
+use fipe_host::{display_path, SourceProfile};
 use fipe_host_runner::{Graph, PrepareProfile};
 use fipe_semantic::{
+    decl::visible,
     resolve::{Origin, Resolved, Target},
     typed::DocumentationLink,
 };
@@ -20,6 +24,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub mod arguments;
 mod cards;
 mod exports;
 mod render;
@@ -29,9 +34,12 @@ const USAGE: &str =
     "usage: fipe doc FILE -o DIR [--host-profile legacy|standard|none]";
 
 pub fn run(arguments: &[OsString]) -> u8 {
-    let Ok((input, output, profile)) = arguments_for(arguments) else {
-        stderr(format_args!("{USAGE}\n"));
-        return 2;
+    let (input, output, profile) = match arguments_for(arguments) {
+        Ok(options) => options,
+        Err(message) => {
+            stderr(format_args!("{message}\n{USAGE}\n"));
+            return 2;
+        }
     };
     match generate(&input, &output, profile) {
         Ok(()) => 0,
@@ -44,7 +52,7 @@ pub fn run(arguments: &[OsString]) -> u8 {
 
 fn arguments_for(
     arguments: &[OsString],
-) -> Result<(PathBuf, PathBuf, SourceProfile), ()> {
+) -> Result<(PathBuf, PathBuf, SourceProfile), String> {
     let mut input = None;
     let mut output = None;
     let mut profile = None;
@@ -53,22 +61,25 @@ fn arguments_for(
     while let Some(arg) = args.next() {
         if options && arg == "--" {
             options = false;
-        } else if options && arg == "-o" && output.is_none() {
-            output = Some(PathBuf::from(args.next().ok_or(())?));
-        } else if options && arg == "--host-profile" && profile.is_none() {
-            let name = args.next().and_then(|name| name.to_str()).ok_or(())?;
-            profile = Some(crate::profile_named(name).ok_or(())?);
-        } else if (options && arg.as_encoded_bytes().starts_with(b"-"))
-            || input.is_some()
-        {
-            return Err(());
+        } else if options && arg == "-o" {
+            if output.is_some() {
+                return Err(format!(
+                    "{}: -o is accepted once",
+                    cli::REPEATED_OPTION.label()
+                ));
+            }
+            output = Some(PathBuf::from(arguments::value(&mut args, arg)?));
+        } else if options && arg == "--host-profile" {
+            arguments::profile(&mut args, &mut profile)?;
         } else {
-            input = Some(PathBuf::from(arg));
+            arguments::source(arg, options, &mut input)?;
         }
     }
     Ok((
-        input.ok_or(())?,
-        output.ok_or(())?,
+        input.ok_or_else(arguments::missing_source)?,
+        output.ok_or_else(|| {
+            format!("{}: missing -o directory", cli::DOC_OUTPUT.label())
+        })?,
         profile.unwrap_or_default(),
     ))
 }
@@ -150,7 +161,10 @@ impl Registry {
             || !self.anchors.insert(destination.clone())
         {
             return Err(format!(
-                "invalid or duplicate destination {destination:?}"
+                "{}: invalid or duplicate destination {}#{}",
+                cli::DOC_DEFECT.label(),
+                display_path(Path::new(&destination.page)),
+                visible(&destination.anchor)
             ));
         }
         Ok(())
@@ -318,25 +332,38 @@ fn write_pages(
     pages: &BTreeMap<String, String>,
     emitted: &[Destination],
 ) -> Result<(), String> {
-    if pages.keys().any(|page| !safe_component(page)) {
-        return Err("invalid page component".into());
+    if let Some(page) = pages.keys().find(|page| !safe_component(page)) {
+        return Err(format!(
+            "{}: invalid page component {}",
+            cli::DOC_DEFECT.label(),
+            display_path(Path::new(page))
+        ));
     }
     fs::create_dir(directory)
-        .map_err(|error| format!("{}: {error}", directory.display()))?;
+        .map_err(|error| page_error(directory, &cli::DOC_CREATE, &error))?;
     let result = (|| -> Result<(), String> {
         for (name, text) in pages {
             let path = directory.join(name);
             write_page(&path, text)
-                .map_err(|error| format!("{}: {error}", path.display()))?;
+                .map_err(|error| page_error(&path, &cli::DOC_WRITE, &error))?;
         }
         verify_written(directory, emitted)
     })();
     result.map_err(|error| {
         format!(
             "{error}; incomplete destination {} left in place",
-            directory.display()
+            display_path(directory)
         )
     })
+}
+
+fn page_error(path: &Path, entry: &Entry, error: &io::Error) -> String {
+    format!(
+        "{}: {}: {}",
+        display_path(path),
+        entry.label(),
+        visible(&error.to_string())
+    )
 }
 
 fn write_page(path: &Path, text: &str) -> io::Result<()> {
@@ -356,29 +383,36 @@ fn verify_written(
         if !safe_component(&destination.page)
             || !safe_anchor(&destination.anchor)
         {
-            return Err("invalid generated destination".into());
+            return Err(format!(
+                "{}: invalid generated destination {}#{}",
+                cli::DOC_DEFECT.label(),
+                display_path(Path::new(&destination.page)),
+                visible(&destination.anchor)
+            ));
         }
         if !pages.contains_key(&destination.page) {
             let path = directory.join(&destination.page);
-            let metadata = fs::symlink_metadata(&path)
-                .map_err(|error| format!("{}: {error}", path.display()))?;
+            let read_error = |error| page_error(&path, &cli::DOC_READ, &error);
+            let metadata = fs::symlink_metadata(&path).map_err(read_error)?;
             if !metadata.is_file() {
                 return Err(format!(
-                    "{}: expected a regular generated page",
-                    path.display()
+                    "{}: {}: expected a regular generated page",
+                    display_path(&path),
+                    cli::DOC_PAGE.label()
                 ));
             }
             pages.insert(
                 destination.page.clone(),
-                fs::read_to_string(&path)
-                    .map_err(|error| format!("{}: {error}", path.display()))?,
+                fs::read_to_string(&path).map_err(read_error)?,
             );
         }
         let anchor = format!("<a id=\"{}\"></a>", destination.anchor);
         if pages[&destination.page].matches(&anchor).count() != 1 {
             return Err(format!(
-                "{}#{}: generated anchor must occur exactly once",
-                destination.page, destination.anchor
+                "{}#{}: {}: generated anchor must occur exactly once",
+                destination.page,
+                destination.anchor,
+                cli::DOC_ANCHOR.label()
             ));
         }
     }

@@ -1,17 +1,26 @@
 //! Explicit documentation tests over the original retained file graph.
-use crate::output::{stderr, stdout};
+#![deny(clippy::wildcard_enum_match_arm)]
+
+use crate::{
+    doc::arguments,
+    output::{stderr, stdout},
+};
 use fipe_ast::{
     ast::{Entry, ExprKind, Module},
     documentation::{self, Text},
 };
-use fipe_base::token::{Source, Span};
+use fipe_base::{
+    error::{self, cli},
+    token::{Source, Span},
+};
 use fipe_check::check::{self, Context, ContextError};
 use fipe_embed::embed::{Outcome, Reply, Request};
 use fipe_hir::hir;
-use fipe_host::{Host, Policy, SourceProfile};
+use fipe_host::{display_path, Host, Policy, SourceProfile};
 use fipe_host_runner::{File, Graph, LoadError, PrepareProfile};
 use fipe_lex::lex;
 use fipe_library::library;
+use fipe_native::display_argument;
 use fipe_parse::parse;
 use fipe_semantic::{decl, resolve::Origin};
 use fipe_value::value::{Prelude, Value};
@@ -43,36 +52,32 @@ fn options(args: &[OsString]) -> Result<Options, String> {
     let mut profile = None;
     let mut args = args.iter();
     while let Some(arg) = args.next() {
-        if arg == "--host-profile" && profile.is_none() {
-            profile = Some(
-                args.next()
-                    .and_then(|name| crate::profile_named(name.to_str()?))
-                    .ok_or_else(|| {
-                        format!(
-                            "--host-profile takes legacy, standard or none\n\
-                             {USAGE}"
-                        )
-                    })?,
-            );
+        if arg == "--host-profile" {
+            arguments::profile(&mut args, &mut profile)?;
         } else if arg == "--host" {
-            standard = match args.next().and_then(|s| s.to_str()) {
+            let name = arguments::value(&mut args, arg)?;
+            standard = match name.to_str() {
                 Some("none") => false,
                 Some("standard") => true,
                 _ => {
                     return Err(format!(
-                        "--host takes none or standard\n{USAGE}"
+                        "{}: --host takes none or standard, got {}",
+                        cli::TEST_HOST.label(),
+                        display_argument(name)
                     ))
                 }
             };
         } else if arg == "--budget" || arg == "--compile-budget" {
-            let value = args
-                .next()
-                .and_then(|s| s.to_str())
+            let number = arguments::value(&mut args, arg)?;
+            let value = number
+                .to_str()
                 .and_then(|s| s.parse().ok())
                 .ok_or_else(|| {
                     format!(
-                        "{} takes a nonnegative integer\n{USAGE}",
-                        arg.display()
+                        "{}: {} takes a nonnegative integer, got {}",
+                        cli::BUDGET.label(),
+                        display_argument(arg),
+                        display_argument(number)
                     )
                 })?;
             if arg == "--budget" {
@@ -80,14 +85,12 @@ fn options(args: &[OsString]) -> Result<Options, String> {
             } else {
                 compile_budget = value;
             }
-        } else if arg.as_encoded_bytes().starts_with(b"-") || file.is_some() {
-            return Err(USAGE.into());
         } else {
-            file = Some(PathBuf::from(arg));
+            arguments::source(arg, true, &mut file)?;
         }
     }
     Ok(Options {
-        file: file.ok_or(USAGE)?,
+        file: file.ok_or_else(arguments::missing_source)?,
         budget,
         compile_budget,
         standard,
@@ -95,12 +98,11 @@ fn options(args: &[OsString]) -> Result<Options, String> {
     })
 }
 
-#[deny(clippy::wildcard_enum_match_arm)]
 pub fn run(args: &[OsString]) -> u8 {
     let options = match options(args) {
         Ok(options) => options,
         Err(message) => {
-            stderr(format_args!("{message}\n"));
+            stderr(format_args!("{message}\n{USAGE}\n"));
             return 2;
         }
     };
@@ -139,12 +141,16 @@ pub fn run(args: &[OsString]) -> u8 {
                     code_start: example.code_span.start,
                     code: example.code,
                 };
-                let site = case.doc_site(example.span.start);
                 let result = if example.closed {
                     case.execute(&options)
                 } else {
-                    Err("unclosed test fence".into())
+                    Err(format!(
+                        "{}: unclosed test fence",
+                        cli::TEST_FENCE.label()
+                    )
+                    .into())
                 };
+                let site = case.doc_site(example.span.start, result.is_ok());
                 match result {
                     Ok(()) => {
                         passed += 1;
@@ -178,12 +184,18 @@ impl From<String> for Failure {
         Self { code: 1, message }
     }
 }
-impl From<&str> for Failure {
-    fn from(message: &str) -> Self {
-        message.to_string().into()
+impl Failure {
+    fn setup(entry: &error::Entry, detail: impl std::fmt::Display) -> Self {
+        Self {
+            code: 2,
+            message: format!(
+                "{}: {}",
+                entry.label(),
+                decl::visible(&detail.to_string())
+            ),
+        }
     }
 }
-#[deny(clippy::wildcard_enum_match_arm)]
 impl From<LoadError> for Failure {
     fn from(error: LoadError) -> Self {
         Self {
@@ -206,16 +218,56 @@ struct Case<'a> {
 }
 
 impl Case<'_> {
-    fn doc_site(&self, offset: usize) -> String {
+    fn doc_site(&self, offset: usize, passed: bool) -> String {
+        // The ok line is ordinary output, including the original spelling
+        // of a path that contains a line ending.
+        let path = if passed {
+            self.file.path().to_string_lossy()
+        } else {
+            display_path(self.file.path())
+        };
         self.text.source_offset(offset).map_or_else(
             || {
                 format!(
-                    "{}: unavailable documentation source map",
-                    self.file.path().display()
+                    "{path}: {}: unavailable documentation source map",
+                    cli::TEST_DEFECT.label()
                 )
             },
-            |offset| site(self.file.path(), self.file.text(), offset),
+            |offset| {
+                let (line, column) =
+                    Source::new(self.file.text()).line_col(offset);
+                format!("{path}:{line}:{column}")
+            },
         )
+    }
+
+    fn fragment_span(&self, span: Span) -> Result<Span, &'static str> {
+        self.code
+            .get(span.start..span.end)
+            .ok_or("fragment span outside source")?;
+        // EOF belongs to the last line of code, before the closing fence.
+        let offset = |at| {
+            let at = if at == self.code.len() && self.code.ends_with('\n') {
+                at - 1
+            } else {
+                at
+            };
+            self.code_start
+                .checked_add(at)
+                .ok_or("invalid fragment offset")
+        };
+        let mapped = self
+            .text
+            .source_span(Span {
+                start: offset(span.start)?,
+                end: offset(span.end)?,
+            })
+            .ok_or("unavailable documentation source map")?;
+        self.file
+            .text()
+            .get(mapped.start..mapped.end)
+            .ok_or("documentation map outside original source")?;
+        Ok(mapped)
     }
 
     fn location(
@@ -253,28 +305,8 @@ impl Case<'_> {
                     .end
                     .checked_sub(boundary.unwrap_or(0))
                     .ok_or("invalid fragment end")?;
-                self.code
-                    .get(start..end)
-                    .ok_or("fragment span outside source")?;
-                let map = |offset| {
-                    let offset = if offset == self.code.len()
-                        && self.code.ends_with('\n')
-                    {
-                        offset - 1
-                    } else {
-                        offset
-                    };
-                    self.text
-                        .source_offset(self.code_start + offset)
-                        .ok_or("unavailable documentation source map")
-                };
-                let offset = map(start)?;
-                let end = map(end)?;
-                self.file
-                    .text()
-                    .get(offset..end)
-                    .ok_or("documentation map outside original source")?;
-                Ok(site(self.file.path(), self.file.text(), offset))
+                let mapped = self.fragment_span(Span { start, end })?;
+                Ok(site(self.file.path(), self.file.text(), mapped.start))
             }
             Origin::File(stem) => {
                 let Some(file) = graph.file(stem) else {
@@ -293,18 +325,17 @@ impl Case<'_> {
                 Ok(site(Path::new("<builtin prelude>"), source, span.start))
             }
             Origin::Commands | Origin::Host(_) => {
-                let name = match origin {
-                    Origin::Host(name) => name.as_str(),
-                    _ => "commands",
+                let name = if let Origin::Host(name) = origin {
+                    name.as_str()
+                } else {
+                    "commands"
                 };
                 let (_, source) = graph
                     .profile()
                     .declaration_sources()
                     .iter()
                     .find(|(key, _)| *key == name)
-                    .ok_or_else(|| {
-                        format!("missing declaration source map for {name}")
-                    })?;
+                    .ok_or("missing declaration source map")?;
                 source
                     .get(span.start..span.end)
                     .ok_or("Host span outside source")?;
@@ -314,9 +345,7 @@ impl Case<'_> {
                     span.start,
                 ))
             }
-            Origin::Line(line) => {
-                Err(format!("unexpected session source {line}"))
-            }
+            Origin::Line(_) => Err("unexpected session source".into()),
         }
     }
 
@@ -331,7 +360,13 @@ impl Case<'_> {
         match self.location(graph, origin, span, boundary) {
             Ok(site) => format!("{site}: {message}"),
             Err(error) => format!(
-                "source mapping error: {error}; {origin:?} {span:?}: {message}"
+                "{}: source mapping error: {} in {} at bytes {}..{}\n\
+                 {message}",
+                cli::TEST_DEFECT.label(),
+                decl::visible(&error),
+                source_name(origin),
+                span.start,
+                span.end
             ),
         }
     }
@@ -346,10 +381,37 @@ impl Case<'_> {
             .into_iter()
             .map(|error| {
                 let (origin, span, message) = error.diagnostic();
-                self.message(graph, &origin, span, boundary, &message)
+                self.message(
+                    graph,
+                    &origin,
+                    span,
+                    boundary,
+                    &decl::visible(&message),
+                )
             })
             .collect::<Vec<_>>()
             .join("\n")
+    }
+
+    fn context_error(
+        &self,
+        graph: &Graph,
+        error: ContextError,
+        boundary: Option<usize>,
+    ) -> String {
+        let detail = match error {
+            ContextError::Diagnostics(errors) => {
+                return self.diagnostics(graph, errors, boundary);
+            }
+            ContextError::MissingOwner(ref stem) => {
+                format!("missing fragment owner '{}'", decl::visible(stem))
+            }
+            ContextError::Boundary => {
+                "fragment starts inside a top-level item or expression".into()
+            }
+        };
+        let entry = error.entry().expect("a context request has an entry");
+        format!("invalid test context: {}: {detail}", entry.label())
     }
 
     fn execute(&self, options: &Options) -> Result<(), Failure> {
@@ -360,22 +422,33 @@ impl Case<'_> {
                 None,
             )
         })?;
-        let final_span = final_expression(&fragment)
-            .ok_or("test needs a final expression (empty or setup only)")?;
-        self.location(
-            self.graph,
-            &Origin::This,
-            Span {
-                start: 0,
-                end: self.code.len(),
-            },
-            None,
-        )
-        .map_err(|message| Failure {
-            code: 2,
-            message: format!("source mapping error: {message}"),
+        let final_span = final_expression(&fragment).ok_or_else(|| {
+            format!(
+                "{}: test needs a final expression (empty or setup only)",
+                cli::TEST_EXPRESSION.label()
+            )
         })?;
-        let graph = self.graph.with_imports(self.owner, &fragment)?;
+        self.fragment_span(Span {
+            start: 0,
+            end: self.code.len(),
+        })
+        .map_err(|message| {
+            Failure::setup(
+                &cli::TEST_DEFECT,
+                format_args!("source mapping error: {message}"),
+            )
+        })?;
+        let graph = self
+            .graph
+            .with_mapped_imports(self.owner, &fragment, &|span| {
+                self.fragment_span(span).ok()
+            })?
+            .ok_or_else(|| {
+                Failure::setup(
+                    &cli::TEST_DEFECT,
+                    "source mapping error: cannot locate fragment import",
+                )
+            })?;
         let combined;
         let (context, boundary) = if let Some(stem) = self.owner {
             (
@@ -404,15 +477,9 @@ impl Case<'_> {
                 Some(boundary),
             )
         };
-        let checked = check_fragment(&graph, context, options.compile_budget)
-            .map_err(|error| match error {
-            ContextError::Diagnostics(errors) => {
-                self.diagnostics(&graph, errors, boundary)
-            }
-            ContextError::MissingOwner(_) | ContextError::Boundary => {
-                format!("invalid test context: {error:?}")
-            }
-        })?;
+        let checked =
+            check_fragment(&graph, context, options.compile_budget)
+                .map_err(|error| self.context_error(&graph, error, boundary))?;
         self.drive(&graph, &checked, final_span, boundary, options)
     }
 
@@ -426,9 +493,11 @@ impl Case<'_> {
     ) -> Result<(), Failure> {
         let program = check::program(&checked.unit);
         let cwd = if options.standard {
-            Some(Directory::new().map_err(|error| Failure {
-                code: 2,
-                message: format!("cannot create case directory: {error}"),
+            Some(Directory::new().map_err(|error| {
+                Failure::setup(
+                    &cli::TEST_CREATE,
+                    format_args!("cannot create case directory: {error}"),
+                )
             })?)
         } else {
             None
@@ -437,9 +506,11 @@ impl Case<'_> {
             .as_ref()
             .map(|cwd| Policy::new(&cwd.0, &[]).map(Host::new))
             .transpose()
-            .map_err(|error| Failure {
-                code: 2,
-                message: format!("case policy: {error}"),
+            .map_err(|error| {
+                Failure::setup(
+                    &cli::TEST_DIRECTORY,
+                    format_args!("case policy: {error}"),
+                )
             })?;
         let mut machine = Machine::new(Some(options.budget));
         let mut outcome = machine.run(&program);
@@ -468,15 +539,25 @@ impl Case<'_> {
                 }
                 Outcome::Request(request) => {
                     let reply = match request {
-                        Request::File { stem } => return Err(Failure { code: 2, message: format!("unexpected runtime File({stem}) request; original graph already loaded") }),
+                        Request::File { stem } => {
+                            return Err(Failure::setup(
+                                &cli::TEST_DEFECT,
+                                format_args!(
+                                    "unexpected runtime file request for \
+                                     {stem} after loading the source graph"
+                                ),
+                            ));
+                        }
                         request @ Request::Call { .. } => match &mut host {
                             Some(host) => {
                                 let tables = program.tables.borrow();
                                 host.sink.lines(machine.lines(), &tables);
                                 host.answer(&request, &tables)
                             }
-                            None => Reply::Value(Err("Host request refused (--host none)".into())),
-                        }
+                            None => Reply::Value(Err(
+                                "Host request refused (--host none)".into(),
+                            )),
+                        },
                     };
                     outcome = machine.reply(&program, reply);
                 }
@@ -496,30 +577,36 @@ impl Case<'_> {
             Ok(value) if Prelude::new(tables).is_true(&value) => Ok(()),
             Ok(value) => {
                 let prelude = Prelude::new(tables);
-                let reason = if matches!(&value, Value::Record(record) if Some(record.meaning) == prelude.bool)
+                let (entry, reason) = if matches!(&value, Value::Record(record) if Some(record.meaning) == prelude.bool)
                 {
-                    "test returned Bool false"
+                    (&cli::TEST_FALSE, "test returned Bool false")
                 } else {
-                    "test returned a non-Bool value"
+                    (&cli::TEST_VALUE, "test returned a non-Bool value")
                 };
                 let span = Span {
                     start: final_span.start + boundary.unwrap_or(0),
                     end: final_span.end + boundary.unwrap_or(0),
                 };
                 Err(self
-                    .message(graph, &Origin::This, span, boundary, reason)
+                    .message(
+                        graph,
+                        &Origin::This,
+                        span,
+                        boundary,
+                        &format!("{}: {reason}", entry.label()),
+                    )
                     .into())
             }
             Err(fault) => {
                 let origin =
                     checked.origins.get(fault.namespace).ok_or_else(|| {
-                        Failure {
-                            code: 2,
-                            message: format!(
+                        Failure::setup(
+                            &cli::TEST_DEFECT,
+                            format_args!(
                                 "missing runtime source origin {}",
                                 fault.namespace
                             ),
-                        }
+                        )
                     })?;
                 Err(self
                     .message(
@@ -542,7 +629,7 @@ fn final_expression(module: &Module) -> Option<Span> {
         {
             Some(module.expr(*id)?.span)
         }
-        _ => None,
+        Entry::Item(_) | Entry::Line(_) => None,
     }
 }
 
@@ -588,7 +675,7 @@ fn library_site(
         .iter()
         .flat_map(library::Prepared::sources)
         .find(|(name, _)| *name == stem)
-        .ok_or_else(|| format!("missing source map for File({stem})"))?;
+        .ok_or("missing library source map")?;
     source
         .get(span.start..span.end)
         .ok_or("library span outside source")?;
@@ -601,7 +688,18 @@ fn library_site(
 
 fn site(path: &Path, text: &str, offset: usize) -> String {
     let (line, column) = Source::new(text).line_col(offset);
-    format!("{}:{line}:{column}", path.display())
+    format!("{}:{line}:{column}", display_path(path))
+}
+
+fn source_name(origin: &Origin) -> String {
+    match origin {
+        Origin::This => "the test source".into(),
+        Origin::File(stem) => format!("file {}", decl::visible(stem)),
+        Origin::Prelude => "the prelude".into(),
+        Origin::Commands => "the commands".into(),
+        Origin::Host(name) => format!("host module {}", decl::visible(name)),
+        Origin::Line(line) => format!("session line {line}"),
+    }
 }
 
 struct Directory(PathBuf);
@@ -627,8 +725,10 @@ impl Drop for Directory {
     fn drop(&mut self) {
         if let Err(error) = fs::remove_dir_all(&self.0) {
             stderr(format_args!(
-                "cannot remove case directory {}: {error}\n",
-                self.0.display()
+                "{}: cannot remove case directory {}: {}\n",
+                cli::TEST_REMOVE.label(),
+                display_path(&self.0),
+                decl::visible(&error.to_string())
             ));
         }
     }

@@ -72,11 +72,11 @@ fn exact_selection_outcomes_continue_and_normal_commands_do_not_execute() {
         "2 passed; 7 failed; 9 tests",
     );
     for message in [
-        "Bool false",
-        "non-Bool",
-        "final expression",
+        "error[CLI037] cli.test-false: test returned Bool false",
+        "error[CLI038] cli.test-value: test returned a non-Bool",
+        "error[CLI036] cli.test-expression: test needs a final expression",
         "error[SYN002] syntax.expected: ",
-        "unclosed test fence",
+        "error[CLI035] cli.test-fence: unclosed test fence",
     ] {
         assert!(out(&output).contains(message), "{}", out(&output));
     }
@@ -86,6 +86,37 @@ fn exact_selection_outcomes_continue_and_normal_commands_do_not_execute() {
     f.file("zero.fipe", "## ```fipe\n## False\n## ```\nTrue\n");
     assert_run(&f, &["test", "zero.fipe"], 0, "0 passed; 0 failed; 0 tests");
 }
+
+#[test]
+fn test_value_help_compares_the_grouped_call() {
+    let f = Fixture::new();
+    let example = "(double 3) == 6";
+    for key in ["CLI038", "cli.test-value"] {
+        assert_run(&f, &["help", "error", key], 0, example);
+    }
+    for (expression, status, message) in [
+        (
+            "double 3",
+            1,
+            "entry.fipe:2:4: error[CLI038] cli.test-value:",
+        ),
+        ("double 3 == 6", 1, "entry.fipe:2:13: error[SYN003]"),
+        ("(double 3) == 5", 1, "entry.fipe:2:4: error[CLI037]"),
+        (
+            example,
+            0,
+            "ok entry.fipe:1:4\n1 passed; 0 failed; 1 tests\n",
+        ),
+    ] {
+        f.file(
+            "entry.fipe",
+            &(doc(expression)
+                + "pub double: Integer -> Integer = n => n * 2\n"),
+        );
+        assert_run(&f, &["test", "entry.fipe"], status, message);
+    }
+}
+
 #[test]
 fn each_fragment_error_has_its_own_label_and_location() {
     let f = Fixture::new();
@@ -168,12 +199,12 @@ fn semantic_bool_and_main_prelude_source_labels_do_not_collide() {
         "1 passed; 2 failed; 3 tests",
     );
     assert!(
-        out(&output).contains("main.fipe:5:4: test returned Bool false"),
+        out(&output).contains("main.fipe:5:4: error[CLI037] cli.test-false: test returned Bool false"),
         "{}",
         out(&output)
     );
     assert!(
-        out(&output).contains("prelude.fipe:2:4: test returned a non-Bool"),
+        out(&output).contains("prelude.fipe:2:4: error[CLI038] cli.test-value: test returned a non-Bool"),
         "{}",
         out(&output)
     );
@@ -281,7 +312,7 @@ fn four_parameter_presentations_and_unicode_crlf_transport_maps() {
             let (line, col) = source.line_col(first);
             assert!(
                 out(&output).contains(&format!(
-                    "divide.fipe:{line}:{col}: test returned Bool false"
+                    "divide.fipe:{line}:{col}: error[CLI037] cli.test-false: test returned Bool false"
                 )),
                 "style {style}: {}",
                 out(&output)
@@ -515,4 +546,207 @@ fn host_profiles_check_fragments_over_the_library_independently_of_host() {
     ] {
         assert_run(&f, args, 2, "usage: fipe test");
     }
+}
+
+#[test]
+fn fragment_imports_point_to_the_entry_file_or_another_module() {
+    let f = Fixture::new();
+    f.file("std.fipe", "");
+    f.file("leaf.fipe", "## A note.\n\nuse std.path\npub n = 3\n");
+    for owner in ["entry.fipe", "child.fipe"] {
+        if owner == "child.fipe" {
+            f.file("entry.fipe", "use child\n42\n");
+        }
+        for (source, location) in [
+            (doc("use std.path\nTrue"), format!("{owner}:2:8")),
+            (
+                doc("True") + "##\n" + &doc("use std.path\nTrue"),
+                format!("{owner}:6:8"),
+            ),
+            (
+                ("## café\n".to_owned() + &doc("  use std.path\n  True"))
+                    .replace('\n', "\r\n"),
+                format!("{owner}:3:10"),
+            ),
+            (doc("use leaf\nTrue"), "leaf.fipe:3:5".into()),
+        ] {
+            f.file(owner, &(source + "pub n = 1\n"));
+            let output = assert_run(
+                &f,
+                &["test", "--host-profile", "standard", "entry.fipe"],
+                1,
+                &format!("{location}: error[HST003] host.shadowed: "),
+            );
+            assert!(String::from_utf8_lossy(&output.stderr)
+                .starts_with(&format!("FAIL {owner}:")));
+            assert!(
+                String::from_utf8_lossy(&output.stdout).contains("1 failed")
+            );
+        }
+    }
+}
+
+#[test]
+fn inherited_alias_and_owner_import_have_different_sites() {
+    let f = Fixture::new();
+    let body =
+        doc("use paths.parse\nTrue") + "use std.path as paths\npub n = 1\n";
+    f.file("entry.fipe", "use child\n42\n");
+    f.file("child.fipe", &body);
+    let args = ["test", "entry.fipe", "--host-profile", "none"];
+    f.file("paths.fipe", "unused = )");
+    assert_run(&f, &args, 0, "1 passed");
+    f.file("std.path.fipe", "");
+    let fragment = assert_run(
+        &f,
+        &args,
+        1,
+        "child.fipe:2:8: error[HST003] host.shadowed: ",
+    );
+    assert!(out(&fragment).contains("FAIL child.fipe:1:4"));
+    f.file("std.fipe", "");
+    let owner = assert_run(
+        &f,
+        &args,
+        1,
+        "child.fipe:5:5: error[HST003] host.shadowed: ",
+    );
+    assert!(owner.stdout.is_empty());
+    assert!(!out(&owner).contains("FAIL"));
+}
+
+#[test]
+fn test_host_selection_is_separate_from_sources_and_budgets() {
+    let f = Fixture::new();
+    for (args, first) in [
+        (&["--host", "odd\nname"][..], r"error[CLI034] cli.test-host: --host takes none or standard, got odd\nname"),
+        (&["--host"], "error[CLI005] cli.missing-value: --host takes a value"),
+        (&["--compile-budget", "1\t2"], r"error[CLI006] cli.budget: --compile-budget takes a nonnegative integer, got 1\t2"),
+        (&["--host-profile", "odd"], "error[CLI008] cli.sources: --host-profile takes legacy, standard or none, got odd"),
+        (&["--host-profile", "none", "--host-profile"], "error[CLI007] cli.repeated-option: --host-profile is accepted once"),
+        (&["b.fipe"], "error[CLI011] cli.extra-source: extra source b.fipe"),
+    ] {
+        let output = f.run(&[&["test", "a.fipe"][..], args].concat());
+        assert_eq!(output.status.code(), Some(2));
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(stderr.starts_with(&format!("{first}\nusage: fipe test ")), "{stderr}");
+        assert_eq!(stderr.lines().count(), 2);
+    }
+    f.file("a.fipe", &doc("put out \"test\"\nTrue"));
+    let args = [
+        "test", "a.fipe", "--host", "none", "--host", "standard", "--budget",
+        "0", "--budget", "5000",
+    ];
+    assert_run(&f, &args, 0, "1 passed");
+}
+
+#[test]
+fn compile_faults_use_one_line_and_labelled_run_faults_keep_tabs() {
+    let f = Fixture::new();
+    let source = doc("n: Integer = Compile (fault \"left\\nright\\tend\")\nn")
+        + &doc("fault \"one\\ntwo\\tthree\"")
+        + &doc("True");
+    f.file("entry.fipe", &source);
+    let output = f.run(&["test", "entry.fipe"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        output.stdout,
+        b"ok entry.fipe:8:4\n1 passed; 2 failed; 3 tests\n"
+    );
+    assert_eq!(String::from_utf8(output.stderr).unwrap(),
+        "FAIL entry.fipe:1:4\n\
+         entry.fipe:2:17: error[CHK009] check.message: the value demanded at compile time Faults: left\\nright\\tend\n\
+         FAIL entry.fipe:5:4\n\
+         entry.fipe:6:4: runtime: error[RUN009] run.message: one\\ntwo\tthree\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn test_paths_keep_the_ok_line_and_show_distinct_diagnostic_fields() {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+    let f = Fixture::new();
+    let source = doc("True") + &doc("missing");
+    let paths = [
+        (OsStr::new("é a\nb.fipe"), r"é a\nb.fipe"),
+        (OsStr::from_bytes(b"word\xff.fipe"), r"word\xff.fipe"),
+        (OsStr::new(r"word\xff.fipe"), r"word\\xff.fipe"),
+        (OsStr::new("word�.fipe"), "word�.fipe"),
+    ];
+    // Give the three similar names different line numbers in the same
+    // directory, so reading another file changes the observed location.
+    for (index, (name, _)) in paths.into_iter().enumerate() {
+        fs::write(f.0.join(name), "\n".repeat(index) + &source).unwrap();
+    }
+    for (index, (name, shown)) in paths.into_iter().enumerate() {
+        let output = Command::new(env!("CARGO_BIN_EXE_fipe"))
+            .arg("test")
+            .arg(name)
+            .current_dir(&f.0)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap(),
+            format!(
+                "ok {}:{}:4\n1 passed; 1 failed; 2 tests\n",
+                name.display(),
+                index + 1
+            )
+        );
+        let fence = index + 4;
+        let line = index + 5;
+        assert_eq!(
+            String::from_utf8(output.stderr).unwrap(),
+            format!(
+                "FAIL {shown}:{fence}:4\n\
+                 {shown}:{line}:4: error[RES003] resolve.unknown-name: unknown name\n"
+            )
+        );
+    }
+}
+
+#[test]
+fn captured_output_keeps_its_lines_and_the_next_case_runs() {
+    let f = Fixture::new();
+    let source =
+        doc("put out \"first\\nsecond\\tthird\"\nFalse") + &doc("True");
+    f.file("entry.fipe", &source);
+    let output = f.run(&["test", "entry.fipe", "--host", "standard"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        output.stdout,
+        b"ok entry.fipe:5:4\n1 passed; 1 failed; 2 tests\n"
+    );
+    assert_eq!(String::from_utf8(output.stderr).unwrap(),
+        "FAIL entry.fipe:1:4\n\
+         entry.fipe:3:4: error[CLI037] cli.test-false: test returned Bool false\n\
+         captured output:\nfirst\nsecond\tthirdFalse\n\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn missing_case_directory_reports_each_setup_error_and_counts_the_tests() {
+    let f = Fixture::new();
+    f.file("entry.fipe", &(doc("True") + &doc("True")));
+    let output = Command::new(env!("CARGO_BIN_EXE_fipe"))
+        .args(["test", "entry.fipe", "--host", "standard"])
+        .env("TMPDIR", f.0.join("absent"))
+        .current_dir(&f.0)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(output.stdout, b"0 passed; 2 failed; 2 tests\n");
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(
+        stderr
+            .matches(
+                "error[CLI039] cli.test-create: cannot create case directory: "
+            )
+            .count(),
+        2
+    );
+    assert_eq!(stderr.matches("FAIL entry.fipe:").count(), 2);
+    assert!(!f.0.join("absent").exists());
 }

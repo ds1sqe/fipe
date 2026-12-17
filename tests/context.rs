@@ -279,6 +279,66 @@ fn missing_owners_and_crossed_entry_boundaries_are_context_errors() {
 }
 
 #[test]
+fn context_errors_name_the_request_or_the_first_source_reason() {
+    use fipe::error::{chk, res, Kind};
+    let declarations = Declarations::new();
+    let fragment = module("a = missing\nb = absent\nTrue");
+    let files = files(&[("owner", "pub n = 1")]);
+    let entry = module("n = 1\n\nTrue");
+    for (context, expected) in [
+        (
+            Context::File {
+                stem: "absent",
+                fragment: &fragment,
+            },
+            &chk::MISSING_OWNER,
+        ),
+        (
+            Context::Entry {
+                module: &entry,
+                fragment_start: 2,
+                home: None,
+            },
+            &chk::FRAGMENT_BOUNDARY,
+        ),
+        (
+            Context::File {
+                stem: "owner",
+                fragment: &fragment,
+            },
+            &res::UNKNOWN_NAME,
+        ),
+        (
+            Context::Entry {
+                module: &fragment,
+                fragment_start: 0,
+                home: None,
+            },
+            &res::UNKNOWN_NAME,
+        ),
+    ] {
+        let error = check::check_context(
+            context,
+            &declarations,
+            &files,
+            Options::default(),
+        )
+        .unwrap_err();
+        assert_eq!(error.entry(), Some(expected));
+        assert_eq!(error.kind(), Some(expected.kind));
+        if let ContextError::Diagnostics(errors) = error {
+            assert_eq!(errors.len(), 2);
+            assert!(errors
+                .iter()
+                .all(|error| error.entry() == &res::UNKNOWN_NAME));
+        }
+    }
+    assert_eq!(ContextError::Boundary.kind(), Some(Kind::Usage));
+    let empty = ContextError::Diagnostics(Vec::new());
+    assert_eq!((empty.entry(), empty.kind()), (None, None));
+}
+
+#[test]
 fn helper_runtime_and_compile_faults_keep_actual_foreign_source_spans() {
     let bar =
         "use foo\npub accept: foo.T -> Bool = t => t.x / (t.x - 7) == 0\n";
