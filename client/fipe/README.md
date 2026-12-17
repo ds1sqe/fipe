@@ -198,14 +198,29 @@ An unknown key prints a message and listing instructions to stderr and exits 2.
 
 ## Format source files
 
-`fipe fmt FILE...` formats syntax without running or resolving a script;
+`fipe fmt FILE...` formats syntax without running or resolving a script.
 `fipe fmt --check FILE...` reports differences without writing. Use `--` before
-paths starting with `-`; stdin `-` is not accepted. Exit0 means success/clean,
-1 means a difference in check mode or refused syntax/content transformation,
-2 means usage or I/O failure; a batch returns the highest code and continues
-independent files. Output goes to stderr, leaving stdout empty.
+paths starting with `-`. For a file named `-`, use `./-`. The formatter takes
+regular files and leaves standard input alone.
 
-Explicit layouts use `--KEY=VALUE`; CLI and LSP share the same implementation:
+The command writes diagnostics to stderr and leaves stdout empty. A batch
+returns the highest status among its files.
+
+| Status | Meaning |
+| --- | --- |
+| 0 | Formatting succeeded or the check found no difference. |
+| 1 | A check found a difference, the source has a lexical or syntax error, or the formatter refused a proposed layout. |
+| 2 | An argument, setting or file operation prevented formatting. |
+
+Source errors carry the same positions as `fipe check` in the original text.
+A refusal about a proposed layout names the file without a line or column.
+For example, `error[CLI060] cli.format-tokens` means that formatting would
+change a code token. A check that finds a difference reports
+`error[CLI069] cli.format-diff`. Run `fipe help error CLI060` or
+`fipe help error CLI069` for advice.
+
+The command and the editor share the following layout settings.
+On the command line, use `--KEY=VALUE`.
 
 | Key | Available values |
 | --- | --- |
@@ -258,9 +273,11 @@ directories are canonicalized before lookup, so directory symlinks and `..` use
 the actual directory ancestry. Missing keys use
 the selected defaults. Explicit `--KEY=VALUE` flags override the file. The schema
 is one YAML mapping of the keys in the table, with string styles and an integer
-width. Unknown/duplicate keys, wrong types, malformed YAML and widths outside1..4096
-are errors. All input configurations are validated before any source file is
-written. Later source/I/O failures still retain earlier successful writes.
+width. Unknown or duplicate keys, wrong types, malformed YAML and widths outside
+1 through 4096 are errors. The command checks every input's settings before
+writing any source files, including settings overridden on the command line.
+It then processes files in order. A later read, syntax or write error leaves
+earlier changes in place and the command continues with the next file.
 
 ```yaml
 signature: shared

@@ -12,7 +12,10 @@ fn conflicting_edits_are_still_refused() {
             .collect();
         assert_eq!(
             apply("abcd", edits),
-            Err("documentation placement edits overlap")
+            Err((
+                &cli::FORMAT_OVERLAP,
+                "documentation placement edits overlap"
+            ))
         );
     }
 }

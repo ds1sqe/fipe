@@ -3,16 +3,15 @@ use super::{apply, column, gap, has_comments, parsed, Edit};
 use crate::{
     ast::{self, Arm, ExprKind, ItemKind, Module, TypeKind},
     documentation::ParameterStyle,
-    format::{documentation::spelling, markdown, Options, SignatureStyle},
+    format::{
+        documentation::spelling, markdown, Layout, Options, SignatureStyle,
+    },
     lex::lex,
     token::{Kind, Span, Symbol},
 };
 use alloc::{string::String, vec::Vec};
 
-pub(super) fn signatures(
-    text: &str,
-    options: Options,
-) -> Result<String, &'static str> {
+pub(super) fn signatures(text: &str, options: Options) -> Layout<String> {
     if options.signature == SignatureStyle::Preserve {
         return Ok(String::from(text));
     }

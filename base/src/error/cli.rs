@@ -44,7 +44,8 @@ catalogue! {
         "An option that can occur only once was repeated.",
         "The --host-profile and --no-args options can each appear at most \
          once. The doc command also takes -o only once, even if both \
-         occurrences name the same directory.",
+         occurrences name the same directory. The fmt command takes \
+         --check and --declarations at most once each.",
         "Keep one copy of the reported option with its intended value if it \
          takes one. Check options added by a calling script too.";
 
@@ -58,8 +59,9 @@ catalogue! {
     MISSING_SOURCE: "CLI009", "cli.missing-source", Usage,
         "The command needs a source file.",
         "The run, build, doc and test commands each take one entry file. \
-         The check command takes one or more files. An option value does \
-         not count as a file argument.",
+         The check and fmt commands take one or more files, except when \
+         fmt runs alone with --generate-config. An option value does not \
+         count as a file argument.",
         "Supply the source path as a separate argument. For fipe run, put \
          it before any -- that starts the script's arguments.";
 
@@ -309,4 +311,265 @@ catalogue! {
          loaded and every reported span must belong to a known source.",
         "Report the diagnostic, Fipe version and a small example with its \
          imports. Keep the original indentation and line endings.";
+
+    FORMAT_GENERATE_ARGS: "CLI043", "cli.format-generate-args", Usage,
+        "The formatter can only generate settings in a separate call.",
+        "Generating fipefmt.yaml takes no source files or other options.",
+        "Run fipe fmt --generate-config by itself. Then run fipe fmt with \
+         the source paths and any explicit settings.";
+
+    FORMAT_STDIN: "CLI044", "cli.format-stdin", Usage,
+        "The formatter needs a file path in place of the single dash.",
+        "The fmt command reads regular files. A single dash does not \
+         select standard input, even after --.",
+        "Save the source to a file and pass its path. For a file named -, \
+         use fipe fmt ./-.";
+
+    FORMAT_SETTING: "CLI045", "cli.format-setting", Usage,
+        "The formatter has no setting with this name.",
+        "Only docs, signature, fields, body, pipes and width select \
+         layouts. Names must match exactly.",
+        "Check the name and spelling. Use --width=80 on the command line \
+         or width: 80 in fipefmt.yaml. Give flags such as --check \
+         separately without an equals sign.";
+
+    FORMAT_WIDTH: "CLI046", "cli.format-width", Usage,
+        "The format width must be an integer from 1 through 4096.",
+        "The formatter uses this width to fit columns. A settings file \
+         must use an integer value, without quotes.",
+        "Choose a width in range, for example --width=80 or width: 80 in \
+         fipefmt.yaml. Correct a bad file setting even when overriding it.";
+
+    FORMAT_DOCS: "CLI047", "cli.format-docs", Usage,
+        "The parameter documentation style is not recognized.",
+        "The docs setting controls the placement of parameter \
+         descriptions.",
+        "Choose preserve, entries, staircase, staircase-named or beside. \
+         For example, use --docs=entries or docs: entries in fipefmt.yaml.";
+
+    FORMAT_SIGNATURE: "CLI048", "cli.format-signature", Usage,
+        "The signature style is not recognized.",
+        "The signature setting controls the placement of types and \
+         arguments.",
+        "Choose preserve, shared, compact, aligned or aligned-arrow. For \
+         example, use --signature=shared or signature: shared in \
+         fipefmt.yaml.";
+
+    FORMAT_FIELDS: "CLI049", "cli.format-fields", Usage,
+        "The field style is not recognized.",
+        "The fields setting controls alignment within a group of fields.",
+        "Choose preserve, value-start, name-end or value-end. For example, \
+         use --fields=value-end or fields: value-end in fipefmt.yaml.";
+
+    FORMAT_BODY: "CLI050", "cli.format-body", Usage,
+        "The body style is not recognized.",
+        "The body setting controls the layout of existing blocks and arm \
+         bodies.",
+        "Choose preserve, compact or expanded. For example, use \
+         --body=expanded or body: expanded in fipefmt.yaml.";
+
+    FORMAT_PIPES: "CLI051", "cli.format-pipes", Usage,
+        "The pipe style is not recognized.",
+        "The pipes setting controls the placement of pipe operators.",
+        "Choose preserve, inline, aligned or indented. For example, use \
+         --pipes=indented or pipes: indented in fipefmt.yaml.";
+
+    FORMAT_DIRECTORY: "CLI052", "cli.format-directory", Io,
+        "The formatter could not determine where to look for settings.",
+        "The search for fipefmt.yaml starts from the input's directory. A \
+         relative path also needs a current directory.",
+        "Check the path and system message. Use an accessible directory \
+         and check each directory link along the path.";
+
+    FORMAT_READ_CONFIG: "CLI053", "cli.format-read-config", Io,
+        "The formatter could not read its settings file.",
+        "The nearest fipefmt.yaml must be readable UTF-8 text. A link with \
+         a missing target still counts as a settings file.",
+        "Check the reported path, any link target and the system message. \
+         Restore a readable UTF-8 file or move the unused settings aside.";
+
+    FORMAT_YAML: "CLI054", "cli.format-yaml", Syntax,
+        "The formatter could not read the YAML in fipefmt.yaml.",
+        "Settings must form a YAML document with each mapping key used \
+         only once. The YAML reader reports where it found the problem.",
+        "Check the reported location, indentation and closing brackets. \
+         For a repeated key, keep one line with the intended value.";
+
+    FORMAT_MAPPING: "CLI055", "cli.format-mapping", Usage,
+        "The settings file must contain one YAML mapping.",
+        "Empty input, a list or several documents cannot supply a single \
+         set of formatter settings.",
+        "Use one mapping with a line for each setting, for example width: \
+         80. To take all defaults, use {} as the whole file.";
+
+    FORMAT_KEY: "CLI056", "cli.format-key", Usage,
+        "A formatter setting name must be a string.",
+        "Each key in fipefmt.yaml names a formatter setting. A number or \
+         another YAML type cannot name one.",
+        "Use docs, signature, fields, body, pipes or width as the key. For \
+         example, write body: compact on its own line.";
+
+    FORMAT_STYLE_TYPE: "CLI057", "cli.format-style-type", Usage,
+        "The settings file has a style value of the wrong type.",
+        "Only width takes an integer. Every other formatter setting \
+         expects one style name as a YAML string.",
+        "Use a style name on the same line as the setting, for example \
+         body: compact. For the line width use width: 80.";
+
+    FORMAT_LAYOUT: "CLI058", "cli.format-layout", Refused,
+        "The proposed layout did not parse.",
+        "The original source parses, but a change of spacing or line \
+         endings can alter how a later pass reads it.",
+        "Keep the original. Try preserve for the affected layout, for \
+         example --body=preserve. If the formatter still refuses, report \
+         the source, settings and original line endings.";
+
+    FORMAT_MEANING: "CLI059", "cli.format-meaning", Refused,
+        "Formatting would change how the file is read.",
+        "The formatter checks the proposed text against the original \
+         tokens and, for active layouts, the parsed code and comments.",
+        "Keep the original. Check for mixed line endings inside quoted \
+         text and around it. Try preserve for the affected layout. If the \
+         problem remains, report the source and settings.";
+
+    FORMAT_TOKENS: "CLI060", "cli.format-tokens", Refused,
+        "Formatting would change the text of a code token.",
+        "After placing documentation and restoring line endings, the \
+         formatter compares the spelling and value of each code token with \
+         the original. Line endings can be part of a quoted value.",
+        "Keep the original. Check for mixed line endings. Adjust line \
+         endings outside literals only if that preserves their contents, \
+         or report the source and settings.";
+
+    FORMAT_DOC_LAYOUT: "CLI061", "cli.format-doc-layout", Refused,
+        "The proposed documentation layout did not parse.",
+        "The original source parses, but the formatter could not read a \
+         version prepared for documentation placement.",
+        "Try --docs=preserve to leave the descriptions in place. If \
+         needed, report the original source and settings including the \
+         line endings.";
+
+    FORMAT_DOC_MEANING: "CLI062", "cli.format-doc-meaning", Refused,
+        "Moving documentation would change the file's meaning.",
+        "The formatter checks that edits keep the code, comments and \
+         documentation, including which parameter each description belongs \
+         to.",
+        "Try --docs=preserve. Check the placement of parameter names, \
+         comments and examples, and report the original source and \
+         settings if the intended layout is refused.";
+
+    FORMAT_OVERLAP: "CLI063", "cli.format-overlap", Refused,
+        "The formatter could not combine documentation edits.",
+        "Several proposed edits need the same source text, and the \
+         formatter cannot place all of them together.",
+        "Use --docs=preserve to keep existing placements. Report the \
+         original source and settings, including the surrounding \
+         definitions.";
+
+    FORMAT_CREATE_CONFIG: "CLI064", "cli.format-create-config", Io,
+        "The formatter could not create fipefmt.yaml.",
+        "Generating settings creates a new file in the current directory. \
+         An existing file, directory or link at this name is left alone.",
+        "Check the directory and system message. Keep any existing \
+         settings. For a sample, run fipe fmt --generate-config in a \
+         writable directory with no fipefmt.yaml.";
+
+    FORMAT_WRITE_CONFIG: "CLI065", "cli.format-write-config", Io,
+        "The formatter could not finish writing fipefmt.yaml.",
+        "The command created the file and left it in place. It may be \
+         empty or contain only the beginning of the settings.",
+        "Inspect the file and check the system message, available space \
+         and file size limit. Move the incomplete file aside before \
+         repeating fipe fmt --generate-config.";
+
+    FORMAT_METADATA: "CLI066", "cli.format-metadata", Io,
+        "The formatter could not inspect the input path.",
+        "Before reading the source, the formatter checks the file type at \
+         the supplied path.",
+        "Check the path and system message. Supply an existing file and \
+         make sure its parent directories can be searched.";
+
+    FORMAT_FILE: "CLI067", "cli.format-file", Io,
+        "The formatter requires a regular file.",
+        "The command may replace the input in its directory. It refuses a \
+         directory, a symbolic link or any other special file, even in \
+         check mode.",
+        "Name the regular file directly. For a link, first check its \
+         target and use the target path if that is the file you intend to \
+         format.";
+
+    FORMAT_READ: "CLI068", "cli.format-read", Io,
+        "The formatter could not read the source as UTF-8 text.",
+        "Formatting requires the complete source file in UTF-8.",
+        "Check the path and system message. Make the source readable and \
+         save a copy in UTF-8 if the original uses another encoding.";
+
+    FORMAT_DIFF: "CLI069", "cli.format-diff", Check,
+        "The file differs from the selected formatting.",
+        "In check mode the formatter compares the file with the result of \
+         applying the selected settings and leaves the file unchanged.",
+        "Review the settings and run the same command without --check to \
+         apply the layout. Repeat the check to confirm the result.";
+
+    FORMAT_READONLY: "CLI070", "cli.format-readonly", Io,
+        "A file that needs formatting is read-only.",
+        "The formatter will only replace a writable file. A file already \
+         in the selected layout needs no write.",
+        "Use --check to compare without writing. To apply the layout, use \
+         a writable copy or make the intended file writable.";
+
+    FORMAT_CREATE_TEMP: "CLI071", "cli.format-create-temp", Io,
+        "The formatter could not create a temporary file.",
+        "To replace an input the formatter first creates a new file in the \
+         input's directory.",
+        "Check the system message, available space and whether you can \
+         create files in this directory. Use --check to compare without \
+         writing.";
+
+    FORMAT_TEMP_NAMES: "CLI072", "cli.format-temp-names", Io,
+        "All temporary file names tried by the formatter are in use.",
+        "The formatter tries 32 names in the input's directory and leaves \
+         existing entries alone.",
+        "Check the directory for files left by earlier runs. Keep files in \
+         use and move aside only those you have identified as unused. Then \
+         repeat the command.";
+
+    FORMAT_WRITE_TEMP: "CLI073", "cli.format-write-temp", Io,
+        "The formatter could not finish writing the temporary file.",
+        "The formatter writes the new text beside the input before \
+         replacing it. This write stopped before replacement.",
+        "Check the system message, available space and file size limit. \
+         Inspect the directory for a leftover temporary file before trying \
+         again.";
+
+    FORMAT_MODE: "CLI074", "cli.format-mode", Io,
+        "The formatter could not copy the input file's mode.",
+        "Before replacement the formatter sets the temporary file's \
+         mode to match the input file.",
+        "Check the system message. Use a copy on a filesystem where \
+         you can set the required mode.";
+
+    FORMAT_REREAD: "CLI075", "cli.format-reread", Io,
+        "The formatter could not read the input again before replacement.",
+        "The formatter compares the current file with the source it \
+         formatted. It cannot make this comparison if the file disappears \
+         or becomes unreadable.",
+        "Check the path and system message. Make sure the intended file is \
+         still there and readable, then repeat the command.";
+
+    FORMAT_CHANGED: "CLI076", "cli.format-changed", Io,
+        "The source changed while it was being formatted.",
+        "The file now contains different bytes from those the formatter \
+         read. The formatter leaves the current contents in place.",
+        "Review the current file. Finish any other edits and repeat the \
+         command on the version you want to format.";
+
+    FORMAT_REPLACE: "CLI077", "cli.format-replace", Io,
+        "The formatter could not replace the input file.",
+        "After comparing the original bytes, the formatter renames the \
+         completed temporary file to the input path. The system refused \
+         that step.",
+        "Inspect the input and system message. Check that you can replace \
+         this file in its directory and close any program preventing \
+         replacement. Then repeat the command.";
 }

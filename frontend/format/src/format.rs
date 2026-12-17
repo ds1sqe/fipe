@@ -18,8 +18,13 @@
 
 use crate::lex::{lex, Lexed};
 use crate::parse::parse;
-use crate::token::{Kind, Symbol};
-use alloc::{string::String, vec::Vec};
+use crate::token::{Kind, Span, Symbol};
+use alloc::{
+    string::{String, ToString},
+    vec,
+    vec::Vec,
+};
+use fipe_base::error::{cli, Entry};
 
 mod documentation;
 mod layout;
@@ -28,6 +33,9 @@ mod options;
 mod syntax;
 
 pub use options::{BodyStyle, FieldStyle, Options, PipeStyle, SignatureStyle};
+
+type Layout<T> = Result<T, (&'static Entry, &'static str)>;
+type Diagnostic = (&'static Entry, Option<Span>, String);
 
 /// What one item of a line is, for indentation and spacing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,18 +67,29 @@ pub fn format(text: &str) -> Result<String, &'static str> {
 
 /// Format Script syntax with explicit layouts, without resolving or running it.
 ///
+/// ```
+/// use fipe_format::format::{format_with, Options};
+/// assert_eq!(format_with("n   =   3", Options::default()).unwrap(), "n = 3\n");
+/// ```
+///
 /// # Errors
 /// Syntax errors, invalid width, or any layout that would change parsed meaning.
 pub fn format_with(
     text: &str,
     options: Options,
 ) -> Result<String, &'static str> {
-    format_context(text, options, false)
+    format_context(text, options, false).map_err(|(_, reason)| reason)
 }
 
 /// Format declaration input, using public labels for parameter documentation.
 ///
 /// This selects an explicit input role; it does not load or validate a Host.
+///
+/// ```
+/// use fipe_format::format::{format_declarations_with, Options};
+/// let text = format_declarations_with("pub n:  Integer", Options::default());
+/// assert_eq!(text.unwrap(), "pub n: Integer\n");
+/// ```
 ///
 /// # Errors
 /// Syntax errors, invalid width, or a transformation changing code/doc meaning.
@@ -78,16 +97,61 @@ pub fn format_declarations_with(
     text: &str,
     options: Options,
 ) -> Result<String, &'static str> {
-    format_context(text, options, true)
+    format_context(text, options, true).map_err(|(_, reason)| reason)
 }
 
+/// Format a script, or declaration input when `declarations` is true.
+/// This uses the same layouts as [`format_with`] and [`format_declarations_with`].
+///
+/// ```
+/// use fipe_format::format::{format_with_diagnostics, Options};
+/// let text = "x: =\ny: =\n";
+/// let errors = format_with_diagnostics(text, Options::default(), false).unwrap_err();
+/// assert_eq!(errors.len(), 2);
+/// let (entry, span, detail) = &errors[1];
+/// assert_eq!(entry.code, "syntax.expected");
+/// assert_eq!(span.unwrap().start, 8);
+/// assert_eq!(detail, "expected a type");
+/// ```
+///
+/// # Errors
+/// A bad width comes first. Source errors have the parser's order and byte
+/// spans in `text`. A width or layout refusal has one entry without a span.
+#[deny(clippy::wildcard_enum_match_arm)]
+pub fn format_with_diagnostics(
+    text: &str,
+    options: Options,
+    declarations: bool,
+) -> Result<String, Vec<Diagnostic>> {
+    format_context(text, options, declarations).map_err(|(entry, _)| {
+        // A layout may have moved documentation or changed line endings
+        // before parsing. Only the original can give us source positions.
+        if options.valid_width() {
+            if let Err(errors) = parse(lex(text)) {
+                return errors
+                    .into_iter()
+                    .map(|error| {
+                        (
+                            error.reason.entry(),
+                            Some(error.span),
+                            error.reason.to_string(),
+                        )
+                    })
+                    .collect();
+            }
+        }
+        vec![(entry, None, String::from(entry.summary))]
+    })
+}
+
+#[deny(clippy::wildcard_enum_match_arm)]
 fn format_context(
     text: &str,
     options: Options,
     declarations: bool,
-) -> Result<String, &'static str> {
-    if !(1..=options::MAX_WIDTH).contains(&options.width) {
-        return Err("format width must be an integer between 1 and 4096");
+) -> Layout<String> {
+    if !options.valid_width() {
+        return Err(options::WIDTH);
     }
     let Some(style) = options.docs else {
         return layouts(text, options);
@@ -113,15 +177,19 @@ fn format_context(
     if documentation::lexemes(text, &input_tokens)
         != documentation::lexemes(&formatted, &output_tokens)
     {
-        return Err("formatting would change original token content");
+        return Err((
+            &cli::FORMAT_TOKENS,
+            "formatting would change original token content",
+        ));
     }
     Ok(formatted)
 }
 
-fn layouts(text: &str, options: Options) -> Result<String, &'static str> {
+#[deny(clippy::wildcard_enum_match_arm)]
+fn layouts(text: &str, options: Options) -> Layout<String> {
     let original = lex(text);
-    let parsed =
-        parse(original.clone()).map_err(|_| "the file has syntax errors")?;
+    let parsed = parse(original.clone())
+        .map_err(|_| (&cli::FORMAT_LAYOUT, "the file has syntax errors"))?;
     let parsed = options.active().then_some(parsed);
     let crlf = text.find('\n').is_some_and(|at| text[..at].ends_with('\r'));
     let lf = if crlf {
@@ -137,8 +205,12 @@ fn layouts(text: &str, options: Options) -> Result<String, &'static str> {
         formatted = formatted.replace('\n', "\r\n");
     }
     let output = lex(&formatted);
-    let reparsed = parse(output.clone())
-        .map_err(|_| "formatting would change what the file reads as")?;
+    let reparsed = parse(output.clone()).map_err(|_| {
+        (
+            &cli::FORMAT_LAYOUT,
+            "formatting would change what the file reads as",
+        )
+    })?;
     let preserved = parsed.map_or_else(
         || shape(&original) == shape(&output),
         |parsed| {
@@ -148,7 +220,10 @@ fn layouts(text: &str, options: Options) -> Result<String, &'static str> {
         },
     );
     if !preserved {
-        return Err("formatting would change what the file reads as");
+        return Err((
+            &cli::FORMAT_MEANING,
+            "formatting would change what the file reads as",
+        ));
     }
     Ok(formatted)
 }
@@ -171,10 +246,11 @@ fn comments<'a>(text: &'a str, lexed: &Lexed) -> Vec<&'a str> {
 }
 
 /// The formatted text of `text`, whose lines end in LF.
-fn format_lf(text: &str) -> Result<String, &'static str> {
+#[deny(clippy::wildcard_enum_match_arm)]
+fn format_lf(text: &str) -> Layout<String> {
     let lexed = lex(text);
     if !lexed.errors.is_empty() {
-        return Err("the file has syntax errors");
+        return Err((&cli::FORMAT_LAYOUT, "the file has syntax errors"));
     }
     Ok(lines(text, &items(&lexed), &[]))
 }
@@ -351,3 +427,6 @@ fn shape(lexed: &Lexed) -> Vec<(Kind, bool)> {
     }
     shape
 }
+
+#[cfg(test)]
+mod tests;

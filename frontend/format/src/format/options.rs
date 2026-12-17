@@ -1,6 +1,13 @@
 //! Explicit layouts. Preserve variants retain the pre-Foundations entry point.
+#![deny(clippy::wildcard_enum_match_arm)]
 
-pub(super) const MAX_WIDTH: usize = 4096;
+use fipe_base::error::{cli, Entry};
+
+const MAX_WIDTH: usize = 4096;
+pub(super) const WIDTH: (&Entry, &str) = (
+    &cli::FORMAT_WIDTH,
+    "format width must be an integer between 1 and 4096",
+);
 
 /// Correspondence between annotated inputs and actual lambda parameters.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -73,9 +80,37 @@ impl Default for Options {
 impl Options {
     /// Set a shared CLI/editor option by its documented spelling.
     ///
+    /// ```
+    /// use fipe_format::format::Options;
+    /// let mut options = Options::default();
+    /// options.set("width", "72").unwrap();
+    /// assert_eq!(options.width, 72);
+    /// ```
+    ///
     /// # Errors
     /// An unknown option/style or a width outside 1 through 4096.
     pub fn set(&mut self, key: &str, value: &str) -> Result<(), &'static str> {
+        self.set_with_entry(key, value)
+            .map_err(|(_, reason)| reason)
+    }
+
+    /// Set an option as in [`Self::set`], keeping the reason's catalogue entry.
+    ///
+    /// ```
+    /// use fipe_format::format::Options;
+    /// let mut options = Options::default();
+    /// let (entry, reason) = options.set_with_entry("body", "wide").unwrap_err();
+    /// assert_eq!(entry.code, "cli.format-body");
+    /// assert_eq!(options.set("body", "wide"), Err(reason));
+    /// ```
+    ///
+    /// # Errors
+    /// An unknown key or style, or a width outside 1 through 4096.
+    pub fn set_with_entry(
+        &mut self,
+        key: &str,
+        value: &str,
+    ) -> Result<(), (&'static Entry, &'static str)> {
         use crate::documentation::ParameterStyle;
         match (key, value) {
             ("docs", "preserve") => self.docs = None,
@@ -112,18 +147,32 @@ impl Options {
             ("pipes", "aligned") => self.pipes = PipeStyle::Aligned,
             ("pipes", "indented") => self.pipes = PipeStyle::Indented,
             ("width", _) => {
-                let width = value
+                let Some(width) = value
                     .parse()
                     .ok()
                     .filter(|width| (1..=MAX_WIDTH).contains(width))
-                    .ok_or(
-                        "format width must be an integer between 1 and 4096",
-                    )?;
+                else {
+                    return Err(WIDTH);
+                };
                 self.width = width;
             }
-            _ => return Err("unknown formatting option or style"),
+            _ => {
+                let entry = match key {
+                    "docs" => &cli::FORMAT_DOCS,
+                    "signature" => &cli::FORMAT_SIGNATURE,
+                    "fields" => &cli::FORMAT_FIELDS,
+                    "body" => &cli::FORMAT_BODY,
+                    "pipes" => &cli::FORMAT_PIPES,
+                    _ => &cli::FORMAT_SETTING,
+                };
+                return Err((entry, "unknown formatting option or style"));
+            }
         }
         Ok(())
+    }
+
+    pub(super) fn valid_width(self) -> bool {
+        (1..=MAX_WIDTH).contains(&self.width)
     }
 
     pub(super) const fn active(self) -> bool {

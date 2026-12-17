@@ -169,7 +169,7 @@ fn fmt_unsupported_option_keeps_quotes_and_escaped_control_characters() {
     assert!(output.stdout.is_empty());
     assert_eq!(
         output.stderr,
-        b"fipe fmt: unsupported option \"--bad\\n\\\"\"\n"
+        b"fipe fmt: error[CLI004] cli.option: unsupported option \"--bad\\n\\\"\"\n"
     );
 }
 
@@ -179,7 +179,7 @@ fn fmt_layout_option_errors_escape_control_characters() {
     assert_eq!(output.status.code(), Some(2));
     assert_eq!(
         output.stderr,
-        b"fipe fmt: bad\\n\\t: unknown formatting option or style\n"
+        b"fipe fmt: error[CLI045] cli.format-setting: bad\\n\\t=value: unknown formatting option or style\n"
     );
 }
 
@@ -495,4 +495,124 @@ fn fmt_selected_default_keeps_imported_doctest_context() {
     );
     assert!(String::from_utf8_lossy(&before.stdout).contains("1 passed"));
     assert!(String::from_utf8_lossy(&after.stdout).contains("1 passed"));
+}
+
+#[test]
+fn fmt_shows_all_original_source_errors_at_the_check_positions() {
+    let dir = scratch("fmt-source-errors");
+    let name = "document é.fipe";
+    for (source, count) in [
+        (
+            "\u{feff}#!/usr/bin/env -S fipe run\r\n# Snow 雪\r\n\"left",
+            1,
+        ),
+        ("## café\r\n   a: =\r\n\tb: =\r\n", 2),
+        ("\"\\k\"\n\"\\q\"\n", 2),
+        ("x = 1 == 2 == 3\n", 1),
+    ] {
+        fs::write(dir.join(name), source).unwrap();
+        let checked = fipe(&dir, &["check", name], &[]);
+        assert_eq!(checked.status.code(), Some(1));
+        assert_eq!(shown(&checked).1.lines().count(), count);
+        for args in [
+            &["fmt", name][..],
+            &["fmt", "--check", name],
+            &["fmt", "--docs=preserve", name],
+            &["fmt", "--declarations", name],
+        ] {
+            let output = fipe(&dir, args, &[]);
+            assert_eq!(shown(&output), shown(&checked));
+            assert_eq!(fs::read_to_string(dir.join(name)).unwrap(), source);
+        }
+    }
+}
+
+#[test]
+fn fmt_reports_settings_before_sources_and_uses_the_same_entry_for_overrides() {
+    let dir = scratch("fmt-setting-labels");
+    let child = dir.join("child");
+    fs::create_dir(&child).unwrap();
+    let file = dir.join("first.fipe");
+    let config = child.join("fipefmt.yaml");
+    fs::write(&file, "x  =   42\n").unwrap();
+    fs::write(&config, "body: wide\nwidth: 0\n").unwrap();
+    let (entry, _) = format::Options::default()
+        .set_with_entry("body", "wide")
+        .unwrap_err();
+    assert_eq!(entry.code, "cli.format-body");
+    for args in [
+        &["fmt", "--body=wide", "first.fipe"][..],
+        &["fmt", "first.fipe", "child/missing.fipe"],
+        &["fmt", "--body=compact", "child/missing.fipe", "first.fipe"],
+    ] {
+        let (out, message, status) = shown(&fipe(&dir, args, &[]));
+        assert_eq!((out.as_str(), status), ("", 2));
+        assert_eq!(message.lines().count(), 1);
+        assert!(message.contains(&entry.label().to_string()), "{message}");
+        assert_eq!(fs::read(&file).unwrap(), b"x  =   42\n");
+    }
+    fs::write(&config, "width: 0\nbody: wide\n").unwrap();
+    let output = fipe(&dir, &["fmt", "first.fipe", "child/missing.fipe"], &[]);
+    assert!(shown(&output).1.contains("error[CLI046] cli.format-width:"));
+    assert_eq!(fs::read(&file).unwrap(), b"x  =   42\n");
+    fs::write(&config, "width: 80\n").unwrap();
+    let output = fipe(&dir, &["fmt", "first.fipe", "child/missing.fipe"], &[]);
+    assert!(shown(&output)
+        .1
+        .contains("error[CLI066] cli.format-metadata:"));
+    assert_eq!(fs::read(&file).unwrap(), b"x = 42\n");
+}
+
+#[test]
+fn fmt_check_and_layout_decisions_keep_distinct_labels() {
+    let dir = scratch("fmt-layout-labels");
+    let mixed = "x = 1\r\ns = re'one\ntwo'\r\n";
+    fs::write(dir.join("mixed.fipe"), mixed).unwrap();
+    fs::write(dir.join("spaces.fipe"), "x  =  5").unwrap();
+    let output =
+        fipe(&dir, &["fmt", "--check", "spaces.fipe", "mixed.fipe"], &[]);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        shown(&output).1,
+        "spaces.fipe: error[CLI069] cli.format-diff: formatting differs\n\
+         mixed.fipe: error[CLI060] cli.format-tokens: Formatting would change the text of a code token.\n"
+    );
+    let output = fipe(&dir, &["fmt", "--docs=preserve", "mixed.fipe"], &[]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(shown(&output)
+        .1
+        .starts_with("mixed.fipe: error[CLI059] cli.format-meaning:"));
+    assert_eq!(fs::read_to_string(dir.join("mixed.fipe")).unwrap(), mixed);
+    assert_eq!(fs::read(dir.join("spaces.fipe")).unwrap(), b"x  =  5");
+}
+
+#[cfg(unix)]
+#[test]
+fn fmt_keeps_distinct_paths_on_single_diagnostic_lines() {
+    use std::os::unix::ffi::OsStrExt;
+    let dir = scratch("fmt-path-labels");
+    for (bytes, shown_name) in [
+        (&b"a\xff"[..], r"a\xff"),
+        (br"a\xff", r"a\\xff"),
+        ("a\u{fffd}".as_bytes(), "a\u{fffd}"),
+        ("a é\nb".as_bytes(), r"a é\nb"),
+        ("a é\\nb".as_bytes(), r"a é\\nb"),
+    ] {
+        let name = OsStr::from_bytes(bytes);
+        let parent = dir.join(name);
+        fs::create_dir_all(&parent).unwrap();
+        let path = parent.join("source.fipe");
+        fs::write(&path, "x: =\n").unwrap();
+        let message = shown(&fmt_command(&[path.as_os_str()])).1;
+        assert_eq!(message.lines().count(), 1);
+        assert!(message.ends_with(&format!(
+            "/{shown_name}/source.fipe:1:4: error[SYN002] syntax.expected: expected a type\n"
+        )), "{message}");
+        fs::write(parent.join("fipefmt.yaml"), "\"a\\nb\": wrong").unwrap();
+        let message = shown(&fmt_command(&[path.as_os_str()])).1;
+        assert_eq!(message.lines().count(), 1);
+        assert!(message.ends_with(&format!(
+            "/{shown_name}/fipefmt.yaml: error[CLI045] cli.format-setting: a\\nb: unknown formatting option or style\n"
+        )), "{message}");
+    }
 }

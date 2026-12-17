@@ -2,7 +2,7 @@
 use super::{apply, column, gap, indent, parsed, Edit};
 use crate::{
     ast::{self, ExprKind, ItemKind, Member},
-    format::{FieldStyle, Options},
+    format::{FieldStyle, Layout, Options},
     lex::lex,
     token::{Kind, Span, Symbol},
 };
@@ -71,10 +71,7 @@ const fn declared(field: &ast::Field) -> Field {
     }
 }
 
-pub(super) fn fields(
-    text: &str,
-    options: Options,
-) -> Result<String, &'static str> {
+pub(super) fn fields(text: &str, options: Options) -> Layout<String> {
     if options.fields == FieldStyle::Preserve {
         return Ok(String::from(text));
     }

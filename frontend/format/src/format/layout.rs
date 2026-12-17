@@ -1,5 +1,5 @@
 //! Whitespace-only optional layouts; the caller verifies tokens and parsed syntax. Here: the shared parse and edit helpers, block and arm bodies, and pipes; children: fields and signatures.
-use super::{BodyStyle, Options, PipeStyle};
+use super::{BodyStyle, Layout, Options, PipeStyle};
 use crate::{
     ast::{self, ExprKind},
     lex::lex,
@@ -8,6 +8,7 @@ use crate::{
 };
 use alloc::{string::String, vec::Vec};
 use fields::fields;
+use fipe_base::error::cli;
 use signatures::signatures;
 pub(super) use signatures::{parameter_columns, shared_columns};
 
@@ -16,10 +17,7 @@ mod signatures;
 
 type Edit = (usize, usize, String);
 
-pub(super) fn format(
-    text: &str,
-    options: Options,
-) -> Result<String, &'static str> {
+pub(super) fn format(text: &str, options: Options) -> Layout<String> {
     let module = parsed(text)?;
     let mut edits = Vec::new();
     bodies(text, &module, options, &mut edits);
@@ -31,7 +29,7 @@ pub(super) fn format(
     pipe_columns(&text, options)
 }
 
-fn indent(text: &str) -> Result<String, &'static str> {
+fn indent(text: &str) -> Layout<String> {
     let module = parsed(text)?;
     let bodies: Vec<_> = module
         .expressions
@@ -56,9 +54,14 @@ fn indent(text: &str) -> Result<String, &'static str> {
     Ok(super::lines(text, &super::items(&lex(text)), &bodies))
 }
 
-fn parsed(text: &str) -> Result<ast::Module, &'static str> {
-    parse(lex(text))
-        .map_err(|_| "the selected layout cannot preserve this syntax")
+#[deny(clippy::wildcard_enum_match_arm)]
+fn parsed(text: &str) -> Layout<ast::Module> {
+    parse(lex(text)).map_err(|_| {
+        (
+            &cli::FORMAT_LAYOUT,
+            "the selected layout cannot preserve this syntax",
+        )
+    })
 }
 
 fn apply(text: &str, mut edits: Vec<Edit>) -> String {
@@ -236,7 +239,7 @@ pub(super) fn column(text: &str, at: usize) -> usize {
     text[start..at].chars().count()
 }
 
-fn pipe_columns(text: &str, options: Options) -> Result<String, &'static str> {
+fn pipe_columns(text: &str, options: Options) -> Layout<String> {
     if !matches!(options.pipes, PipeStyle::Aligned | PipeStyle::Indented) {
         return Ok(String::from(text));
     }

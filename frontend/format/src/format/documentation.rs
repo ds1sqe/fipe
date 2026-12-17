@@ -1,5 +1,5 @@
 //! Documentation placement by owner: its edits applied and checked, plus the code lexemes and parameter spellings other layouts use.
-use super::{layout, syntax, Options, SignatureStyle};
+use super::{layout, syntax, Layout, Options, SignatureStyle};
 use crate::{
     ast::{
         self, Arm, ExprKind, ImplMember, ItemKind, Module, PatternKind, TypeId,
@@ -16,6 +16,7 @@ use alloc::{
 };
 use columns::header;
 use definition::definition;
+use fipe_base::error::cli;
 use meaning::meaning;
 
 mod columns;
@@ -36,12 +37,13 @@ struct Site<'a> {
 }
 
 /// Moving only proven complete groups leaves malformed or shared bodies intact.
+#[deny(clippy::wildcard_enum_match_arm)]
 pub(super) fn convert(
     text: &str,
     style: ParameterStyle,
     options: Options,
     declarations: bool,
-) -> Result<String, &'static str> {
+) -> Layout<String> {
     let original = lex(text);
     if !original
         .tokens
@@ -108,16 +110,21 @@ pub(super) fn convert(
             )
         || syntax::code_shape(module) != syntax::code_shape(reparsed)
     {
-        return Err(
+        return Err((
+            &cli::FORMAT_DOC_MEANING,
             "documentation placement would change what the file reads as",
-        );
+        ));
     }
     Ok(output)
 }
 
-fn parsed(lexed: Lexed) -> Result<Module, &'static str> {
+#[deny(clippy::wildcard_enum_match_arm)]
+fn parsed(lexed: Lexed) -> Layout<Module> {
     parse(lexed).map_err(|_| {
-        "the selected documentation layout cannot preserve this syntax"
+        (
+            &cli::FORMAT_DOC_LAYOUT,
+            "the selected documentation layout cannot preserve this syntax",
+        )
     })
 }
 
@@ -348,7 +355,7 @@ fn rows(body: &str, indent: usize) -> String {
         .join(&alloc::format!("\n{}", " ".repeat(indent)))
 }
 
-fn apply(text: &str, mut edits: Vec<Edit>) -> Result<String, &'static str> {
+fn apply(text: &str, mut edits: Vec<Edit>) -> Layout<String> {
     // Longer edits lead their descendants; only preserved source can contain them.
     edits.sort_by_key(|(span, _, _)| {
         (
@@ -367,17 +374,18 @@ fn apply(text: &str, mut edits: Vec<Edit>) -> Result<String, &'static str> {
     )
 }
 
-fn apply_range(
-    text: &str,
-    range: Span,
-    edits: &[Edit],
-) -> Result<String, &'static str> {
+#[deny(clippy::wildcard_enum_match_arm)]
+fn apply_range(text: &str, range: Span, edits: &[Edit]) -> Layout<String> {
+    const OVERLAP: (&fipe_base::error::Entry, &str) = (
+        &cli::FORMAT_OVERLAP,
+        "documentation placement edits overlap",
+    );
     let mut output = String::new();
     let mut end = range.start;
     let mut index = 0;
     while let Some((span, replacement, sources)) = edits.get(index) {
         if span.start < end || span.start > span.end || span.end > range.end {
-            return Err("documentation placement edits overlap");
+            return Err(OVERLAP);
         }
         output.push_str(&text[end..span.start]);
         let next = index
@@ -402,7 +410,7 @@ fn apply_range(
             copied = offset + source.end - source.start;
         }
         if consumed != children.len() {
-            return Err("documentation placement edits overlap");
+            return Err(OVERLAP);
         }
         output.push_str(&replacement[copied..]);
         end = span.end;
