@@ -284,13 +284,14 @@ catalogue! {
          the same Fipe revision.";
 }
 
-/// Show one native diagnostic field on a line. Preserve printable
-/// punctuation in paths and external messages.
+/// Show controls and line separators as escapes in a native diagnostic
+/// field. Keep printable punctuation in paths and external messages.
 ///
 /// ```
 /// use fipe_base::error::nat::visible;
 /// let text = "Sam's \"file\"\\name\nnext\tline";
 /// assert_eq!(visible(text).to_string(), "Sam's \"file\"\\name\\nnext\\tline");
+/// assert_eq!(visible("é\u{2028}π").to_string(), r"é\u{2028}π");
 /// ```
 #[must_use]
 pub fn visible(text: &str) -> impl core::fmt::Display + '_ {
@@ -298,7 +299,7 @@ pub fn visible(text: &str) -> impl core::fmt::Display + '_ {
 
     core::fmt::from_fn(move |f| {
         for ch in text.chars() {
-            if ch.is_control() {
+            if super::needs_field_escape(ch) {
                 write!(f, "{}", ch.escape_default())?;
             } else {
                 f.write_char(ch)?;

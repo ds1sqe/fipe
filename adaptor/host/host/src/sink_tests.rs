@@ -66,6 +66,11 @@ fn a_refusal_uses_the_checked_name_for_lookup_and_shows_it_on_one_line() {
     );
     assert_eq!(
         located(&fault, &tables, &sources),
-        format!("{site}: error[RUN008] run.host: host: {detail}")
+        format!(
+            "{site}: error[RUN008] run.host: host: \
+             cannot read the input: first\\nsecond\tthird\\rlast"
+        )
     );
+    assert_eq!(fault.reason, Reason::Host(detail.into()));
+    assert_eq!(fault.reason.describe(&tables), format!("host: {detail}"));
 }

@@ -121,6 +121,45 @@ fn source_controls_are_visible_and_carets_follow_rendered_columns() {
 }
 
 #[test]
+fn source_separators_change_caret_padding_and_width_only_on_display() {
+    let source = "(\"π\u{2028}abc\", \u{2029}number)\n\n";
+    let text = written(test_feed(&mut Repl::new(), source.as_bytes()));
+    let before = r#"("π\u{2028}abc", \u{2029}"#;
+    let padding = " ".repeat(before.chars().count());
+    assert_eq!(
+        text,
+        format!(
+            "1:12: error[RES003] resolve.unknown-name: unknown name\n\
+             {before}number)\n{padding}^^^^^^\nfipe> "
+        )
+    );
+
+    let source = "n: Integer = fault \"π\u{2028}abc\u{2029}é\\tend\"\nn\n\n";
+    let text = written(test_feed(&mut Repl::new(), source.as_bytes()));
+    let detail = r"π\u{2028}abc\u{2029}é\tend";
+    let marked = format!("fault \"{detail}\"");
+    assert_eq!(
+        text,
+        format!(
+            "fault at 1:14: error[RUN009] run.message: {detail}\n\
+             n: Integer = {marked}\n             {}\nfipe> ",
+            "^".repeat(marked.chars().count())
+        )
+    );
+}
+
+#[test]
+fn values_and_type_queries_keep_the_separators_in_quoted_text() {
+    let source = "\"π\u{2028}a\u{2029}b\"";
+    let mut repl = Repl::new();
+    let text =
+        written(test_feed(&mut repl, format!("{source}\n\n").as_bytes()));
+    assert_eq!(text, format!("{source}\nfipe> "));
+    let query = written(test_feed(&mut repl, b":t\n"));
+    assert!(query.starts_with(&format!("{source}: String\n")), "{query}");
+}
+
+#[test]
 fn a_conversion_without_candidates_ends_its_message() {
     let text = written(test_feed(&mut Repl::new(), b":t to<F64> 3\n"));
     assert!(

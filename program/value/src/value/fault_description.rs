@@ -8,19 +8,31 @@ use alloc::{
     format,
     string::{String, ToString},
 };
+use fipe_base::error::needs_field_escape;
 
 impl Reason {
     /// The catalogue label and detail for a fault during execution.
+    /// Keep tabs, showing other controls and line separators as escapes.
+    /// Use [`Self::describe`] for the original detail.
     ///
     /// ```
     /// use fipe_value::value::Reason;
-    /// let reason = Reason::Message("host: no entry".into());
+    /// let reason = Reason::Message("host: no\nentry".into());
     /// assert_eq!(reason.labelled(&Default::default()),
-    ///     "error[RUN009] run.message: host: no entry");
+    ///     r"error[RUN009] run.message: host: no\nentry");
+    /// assert_eq!(reason.describe(&Default::default()), "host: no\nentry");
     /// ```
     #[must_use]
     pub fn labelled(&self, tables: &hir::Tables) -> String {
-        format!("{}: {}", self.entry().label(), self.describe(tables))
+        let mut line = format!("{}: ", self.entry().label());
+        for ch in self.describe(tables).chars() {
+            if ch != '\t' && needs_field_escape(ch) {
+                line.extend(ch.escape_default());
+            } else {
+                line.push(ch);
+            }
+        }
+        line
     }
 
     /// The reason in words, with what only the run's tables know: a
@@ -48,3 +60,7 @@ impl Reason {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "fault_description_tests.rs"]
+mod tests;

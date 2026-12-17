@@ -9,22 +9,24 @@ use alloc::{
     vec::Vec,
 };
 use core::fmt::Write as _;
-use fipe_base::error::{dcl, Entry, Kind};
+use fipe_base::error::{dcl, needs_field_escape, Entry, Kind};
 
-/// A name or location on one diagnostic line. Show control characters
-/// including newlines in the same spelling as the REPL.
+/// A name or location on one diagnostic line. Show controls and line
+/// separators as escapes, as in the REPL's diagnostic rows.
 ///
 /// ```
-/// assert_eq!(fipe_semantic::decl::visible("a\nb"), "a\\nb");
+/// use fipe_semantic::decl::visible;
+/// assert_eq!(visible("a\nb"), "a\\nb");
+/// assert_eq!(visible("a\u{2029}b"), r"a\u{2029}b");
 /// ```
 #[must_use]
 pub fn visible(name: &str) -> Cow<'_, str> {
-    if !name.chars().any(char::is_control) {
+    if !name.chars().any(needs_field_escape) {
         return Cow::Borrowed(name);
     }
     let mut line = String::new();
     for ch in name.chars() {
-        if ch.is_control() {
+        if needs_field_escape(ch) {
             line.extend(ch.escape_default());
         } else {
             line.push(ch);

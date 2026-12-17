@@ -4,6 +4,7 @@
 
 pub mod codec;
 
+use fipe_base::error::needs_field_escape;
 use std::{ffi::OsStr, fmt};
 
 /// Display one build argument on one line.
@@ -34,9 +35,7 @@ pub fn display_argument(arg: &OsStr) -> impl fmt::Display + '_ {
         }
         for chunk in bytes.utf8_chunks() {
             for ch in chunk.valid().chars() {
-                if ch.is_control()
-                    || matches!(ch, '\\' | '\'' | '\u{2028}' | '\u{2029}')
-                {
+                if needs_field_escape(ch) || matches!(ch, '\\' | '\'') {
                     write!(f, "{}", ch.escape_default())?;
                 } else {
                     f.write_char(ch)?;

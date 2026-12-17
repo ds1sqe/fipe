@@ -2,6 +2,25 @@ use crate::decl::Declarations;
 use fipe_base::error::{dcl, lex, syn};
 
 #[test]
+fn declaration_names_keep_each_error_on_its_own_line() {
+    let plain = "Sam's \"π\"\\name";
+    assert!(matches!(
+        super::visible(plain),
+        alloc::borrow::Cow::Borrowed(_)
+    ));
+    let name = "Sam's \"π\"\\name\u{2028}a\u{2029}b";
+    let source = "1\n2";
+    let errors = Declarations::new().module("fs", source).unwrap_err();
+    let lines = super::diagnostics(name, source, &errors);
+    let shown = r#"Sam's "π"\name\u{2028}a\u{2029}b"#;
+    let message = "error[DCL006] decl.not-declaration: not a declaration or `name = value`";
+    assert_eq!(
+        lines,
+        alloc::format!("{shown}:1:1: {message}\n{shown}:2:1: {message}")
+    );
+}
+
+#[test]
 fn declaration_causes_select_their_entries() {
     let mut declarations = Declarations::new();
     declarations.module("a", "pub b: Integer").unwrap();

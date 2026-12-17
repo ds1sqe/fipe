@@ -3,6 +3,24 @@ use alloc::{collections::BTreeSet, format, string::String};
 use core::fmt::Write;
 
 #[test]
+fn diagnostic_fields_show_controls_and_line_separators() {
+    for ch in ('\0'..='\u{1f}').chain('\u{7f}'..='\u{9f}') {
+        assert!(super::needs_field_escape(ch));
+    }
+    for ch in ['\u{2028}', '\u{2029}'] {
+        assert!(super::needs_field_escape(ch));
+    }
+    for ch in "Sam's \"π\"\\name".chars() {
+        assert!(!super::needs_field_escape(ch));
+    }
+    let detail = "Sam's \"π\"\\name\r\n\t\u{b}\u{c}\u{85}\u{2028}é\u{2029}";
+    assert_eq!(
+        format!("{}", super::nat::visible(detail)),
+        r#"Sam's "π"\name\r\n\t\u{b}\u{c}\u{85}\u{2028}é\u{2029}"#
+    );
+}
+
+#[test]
 fn kinds_have_stable_lowercase_names() {
     for (kind, name) in [
         (Kind::Usage, "usage"),

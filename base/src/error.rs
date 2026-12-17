@@ -56,6 +56,21 @@ impl Entry {
     }
 }
 
+/// Whether a character in one diagnostic field needs a visible escape.
+/// Unicode line and paragraph separators can end a line even though
+/// `char::is_control` excludes them.
+///
+/// ```
+/// use fipe_base::error::needs_field_escape;
+/// assert!(needs_field_escape('\n'));
+/// assert!(needs_field_escape('\u{2028}'));
+/// assert!(!needs_field_escape('é'));
+/// ```
+#[must_use]
+pub const fn needs_field_escape(ch: char) -> bool {
+    ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}')
+}
+
 /// Broad classification shared across diagnostic families.
 ///
 /// ```

@@ -27,10 +27,11 @@ to print the label and detail together. The build and reconstruction
 functions returning strings already include the labels.
 
 In `fipe-native` diagnostics, a backslash in an argument appears as
-`\\`. A line feed appears as `\n` and a tab as `\t`. For example,
-`a\n/math.fipe` has a line feed in the directory name, while
-`a\\n/math.fipe` has a backslash followed by `n`. Other controls and
-line separators use Unicode escapes such as `\u{85}` for U+0085.
+`\\`. A line feed appears as `\n`, a carriage return as `\r` and a tab
+as `\t`. For example, `a\n/math.fipe` has a line feed in the directory
+name, while `a\\n/math.fipe` has a backslash followed by `n`.
+Other controls and line separators use Unicode escapes such as
+`\u{85}` for U+0085.
 A byte outside UTF-8 appears as `\x` and two hex digits. In
 `'café "book"\xff'` the last byte is FF.
 The command puts single quotes around an empty argument or one with

@@ -367,6 +367,47 @@ fn repeated_module_stems_name_both_files_before_writing_output() {
     }
 }
 
+#[test]
+fn a_repeated_module_shows_separators_in_the_stem_and_both_paths() {
+    let dir = common::scratch("module-separators");
+    fs::write(dir.join("main.fipe"), "42").unwrap();
+    let file = "π\u{2028}x\u{2029}é.fipe";
+    let stem = r"π\u{2028}x\u{2029}é";
+    let build = || {
+        Command::new(env!("CARGO_BIN_EXE_fipe-native"))
+            .current_dir(&dir)
+            .args(["build", "main.fipe", "--object", "-o", "out.o"])
+            .arg("--module")
+            .arg(format!("left/{file}"))
+            .arg("--module")
+            .arg(format!("right/{file}"))
+            .output()
+            .unwrap()
+    };
+    let missing = build();
+    assert_eq!(missing.status.code(), Some(1));
+    assert!(String::from_utf8(missing.stderr)
+        .unwrap()
+        .starts_with(&format!(
+            "fipe-native: left/{stem}.fipe: error[HST001] host.read: "
+        )));
+    for side in ["left", "right"] {
+        fs::create_dir(dir.join(side)).unwrap();
+        fs::write(dir.join(side).join(file), "pub n = 7").unwrap();
+    }
+    let both = build();
+    assert_eq!(both.status.code(), Some(1));
+    assert!(both.stdout.is_empty());
+    assert_eq!(
+        String::from_utf8(both.stderr).unwrap(),
+        format!(
+            "fipe-native: error[NAT033] native.module-stem: module {stem} \
+             supplied by both left/{stem}.fipe and right/{stem}.fipe\n"
+        )
+    );
+    assert!(!dir.join("out.o").exists());
+}
+
 fn fault_position(main: &str, name: &str, host: bool, expected: &str) {
     let dir = common::scratch("fault-position");
     let module =

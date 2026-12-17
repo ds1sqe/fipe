@@ -193,11 +193,11 @@ pub fn located(
         .map_or(0, |i| i + 1);
     let end = text[start..].find('\n').map_or(text.len(), |i| start + i);
     let marked = text.get(at..span.end.clamp(at, end)).unwrap_or_default();
-    let width = visible(marked).chars().count().max(1);
-    let row = visible(&text[start..end]);
+    let width = decl::visible(marked).chars().count().max(1);
+    let row = decl::visible(&text[start..end]);
     let padding = text
         .get(start..at)
-        .map_or(0, |text| visible(text).chars().count());
+        .map_or(0, |text| decl::visible(text).chars().count());
     let prefix = decl::visible(prefix);
     let reason = decl::visible(reason);
     // Padding by repetition: a format width panics above 65535.
