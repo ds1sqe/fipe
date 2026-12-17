@@ -8,7 +8,7 @@
 use crate::{
     debuggee::{Debuggee, Phase, THREAD},
     lines::Files,
-    protocol::Outgoing,
+    protocol::{diagnostic, Outgoing},
     replay::Replay,
     run::Host,
 };
@@ -17,9 +17,12 @@ use fipe_admit::admit::{
     PrepareError, ProducerLimits, RunError,
 };
 use fipe_ast::ast;
-use fipe_base::{error::hst, token::Source};
+use fipe_base::{
+    error::{cli, hst, Entry},
+    token::Source,
+};
 use fipe_check::check;
-use fipe_host::{Environment, SourceProfile, TimeGroups};
+use fipe_host::{display_path, Environment, SourceProfile, TimeGroups};
 use fipe_host_runner::{Graph, PrepareProfile};
 use fipe_lex::lex::lex;
 use fipe_parse::parse::parse_partial;
@@ -30,6 +33,7 @@ use fipe_semantic::{
 };
 use serde_json::{json, Value};
 use std::{
+    collections::{btree_map, BTreeMap},
     fs,
     path::{Path, PathBuf},
 };
@@ -45,6 +49,10 @@ pub enum Control {
 #[derive(Debug, Default)]
 pub struct Session {
     debuggee: Option<Box<Debuggee>>,
+    /// References issued by stackTrace for this launch, by namespace.
+    sources: BTreeMap<usize, i32>,
+    /// A new launch must never reuse a reference from an earlier frame.
+    last_source: i32,
     /// Whether `launch` asked to stop at the first stop.
     entry: bool,
     /// Whether the client counts lines, and columns, from zero
@@ -60,18 +68,36 @@ impl Session {
     /// Handle one request, queueing its response and any events. A
     /// request that resumes the program leaves it running: the loop
     /// calls [`Session::advance`] until it stops.
+    ///
+    /// ```
+    /// use fipe_dap::session::Session;
+    /// use serde_json::json;
+    /// let mut session = Session::default();
+    /// session.handle(&json!({"seq": 9, "type": "request", "command": "stackTrace"}));
+    /// let response = &session.out.messages[0];
+    /// assert_eq!(response["request_seq"], 9);
+    /// assert_eq!(response["message"], "error[CLI091] cli.dap.launch: no program is launched");
+    /// ```
     pub fn handle(&mut self, request: &Value) -> Control {
         if !request.is_object() || request["type"] != "request" {
-            self.malformed("a message the adapter reads is a request object");
+            self.malformed(&diagnostic(
+                &cli::DAP_REQUEST,
+                "a message the adapter reads is a request object",
+            ));
             return Control::Continue;
         }
         let Some(command) = request["command"].as_str() else {
             self.out.respond(
                 request,
-                Err(String::from("a request needs a command")),
+                Err(diagnostic(&cli::DAP_COMMAND, "a request needs a command")),
             );
             return Control::Continue;
         };
+        self.request(request, command)
+    }
+
+    /// Dispatch a request with a command and answer under its original id.
+    fn request(&mut self, request: &Value, command: &str) -> Control {
         let arguments = &self.incoming(command, &request["arguments"]);
         let result = match command {
             "initialize" => {
@@ -89,6 +115,7 @@ impl Session {
             "launch" => match launch(arguments) {
                 Ok(debuggee) => {
                     self.debuggee = Some(Box::new(debuggee));
+                    self.sources.clear();
                     self.entry =
                         arguments["stopOnEntry"].as_bool() == Some(true);
                     self.out.respond(request, Ok(Value::Null));
@@ -135,11 +162,17 @@ impl Session {
                     debuggee.pause();
                     Ok(Value::Null)
                 } else {
-                    Err(String::from("the program is not running"))
+                    Err(diagnostic(
+                        &cli::DAP_NOT_RUNNING,
+                        "the program is not running",
+                    ))
                 }
             }),
-            "stackTrace" | "scopes" | "variables" | "evaluate"
-            | "exceptionInfo" => self.inspect(command, arguments),
+            "stackTrace" => self.stack_trace(),
+            "source" => self.source(arguments),
+            "scopes" | "variables" | "evaluate" | "exceptionInfo" => {
+                self.inspect(command, arguments)
+            }
             "terminate" => match self.debuggee.as_mut() {
                 // The run ends; the session stays for `disconnect`.
                 Some(debuggee) => {
@@ -147,14 +180,18 @@ impl Session {
                     debuggee.terminate(&mut self.out);
                     return Control::Continue;
                 }
-                None => Err(String::from("no program is launched")),
+                None => Err(no_program()),
             },
             "disconnect" => {
                 self.out.respond(request, Ok(Value::Null));
                 self.debuggee = None;
+                self.sources.clear();
                 return Control::Exit;
             }
-            _ => Err(format!("unsupported: {command}")),
+            _ => Err(diagnostic(
+                &cli::DAP_UNSUPPORTED,
+                format_args!("unsupported: {command}"),
+            )),
         };
         let result = result.map(|mut body| {
             self.outgoing(command, &mut body);
@@ -201,69 +238,121 @@ impl Session {
         }
     }
 
-    /// Answer a request that reads the stopped run: `stackTrace`,
-    /// `scopes`, `variables`, `evaluate` or `exceptionInfo`.
+    fn stack_trace(&mut self) -> Result<Value, String> {
+        let debuggee = self.debuggee.as_ref().ok_or_else(no_program)?;
+        let mut frames = Vec::new();
+        for (namespace, mut frame) in debuggee.stack_sites() {
+            if debuggee.recorded(namespace).is_some() {
+                let reference = match self.sources.entry(namespace) {
+                    btree_map::Entry::Occupied(entry) => *entry.get(),
+                    btree_map::Entry::Vacant(entry) => {
+                        let Some(id) = self.last_source.checked_add(1) else {
+                            return Err(diagnostic(
+                                &cli::DAP_SOURCE_LIMIT,
+                                "no source references remain in this session",
+                            ));
+                        };
+                        self.last_source = id;
+                        *entry.insert(self.last_source)
+                    }
+                };
+                frame["source"]["sourceReference"] = json!(reference);
+            }
+            frames.push(frame);
+        }
+        Ok(json!({ "totalFrames": frames.len(), "stackFrames": frames }))
+    }
+
+    fn source(&self, arguments: &Value) -> Result<Value, String> {
+        let debuggee = self.debuggee.as_ref().ok_or_else(no_program)?;
+        let reference = &arguments["sourceReference"];
+        let text = self
+            .sources
+            .iter()
+            .find(|(_, id)| Some(i64::from(**id)) == reference.as_i64())
+            .and_then(|(&namespace, _)| debuggee.recorded(namespace))
+            .ok_or_else(|| {
+                diagnostic(
+                    &cli::DAP_SOURCE,
+                    format_args!("no text for sourceReference {reference}"),
+                )
+            })?;
+        Ok(json!({ "content": text }))
+    }
+
+    /// Answer a request for `scopes`, `variables`, `evaluate` or `exceptionInfo`.
     fn inspect(
         &mut self,
         command: &str,
         arguments: &Value,
     ) -> Result<Value, String> {
         match command {
-            "stackTrace" => self.with(|debuggee| {
-                let frames = debuggee.stack();
-                Ok(json!({ "totalFrames": frames.len(), "stackFrames": frames }))
-            }),
-            "scopes" => frame(arguments).map_or_else(
-                || Err(String::from("scopes needs a frameId")),
-                |frame| {
-                    self.with(|debuggee| {
-                        debuggee.frame(frame)?;
-                        Ok(json!({ "scopes": debuggee.scopes(frame) }))
-                    })
-                },
-            ),
-            "variables" => {
-                let reference = arguments["variablesReference"].as_u64().unwrap_or(0);
+            "scopes" => {
+                let frame = frame(arguments).ok_or_else(|| {
+                    diagnostic(&cli::DAP_FRAME_ID, "scopes needs a frameId")
+                })?;
                 self.with(|debuggee| {
-                    debuggee
-                        .variables(reference)
-                        .ok_or_else(|| format!("no variables behind {reference}"))
+                    debuggee.frame(frame)?;
+                    Ok(json!({ "scopes": debuggee.scopes(frame) }))
+                })
+            }
+            "variables" => {
+                let reference =
+                    arguments["variablesReference"].as_u64().unwrap_or(0);
+                self.with(|debuggee| {
+                    debuggee.variables(reference).ok_or_else(|| {
+                        diagnostic(
+                            &cli::DAP_VARIABLES,
+                            format_args!("no variables behind {reference}"),
+                        )
+                    })
                 })
             }
             "evaluate" => {
-                let expression = arguments["expression"].as_str().unwrap_or_default().to_string();
+                let expression =
+                    arguments["expression"].as_str().unwrap_or_default();
                 let frame = if arguments["frameId"].is_null() {
-                    Some(0)
+                    0
                 } else {
-                    frame(arguments)
+                    frame(arguments).ok_or_else(|| {
+                        diagnostic(&cli::DAP_FRAME_ID, "frameId is not a frame")
+                    })?
                 };
-                frame.map_or_else(
-                    || Err(String::from("frameId is not a frame")),
-                    |frame| {
-                        self.with(|debuggee| {
-                            debuggee.frame(frame)?;
-                            debuggee.evaluate(&expression, frame)
-                        })
-                    },
-                )
+                self.with(|debuggee| {
+                    debuggee.frame(frame)?;
+                    debuggee.evaluate(expression, frame)
+                })
             }
             "exceptionInfo" => self.with(|debuggee| {
-                debuggee
-                    .exception()
-                    .ok_or_else(|| String::from("the program did not stop on a Fault"))
+                debuggee.exception().ok_or_else(|| {
+                    diagnostic(
+                        &cli::DAP_NO_FAULT,
+                        "the program did not stop on a Fault",
+                    )
+                })
             }),
             _ => unreachable!("not an inspection: {command}"),
         }
     }
 
-    /// Tell the client a frame on the input could not be read; the
-    /// session goes on.
+    /// Report a frame the adapter could not read and continue the session.
+    ///
+    /// ```
+    /// use fipe_dap::session::Session;
+    /// use fipe_dap::protocol::{read_with_entry, Incoming};
+    /// let mut session = Session::default();
+    /// let mut input = &b"X: 0\n\n"[..];
+    /// if let Some(Incoming::Malformed(why)) = read_with_entry(&mut input).unwrap() {
+    ///     session.malformed(&why);
+    /// }
+    /// assert_eq!(session.out.messages[0]["body"]["category"], "important");
+    /// ```
     pub fn malformed(&mut self, why: &str) {
         self.out.event(
             "output",
             json!({
                 "category": "important",
-                "output": format!("ignored a malformed message: {why}\n"),
+                "output": format!("ignored a malformed message: {}\n", decl::visible(why)),
             }),
         );
     }
@@ -276,7 +365,9 @@ impl Session {
         if lines || columns {
             match command {
                 "setBreakpoints" => {
-                    if let Some(all) = arguments["breakpoints"].as_array_mut() {
+                    if let Some(Value::Array(all)) =
+                        arguments.get_mut("breakpoints")
+                    {
                         for breakpoint in all {
                             shift(breakpoint, lines, columns, 1);
                         }
@@ -359,11 +450,14 @@ impl Session {
         &mut self,
         act: impl FnOnce(&mut Debuggee) -> Result<Value, String>,
     ) -> Result<Value, String> {
-        self.debuggee.as_mut().map_or_else(
-            || Err(String::from("no program is launched")),
-            |debuggee| act(debuggee),
-        )
+        self.debuggee
+            .as_mut()
+            .map_or_else(|| Err(no_program()), |debuggee| act(debuggee))
     }
+}
+
+fn no_program() -> String {
+    diagnostic(&cli::DAP_LAUNCH, "no program is launched")
 }
 
 /// Move the line fields (`line`, `endLine`) and column fields
@@ -380,7 +474,8 @@ fn shift(value: &mut Value, lines: bool, columns: bool, by: i64) {
             continue;
         }
         if let Some(number) = value[key].as_i64() {
-            value[key] = json!((number + by).max(0));
+            // Keep zero for a client position that cannot be shifted.
+            value[key] = json!(number.checked_add(by).unwrap_or(0).max(0));
         }
     }
 }
@@ -396,6 +491,10 @@ fn number(value: &Value) -> usize {
     value
         .as_u64()
         .map_or(0, |number| usize::try_from(number).unwrap_or(0))
+}
+
+fn launch_error(entry: &Entry, detail: impl std::fmt::Display) -> String {
+    format!("launch: {}", diagnostic(entry, detail))
 }
 
 /// Check the program `launch` names and admit and begin its run on the
@@ -418,8 +517,11 @@ fn launch(arguments: &Value) -> Result<Debuggee, String> {
         | Value::String(_)
         | Value::Array(_)
         | Value::Object(_)) => Some(budget.as_u64().ok_or_else(|| {
-            format!(
-                "launch: the budget is a natural number of units, not {budget}"
+            launch_error(
+                &cli::DAP_BUDGET,
+                format_args!(
+                    "the budget is a natural number of units, not {budget}"
+                ),
             )
         })?),
     };
@@ -433,20 +535,24 @@ fn launch(arguments: &Value) -> Result<Debuggee, String> {
         | Value::String(_)
         | Value::Array(_)
         | Value::Object(_)) => {
-            return Err(format!(
-                "launch: hostProfile is legacy, standard or none, not {other}"
+            return Err(launch_error(
+                &cli::DAP_SOURCES,
+                format_args!(
+                    "hostProfile is legacy, standard or none, not {other}"
+                ),
             ))
         }
     };
     if !arguments["hostProfile"].is_null() && !arguments["host"].is_null() {
-        return Err(String::from(
-            "launch: host and hostProfile are not accepted together",
+        return Err(launch_error(
+            &cli::DAP_HOST_SOURCES,
+            "host and hostProfile are not accepted together",
         ));
     }
     let path = arguments["program"]
         .as_str()
         .map(PathBuf::from)
-        .ok_or("launch: no program")?;
+        .ok_or_else(|| launch_error(&cli::DAP_PROGRAM, "no program"))?;
     let (report, files, declarations) = if profile == SourceProfile::Legacy {
         check_legacy(arguments, &path)?
     } else {
@@ -455,7 +561,7 @@ fn launch(arguments: &Value) -> Result<Debuggee, String> {
     let report = report.map_err(|error| {
         format!(
             "{} is refused by the checker: {}",
-            path.display(),
+            display_path(&path),
             error.diagnostic()
         )
     })?;
@@ -463,17 +569,21 @@ fn launch(arguments: &Value) -> Result<Debuggee, String> {
     if let Some(first) = errors.first() {
         return Err(format!(
             "{} does not check: {} diagnostic{}, the first {}",
-            path.display(),
+            display_path(&path),
             errors.len(),
             if errors.len() == 1 { "" } else { "s" },
             describe(first, &files)
         ));
     }
-    let code = report
-        .into_executable()
-        .ok_or("launch: a report without diagnostics has no executable")?;
+    let code = report.into_executable().ok_or_else(|| {
+        launch_error(
+            &cli::DAP_DEFECT,
+            "a report without diagnostics has no executable",
+        )
+    })?;
     let (host, input) = if let Some(trace) = arguments["trace"].as_str() {
-        let replay = Replay::parse(&read(Path::new(trace))?)?;
+        let replay =
+            Replay::parse(&read(Path::new(trace), &cli::DAP_TRACE_READ)?)?;
         (
             Host::Replay(replay, checked_declarations(&declarations)?),
             None,
@@ -506,7 +616,7 @@ type Checked = (Result<CheckedReport, PrepareError>, Files, Declarations);
 /// Check `path` under Legacy: the std host's declarations or `host`'s,
 /// and the file modules it uses beside it.
 fn check_legacy(arguments: &Value, path: &Path) -> Result<Checked, String> {
-    let text = read(path)?;
+    let text = read(path, &hst::READ)?;
     let mut files = Files::default();
     files.push_origin(Origin::This, Some(path.to_path_buf()), text.clone());
     let mut declarations = Declarations::new();
@@ -550,9 +660,9 @@ fn check_legacy(arguments: &Value, path: &Path) -> Result<Checked, String> {
 fn check_in(path: &Path, profile: SourceProfile) -> Result<Checked, String> {
     let graph =
         Graph::read_in(path, profile).map_err(|error| error.to_string())?;
-    let prepared = profile
-        .prepared()
-        .ok_or("launch: a host profile without a library")?;
+    let prepared = profile.prepared().ok_or_else(|| {
+        launch_error(&cli::DAP_DEFECT, "a host profile without a library")
+    })?;
     let (entry, _) = graph.entry();
     let mut files = Files::default();
     files.push_origin(
@@ -629,39 +739,54 @@ fn live(
                 .iter()
                 .map(|item| {
                     item.as_str().map(String::from).ok_or_else(|| {
-                        format!("launch: {key} holds strings, not {item}")
+                        launch_error(
+                            &cli::DAP_ITEM,
+                            format_args!("{key} holds strings, not {item}"),
+                        )
                     })
                 })
                 .collect(),
             other @ (Value::Bool(_)
             | Value::Number(_)
             | Value::String(_)
-            | Value::Object(_)) => {
-                Err(format!("launch: {key} is a list, not {other}"))
-            }
+            | Value::Object(_)) => Err(launch_error(
+                &cli::DAP_LIST,
+                format_args!("{key} is a list, not {other}"),
+            )),
         }
     };
     let allow: Vec<PathBuf> = strings("allowWrite")?
         .into_iter()
         .map(PathBuf::from)
         .collect();
-    let refused = |what: &str| {
+    let refused = |entry: &Entry, what: &str| {
         let name = if profile == SourceProfile::Standard {
             "standard"
         } else {
             "none"
         };
-        Err(format!("launch: {what} with hostProfile {name}"))
+        Err(launch_error(
+            entry,
+            format_args!("{what} with hostProfile {name}"),
+        ))
     };
     let host = match profile {
         SourceProfile::Legacy => {
             let cwd = arguments["cwd"].as_str().unwrap_or(".");
             let policy = fipe_host::Policy::new(Path::new(cwd), &allow)
-                .map_err(|error| format!("launch: the write roots: {error}"))?;
+                .map_err(|error| {
+                    launch_error(
+                        &cli::DAP_WRITE_ROOTS,
+                        format_args!("the write roots: {error}"),
+                    )
+                })?;
             fipe_host::Host::new(policy).with_args(strings("args")?)
         }
-        _ if !allow.is_empty() => {
-            return refused("allowWrite is not accepted");
+        SourceProfile::Standard | SourceProfile::None if !allow.is_empty() => {
+            return refused(
+                &cli::DAP_ALLOW_WRITE,
+                "allowWrite is not accepted",
+            );
         }
         SourceProfile::Standard => {
             let mut environment = Environment::new()
@@ -679,7 +804,10 @@ fn live(
         }
         SourceProfile::None => {
             if !strings("args")?.is_empty() {
-                return refused("script arguments are not accepted");
+                return refused(
+                    &cli::DAP_ARGUMENTS,
+                    "script arguments are not accepted",
+                );
             }
             fipe_host::Host::new(fipe_host::Policy::none())
         }
@@ -691,7 +819,10 @@ fn live(
         | Value::Number(_)
         | Value::Array(_)
         | Value::Object(_)) => {
-            return Err(format!("launch: input is text, not {other}"))
+            return Err(launch_error(
+                &cli::DAP_INPUT,
+                format_args!("input is text, not {other}"),
+            ))
         }
     };
     Ok((host, input))
@@ -709,7 +840,7 @@ fn not_admitted(path: &Path, error: &RunError) -> String {
     // Core's locator does not prove which source file contains the span.
     format!(
         "the run is not admitted for {}: {}",
-        path.display(),
+        display_path(path),
         error.diagnostic()
     )
 }
@@ -718,6 +849,7 @@ fn not_admitted(path: &Path, error: &RunError) -> String {
 /// for what it is.
 fn describe(error: &check::Error, files: &Files) -> String {
     let (origin, span, message) = error.diagnostic();
+    let message = decl::visible(&message);
     let Some((name, text)) = files.source(&origin) else {
         return format!("diagnostic source unavailable: {message}");
     };
@@ -725,13 +857,18 @@ fn describe(error: &check::Error, files: &Files) -> String {
     if origin == Origin::This {
         format!("at {line}:{column}: {message}")
     } else {
-        format!("in {name} at {line}:{column}: {message}")
+        format!("in {} at {line}:{column}: {message}", decl::visible(name))
     }
 }
 
-fn read(path: &Path) -> Result<String, String> {
-    fs::read_to_string(path)
-        .map_err(|error| format!("{}: {error}", path.display()))
+fn read(path: &Path, entry: &Entry) -> Result<String, String> {
+    fs::read_to_string(path).map_err(|error| {
+        format!(
+            "{}: {}",
+            display_path(path),
+            diagnostic(entry, format_args!("cannot read: {error}"))
+        )
+    })
 }
 
 fn declaration_errors(errors: &[decl::Error], text: &str) -> String {
@@ -755,8 +892,13 @@ fn load_host(
 ) -> Result<(), String> {
     let commands = dir.join("commands.fipe");
     let mut modules = Vec::new();
-    let entries = fs::read_dir(dir)
-        .map_err(|error| format!("{}: {error}", dir.display()))?;
+    let entries = fs::read_dir(dir).map_err(|error| {
+        format!(
+            "{}: {}",
+            display_path(dir),
+            diagnostic(&cli::DAP_HOST_DIRECTORY, error)
+        )
+    })?;
     for entry in entries.flatten() {
         let path = entry.path();
         if path.extension().is_some_and(|ext| ext == "fipe") && path != commands
@@ -772,7 +914,7 @@ fn load_host(
                     hst::HOST_MAIN.label()
                 ));
             }
-            let text = read(&path)?;
+            let text = read(&path, &cli::DAP_HOST_READ)?;
             modules.push((stem, path, text));
         }
     }
@@ -789,7 +931,7 @@ fn load_host(
         files.push_origin(Origin::Host(stem), Some(path.clone()), text);
     }
     if commands.exists() {
-        let text = read(&commands)?;
+        let text = read(&commands, &cli::DAP_HOST_READ)?;
         declarations.commands(&text).map_err(|errors| {
             format!("host commands: {}", declaration_errors(&errors, &text))
         })?;
@@ -827,7 +969,7 @@ fn load_uses(
         if modules.iter().any(|(loaded, _)| loaded == &stem) {
             continue;
         }
-        let text = read(&path)?;
+        let text = read(&path, &hst::READ)?;
         let file = parse_partial(lex(&text));
         modules.push((stem.clone(), text.clone()));
         files.push_origin(Origin::File(stem.clone()), Some(path.clone()), text);

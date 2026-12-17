@@ -217,9 +217,9 @@ fn header_limits_end_the_real_adapter_before_later_requests() {
         assert_eq!(
             error,
             if case == 0 {
-                "fipe-dap: header line exceeds 8192 bytes\n"
+                "fipe-dap: error[CLI081] cli.dap.header-line: header line exceeds 8192 bytes\n"
             } else {
-                "fipe-dap: headers exceed 32768 bytes\n"
+                "fipe-dap: error[CLI082] cli.dap.headers: headers exceed 32768 bytes\n"
             }
         );
         assert!(output.is_empty(), "later initialize must not execute");
@@ -233,4 +233,52 @@ fn a_closed_output_pipe_is_a_failed_adapter() {
     assert_eq!(status.code(), Some(1));
     assert!(output.is_empty());
     assert!(error.starts_with("fipe-dap: "), "{error}");
+}
+
+#[cfg(unix)]
+#[test]
+fn unexpected_arguments_keep_distinct_os_spellings() {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+    let help = discovery(&["--help"], false).stdout;
+    for (bytes, shown) in [
+        (&b"a\nb"[..], r"a\nb"),
+        (br"a\nb", r"a\\nb"),
+        (b"a\xffb", r"a\xffb"),
+        (br"a\xffb", r"a\\xffb"),
+        ("café π".as_bytes(), "café π"),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_fipe-dap"))
+            .arg("--help")
+            .arg(OsStr::from_bytes(bytes))
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stdout.is_empty());
+        let message = format!("fipe-dap: error[CLI078] cli.dap.argument: unexpected argument '{shown}'\n");
+        assert_eq!(
+            output.stderr,
+            [help.as_slice(), message.as_bytes()].concat()
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_closed_command_reader_keeps_the_print_status_and_reports_stdout() {
+    for option in ["-h", "--help", "--version"] {
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        let output = Command::new(env!("CARGO_BIN_EXE_fipe-dap"))
+            .arg(option)
+            .stdout(writer)
+            .output()
+            .unwrap();
+        assert!(
+            matches!(output.status.code(), Some(101 | 134)),
+            "{output:?}"
+        );
+        let line = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(line.lines().count(), 1);
+        assert!(line.starts_with("fipe-dap: error[CLI026] cli.stdout: cannot write standard output: "));
+    }
 }

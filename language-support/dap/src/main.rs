@@ -3,12 +3,17 @@
 //! A running program advances in slices, so a `pause` that arrives
 //! meanwhile is seen between them; while its host call is parked (a
 //! sleep), the loop waits for a request until the call may be ready.
+#![deny(clippy::wildcard_enum_match_arm)]
+use fipe_base::error::{cli, Entry};
 use fipe_dap::{
     protocol::{self, Incoming},
     session::{Control, Session},
 };
+use fipe_host::display_path;
+use fipe_semantic::decl::visible;
 use std::{
-    io::{self, BufReader},
+    io::{self, BufReader, Write},
+    path::Path,
     process::ExitCode,
     sync::mpsc::{self, RecvTimeoutError, TryRecvError},
     thread,
@@ -19,30 +24,76 @@ const SLICE: usize = 10_000;
 
 const USAGE:&str="usage: fipe-dap\n       fipe-dap --version\n       fipe-dap --help\nDebug Adapter Protocol over stdio; configure launches through protocol requests.\n";
 
-fn main() -> ExitCode {
-    let args: Vec<_> = std::env::args_os().skip(1).collect();
-    if args.len() == 1 && args[0] == "--version" {
-        println!("fipe-dap {}", env!("CARGO_PKG_VERSION"));
-        return ExitCode::SUCCESS;
-    }
-    if args.len() == 1 && (args[0] == "--help" || args[0] == "-h") {
-        print!("{USAGE}");
-        return ExitCode::SUCCESS;
-    }
-    if !args.is_empty() {
-        eprint!("{USAGE}");
-        return ExitCode::FAILURE;
-    }
-    match serve() {
+// Keep the shell status of a failed command print, including the
+// former signal 6 status of Unix release builds.
+const PRINT_STATUS: u8 = if cfg!(all(unix, panic = "abort")) {
+    134
+} else {
+    101
+};
+
+fn command_output(text: &str) -> ExitCode {
+    match io::stdout().write_all(text.as_bytes()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("fipe-dap: {error}");
-            ExitCode::FAILURE
+            let _ = writeln!(
+                io::stderr(),
+                "fipe-dap: {}: cannot write standard output: {}",
+                cli::STDOUT.label(),
+                visible(&error.to_string())
+            );
+            ExitCode::from(PRINT_STATUS)
         }
     }
 }
 
-fn serve() -> io::Result<()> {
+fn error_status(result: io::Result<()>) -> ExitCode {
+    result.map_or_else(|_| ExitCode::from(PRINT_STATUS), |()| ExitCode::FAILURE)
+}
+
+fn main() -> ExitCode {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.len() == 1 && args[0] == "--version" {
+        return command_output(concat!(
+            "fipe-dap ",
+            env!("CARGO_PKG_VERSION"),
+            "\n"
+        ));
+    }
+    if args.len() == 1 && (args[0] == "--help" || args[0] == "-h") {
+        return command_output(USAGE);
+    }
+    if let Some(first) = args.first() {
+        let argument =
+            if first == "--version" || first == "--help" || first == "-h" {
+                &args[1]
+            } else {
+                first
+            };
+        let mut stderr = io::stderr().lock();
+        return error_status(stderr.write_all(USAGE.as_bytes()).and_then(
+            |()| {
+                writeln!(
+                    stderr,
+                    "fipe-dap: {}: unexpected argument '{}'",
+                    cli::DAP_ARGUMENT.label(),
+                    display_path(Path::new(argument))
+                )
+            },
+        ));
+    }
+    match serve() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err((entry, error)) => error_status(writeln!(
+            io::stderr(),
+            "fipe-dap: {}: {}",
+            entry.label(),
+            visible(&error.to_string())
+        )),
+    }
+}
+
+fn serve() -> Result<(), (&'static Entry, io::Error)> {
     let (requests, received) = mpsc::channel();
     thread::spawn(move || {
         let mut input = BufReader::new(io::stdin());
@@ -50,7 +101,7 @@ fn serve() -> io::Result<()> {
         // and the input goes on; only the end of the input or a failed
         // read ends the reader.
         loop {
-            let incoming = match protocol::read(&mut input) {
+            let incoming = match protocol::read_with_entry(&mut input) {
                 Ok(Some(incoming)) => Ok(incoming),
                 Ok(None) => break,
                 Err(error) => {
@@ -96,7 +147,8 @@ fn serve() -> io::Result<()> {
             session.advance(SLICE);
         }
         for message in session.out.take() {
-            protocol::write(&mut output, &message)?;
+            protocol::write(&mut output, &message)
+                .map_err(|error| (&cli::DAP_WRITE, error))?;
         }
         if control == Control::Exit {
             return Ok(());

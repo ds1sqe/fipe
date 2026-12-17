@@ -13,8 +13,10 @@ fn recorded_legacy(dir: &str) -> Vec<(String, Vec<Value>)> {
         &std::fs::read_to_string(path).unwrap(),
         root().to_str().unwrap(),
     );
-    let encoded = serde_json::to_string(dir).unwrap();
-    let text = text.replace("${DIR}", &encoded[1..encoded.len() - 1]);
+    let path = PathBuf::from(dir).join("env.fipe");
+    let encoded =
+        serde_json::to_string(&fipe_host::display_path(&path)).unwrap();
+    let text = text.replace("${DIR}/env.fipe", &encoded[1..encoded.len() - 1]);
     let mut sessions: Vec<(String, Vec<Value>)> = Vec::new();
     for line in text.lines() {
         if let Some(name) = line.strip_prefix("## ") {
@@ -146,16 +148,16 @@ fn profile_launch_arguments_are_refused_before_any_effect() {
         (
             json!({ "program": program, "hostProfile": "standard",
                     "host": root.join("tests/fixtures/host") }),
-            "launch: host and hostProfile are not accepted together",
+            "launch: error[CLI107] cli.dap.host-sources: host and hostProfile are not accepted together",
         ),
         (
             json!({ "program": program, "hostProfile": "standard",
                     "allowWrite": [dir] }),
-            "launch: allowWrite is not accepted with hostProfile standard",
+            "launch: error[CLI112] cli.dap.allow-write: allowWrite is not accepted with hostProfile standard",
         ),
         (
             json!({ "program": program, "hostProfile": "native" }),
-            "launch: hostProfile is legacy, standard or none, not \"native\"",
+            "launch: error[CLI106] cli.dap.sources: hostProfile is legacy, standard or none, not \"native\"",
         ),
     ] {
         let (response, events) = refused_launch(arguments);
@@ -170,7 +172,7 @@ fn profile_launch_arguments_are_refused_before_any_effect() {
     );
     assert_eq!(
         response["message"],
-        "launch: script arguments are not accepted with hostProfile none"
+        "launch: error[CLI113] cli.dap.arguments: script arguments are not accepted with hostProfile none"
     );
 }
 
@@ -187,7 +189,7 @@ fn each_profile_labels_the_first_check_error() {
             format!(
                 "{} does not check: 2 diagnostics, the first at 1:1: \
                  error[RES003] resolve.unknown-name: unknown name",
-                program.display()
+                fipe_host::display_path(&program)
             ),
             "{profile}"
         );
@@ -327,7 +329,7 @@ fn a_host_declaration_index_follows_the_sorted_modules() {
         refused_launch(json!({"program": program, "host": host}));
     assert_eq!(response["message"], format!(
         "{} is refused by the checker: error[ADM028] admission.invalid-declaration: \
-         invalid declaration contract reported at module index 4, bytes 9..15", program.display()));
+         invalid declaration contract reported at module index 4, bytes 9..15", fipe_host::display_path(&program)));
     assert!(events.is_empty());
 }
 

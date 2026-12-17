@@ -90,7 +90,7 @@ fn a_run_the_gate_refuses_fails_its_launch_why_before_any_effect() {
             "the run is not admitted for {}: error[ADM019] \
              admission.incomplete: admission cannot follow every call \
              this code may make",
-            program.display()
+            fipe_host::display_path(&program)
         )
     );
     assert!(events.is_empty(), "{events:?}");
@@ -131,7 +131,7 @@ pub n: Integer -> Integer = k => (len (show (B 1))) + k
             "the run is not admitted for {}: error[ADM019] \
              admission.incomplete: admission cannot follow every call \
              this code may make",
-            program.display()
+            fipe_host::display_path(&program)
         )
     );
     assert!(events.is_empty(), "{events:?}");
@@ -175,7 +175,7 @@ pub n: Integer -> Integer = k => (len (show (B 1))) + k
             "the run is not admitted for {}: error[ADM019] \
              admission.incomplete: admission cannot follow every call \
              this code may make",
-            program.display()
+            fipe_host::display_path(&program)
         )
     );
     assert!(events.is_empty(), "{events:?}");
@@ -202,7 +202,7 @@ fn a_live_run_binds_only_what_the_std_host_implements() {
             "the run is not admitted for {}: error[ADM014] \
              admission.missing-member: the host does not implement \
              required member 121",
-            program.display()
+            fipe_host::display_path(&program)
         )
     );
     assert!(sent.is_empty(), "{sent:?}");
@@ -234,7 +234,7 @@ fn a_live_run_binds_only_what_the_std_host_implements() {
             "the run is not admitted for {}: error[ADM015] \
              admission.incompatible-interface: no single host declaration \
              of required member 121 fits",
-            program.display()
+            fipe_host::display_path(&program)
         )
     );
     assert!(sent.is_empty(), "{sent:?}");
@@ -304,5 +304,77 @@ fn a_budget_that_is_not_a_natural_number_fails_the_launch() {
                 .contains("natural number"),
             "{response}"
         );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn launch_lines_show_control_characters_without_changing_the_file() {
+    let dir = scratch("launch-lines");
+    let program = dir.join("café\nπ.fipe");
+    let literal = dir.join(r"café\nπ.fipe");
+    std::fs::write(&literal, "42\n").unwrap();
+    std::fs::write(
+        &program,
+        "x: Integer = Compile (fault \"left\\nright\")\nx\n",
+    )
+    .unwrap();
+    let (response, events) = refused_launch(json!({"program":program}));
+    assert_eq!(response["message"],format!(
+        "{} does not check: 1 diagnostic, the first at 1:14: error[CHK009] check.message: the value demanded at compile time Faults: left\\nright",
+        fipe_host::display_path(&program)
+    ));
+    assert!(events.is_empty());
+    assert_eq!(
+        outputs(&launch(json!({"program":literal})), "stdout"),
+        ["42\n"]
+    );
+
+    let file = dir.join("café\nπ/child.fipe");
+    std::fs::create_dir(file.parent().unwrap()).unwrap();
+    std::fs::write(&program, "use self.child\nchild.next 1\n").unwrap();
+    std::fs::write(
+        &file,
+        "\n\npub next: Integer -> Integer = n => (n).div 0\n",
+    )
+    .unwrap();
+    let sent = drive(&[
+        json!({"seq":1,"type":"request","command":"launch","arguments":{"program":program}}),
+        json!({"seq":2,"type":"request","command":"configurationDone"}),
+        json!({"seq":3,"type":"request","command":"stackTrace"}),
+    ]);
+    let stopped = sent.iter().find(|m| m["event"] == "stopped").unwrap();
+    assert_eq!(
+        stopped["body"]["description"],
+        r"fault in café\nπ.child at 3:37: error[RUN002] run.divide-by-zero: division by zero"
+    );
+    let source = &sent.last().unwrap()["body"]["stackFrames"][0]["source"];
+    assert_eq!(source, &json!({"name":"café\nπ.child","path":file}));
+}
+
+#[test]
+fn a_fault_keeps_its_short_text_and_the_programs_own_newlines() {
+    let program = scratch("fault-text").join("message.fipe");
+    for mark in ["\n", "\u{2028}", "\u{2029}"] {
+        let spelling = if mark == "\n" { r"\n" } else { mark };
+        std::fs::write(&program,format!("\"from\\nprogram\"\nx: Integer = fault \"left{spelling}right\"\nx\n")).unwrap();
+        let sent = drive(&[
+            json!({"seq":1,"type":"request","command":"launch","arguments":{"program":program}}),
+            json!({"seq":2,"type":"request","command":"configurationDone"}),
+            json!({"seq":3,"type":"request","command":"exceptionInfo"}),
+        ]);
+        let text = format!("left{mark}right");
+        let line = format!(
+            "fault in main at 2:14: error[RUN009] run.message: {}",
+            fipe_semantic::decl::visible(&text)
+        );
+        let stopped =
+            &sent.iter().find(|m| m["event"] == "stopped").unwrap()["body"];
+        assert_eq!(stopped["description"], line);
+        assert_eq!(stopped["text"], text);
+        let info = &sent.last().unwrap()["body"];
+        assert_eq!(info["description"], line);
+        assert_eq!(info["details"]["message"], text);
+        assert_eq!(outputs(&sent, "stdout"), ["from\nprogram\n"]);
     }
 }

@@ -104,3 +104,74 @@ fn scripted_json_escapes_windows_root_paths_without_changing_them() {
     assert_eq!(decoded["program"], format!("{root}/main.fipe"));
     assert_eq!(decoded["outputs"], format!("trace of {root}"));
 }
+
+#[test]
+fn replay_labels_lexical_causes_and_keeps_recorded_messages_verbatim() {
+    let dir = scratch("trace-words");
+    let program = dir.join("owner.fipe");
+    let host = dir.join("host");
+    let trace = dir.join("calls.txt");
+    std::fs::create_dir(&host).unwrap();
+    std::fs::write(host.join("extra.fipe"), "pub ping: () -> ()\n").unwrap();
+    std::fs::write(&program, "use extra\nextra.ping ()\n").unwrap();
+    for (reply, detail) in [
+        (
+            r#""unfinished"#,
+            r#"cannot read "\"unfinished": error[LEX001] lex.unterminated-quote: unterminated quote"#,
+        ),
+        (
+            r#""\q""#,
+            r#"cannot read "\"\\q\"": error[LEX002] lex.bad-escape: invalid escape"#,
+        ),
+        (
+            r#""\xff""#,
+            r#"cannot read "\"\\xff\"": error[LEX003] lex.invalid-utf8: string is not valid UTF-8"#,
+        ),
+        (
+            "\u{200b}",
+            r#"cannot read "\u{200b}": error[LEX004] lex.stray: unexpected character '\u{200b}'"#,
+        ),
+        (
+            r#"failure "error[LEX001] lex.unterminated-quote: value""#,
+            "error[LEX001] lex.unterminated-quote: value",
+        ),
+        (r#"failure "left\nright""#, "left\nright"),
+        (
+            "1",
+            "replay: the recorded reply does not fit the call's result",
+        ),
+    ] {
+        std::fs::write(&trace, format!("call extra.ping (()) -> {reply}\n"))
+            .unwrap();
+        let sent = drive(&[
+            json!({"seq":1,"type":"request","command":"launch",
+                "arguments":{"program":program,"host":host,"trace":trace}}),
+            json!({"seq":2,"type":"request","command":"configurationDone"}),
+            json!({"seq":3,"type":"request","command":"exceptionInfo"}),
+        ]);
+        let stopped =
+            &sent.iter().find(|m| m["event"] == "stopped").unwrap()["body"];
+        let short = format!("host: {detail}");
+        let line = format!(
+            "fault in main at 2:1: error[RUN008] run.host: {}",
+            fipe_semantic::decl::visible(&short)
+        );
+        assert_eq!(stopped["description"], line);
+        assert_eq!(stopped["text"], short);
+        let info = &sent.last().unwrap()["body"];
+        assert_eq!(info["description"], line);
+        assert_eq!(info["details"]["message"], short);
+        assert_eq!(
+            outputs(&sent, "console")[0],
+            format!("call extra.ping (()) -> failure {detail:?}\n")
+        );
+    }
+    std::fs::write(&trace, "# A trace\ncall extra.ping (())\n").unwrap();
+    let (response, events) =
+        refused_launch(json!({"program":program,"host":host,"trace":trace}));
+    assert_eq!(
+        response["message"],
+        "trace line 2: error[CLI119] cli.dap.trace-reply: no reply"
+    );
+    assert!(events.is_empty());
+}

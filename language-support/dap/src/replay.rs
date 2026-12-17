@@ -10,6 +10,8 @@
 //! reply`, the reply a value in the language's spelling or `failure
 //! "message"`; other lines are ignored. Values are read back with the lexer
 //! from `fipe-lex` against the run's tables: constructors by their label.
+#![deny(clippy::wildcard_enum_match_arm)]
+use fipe_base::error::cli;
 use fipe_base::token::{Kind, Symbol, Token};
 use fipe_hir::hir::Tables;
 use fipe_lex::lex::lex;
@@ -37,6 +39,14 @@ pub struct Replay {
 impl Replay {
     /// The calls of a trace's text.
     ///
+    /// ```
+    /// use fipe_dap::replay::Replay;
+    /// let calls = Replay::parse("call sample.read (()) -> 42").unwrap();
+    /// assert_eq!(calls.calls()[0].reply, "42");
+    /// let line = Replay::parse("call sample.read (())").unwrap_err();
+    /// assert_eq!(line, "trace line 1: error[CLI119] cli.dap.trace-reply: no reply");
+    /// ```
+    ///
     /// # Errors
     /// A `call` line without ` -> `.
     pub fn parse(text: &str) -> Result<Self, String> {
@@ -46,7 +56,11 @@ impl Replay {
                 continue;
             };
             let (_, reply) = rest.split_once(" -> ").ok_or_else(|| {
-                format!("trace line {}: no reply", number + 1)
+                format!(
+                    "trace line {}: {}: no reply",
+                    number + 1,
+                    cli::DAP_TRACE_REPLY.label()
+                )
             })?;
             let callee = rest.split(' ').next().unwrap_or_default();
             calls.push(Recorded {
@@ -95,14 +109,21 @@ impl Replay {
 }
 
 fn read_text(spelling: &str) -> Option<String> {
-    match lex(spelling).tokens.first()?.kind.clone() {
-        Kind::Str { value, .. } => Some(value),
-        _ => None,
-    }
+    let Kind::Str { value, .. } = lex(spelling).tokens.first()?.kind.clone()
+    else {
+        return None;
+    };
+    Some(value)
 }
 
 /// A value in the language's spelling, as `show` writes it, read
 /// against `tables`.
+///
+/// ```
+/// use fipe_dap::replay::read;
+/// let error = read("\"missing", &Default::default()).unwrap_err();
+/// assert!(error.ends_with("error[LEX001] lex.unterminated-quote: unterminated quote"));
+/// ```
 ///
 /// # Errors
 /// A spelling the reader does not know, or a constructor no meaning
@@ -110,7 +131,11 @@ fn read_text(spelling: &str) -> Option<String> {
 pub fn read(spelling: &str, tables: &Tables) -> Result<Value, String> {
     let lexed = lex(spelling);
     if let Some(error) = lexed.errors.first() {
-        return Err(format!("cannot read {spelling:?}: {:?}", error.reason));
+        return Err(format!(
+            "cannot read {spelling:?}: {}: {}",
+            error.reason.entry().label(),
+            error.reason
+        ));
     }
     let tokens: Vec<Token> = lexed
         .tokens
@@ -233,7 +258,16 @@ impl Reader<'_> {
                 self.expect(Symbol::RBracket)?;
                 Ok(Value::Seq(Rc::new(items)))
             }
-            _ => Err(self.fail()),
+            Kind::Kw(_)
+            | Kind::Symbol(_)
+            | Kind::Word(_)
+            | Kind::Flag(_)
+            | Kind::Path(_)
+            | Kind::Selector(_)
+            | Kind::Affixed(_)
+            | Kind::Doc(_)
+            | Kind::Newline
+            | Kind::Eof => Err(self.fail()),
         }
     }
 

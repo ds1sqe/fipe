@@ -572,4 +572,319 @@ catalogue! {
         "Inspect the input and system message. Check that you can replace \
          this file in its directory and close any program preventing \
          replacement. Then repeat the command.";
+
+    DAP_ARGUMENT: "CLI078", "cli.dap.argument", Usage,
+        "The debug adapter received an unexpected command argument.",
+        "fipe-dap reads launch settings from the client over standard \
+         input. Only help and version requests take a command argument.",
+        "Start fipe-dap with no arguments for a session. For command \
+         information run fipe-dap --help or fipe-dap --version alone.";
+
+    DAP_READ: "CLI079", "cli.dap.read", Io,
+        "The debug adapter could not read a protocol message.",
+        "An input operation ended with a system error before the adapter \
+         could finish reading or discarding a message.",
+        "Check the input stream and the system message. Start a new session \
+         with the client writing requests to the adapter's standard input.";
+
+    DAP_WRITE: "CLI080", "cli.dap.write", Io,
+        "The debug adapter could not finish writing a protocol message.",
+        "Responses and events share one output stream. The client may have \
+         received only part of the message.",
+        "Check the output stream and the system message. Keep the client \
+         reading until the session ends. Check any program effects before \
+         starting another run.";
+
+    DAP_HEADER_LINE: "CLI081", "cli.dap.header-line", Limit,
+        "A debugger header line exceeds 8192 bytes.",
+        "The adapter counts every byte on a header line, including its line \
+         ending. A longer line ends the session.",
+        "Shorten the line to at most 8192 bytes including LF or CRLF. Start \
+         a new session and send the corrected headers.";
+
+    DAP_HEADERS: "CLI082", "cli.dap.headers", Limit,
+        "A debugger header section exceeds 32768 bytes.",
+        "The adapter counts all header lines, their line endings, blank \
+         lines between messages and the empty line before the body.",
+        "Start a new session. Send only the needed headers and one empty \
+         line before each body. Keep their combined length within 32768 \
+         bytes.";
+
+    DAP_HEADER_TEXT: "CLI083", "cli.dap.header-text", Syntax,
+        "A debugger header is not UTF-8 text.",
+        "The adapter reads each header line as UTF-8 before looking for the \
+         body length.",
+        "Start a new session. Write the headers as ASCII text and separate \
+         each body from its headers with an empty line. Check the preceding \
+         body's byte count.";
+
+    DAP_MISSING_LENGTH: "CLI084", "cli.dap.missing-length", Syntax,
+        "A debugger message lacks a Content-Length header.",
+        "The adapter needs the number of bytes in the body to find the next \
+         message.",
+        "Write Content-Length followed by a colon, a space and the JSON \
+         byte count. End the headers with an empty line. Restart the \
+         session if the body was already sent.";
+
+    DAP_LENGTH: "CLI085", "cli.dap.length", Syntax,
+        "A debugger message has an unreadable Content-Length.",
+        "The last Content-Length header must give a whole number of bytes \
+         that fits the adapter's size counter.",
+        "Send one Content-Length header with the UTF-8 byte count in \
+         decimal digits. Restart the session if the body was already sent.";
+
+    DAP_BODY_SIZE: "CLI086", "cli.dap.body-size", Limit,
+        "A debugger message body exceeds 16 MiB.",
+        "The adapter skips an incoming body longer than 16777216 bytes \
+         before reading another message.",
+        "Reduce the request size. Use file paths for program and trace and \
+         request only the breakpoints you need. Count the encoded JSON \
+         bytes.";
+
+    DAP_JSON: "CLI087", "cli.dap.json", Syntax,
+        "The debug adapter could not read the JSON body.",
+        "Each body must contain one complete JSON value encoded as UTF-8. \
+         An incorrect byte count can cut a value short or include part of \
+         the next message.",
+        "Check the JSON at the reported position. Compute Content-Length \
+         from the encoded bytes. Restart the session if the count put the \
+         next header inside this body.";
+
+    DAP_REQUEST: "CLI088", "cli.dap.request", Usage,
+        "The debug adapter expected a request object.",
+        "The adapter reads JSON objects whose type field is the string \
+         request.",
+        "Send a request with type set to request, a sequence number in seq \
+         and a command name in command.";
+
+    DAP_COMMAND: "CLI089", "cli.dap.command", Usage,
+        "A debugger request needs a command name.",
+        "The command field selects the operation. An absent field or a \
+         value of another type cannot select it.",
+        "Set command to a supported string, for example threads to list the \
+         program thread.";
+
+    DAP_UNSUPPORTED: "CLI090", "cli.dap.unsupported", Usage,
+        "The debug adapter does not support this request.",
+        "The adapter implements a subset of the Debug Adapter Protocol. \
+         Command names are case sensitive.",
+        "Check the spelling and the supported requests in the adapter \
+         guide. Read the capabilities returned by initialize before using \
+         optional requests.";
+
+    DAP_LAUNCH: "CLI091", "cli.dap.launch", Usage,
+        "This debugger request needs a launched program.",
+        "The adapter has no current program before a successful launch or \
+         after disconnect.",
+        "Send a launch request with the program path. Check its response \
+         and resolve any launch diagnostic before repeating the request.";
+
+    DAP_NOT_RUNNING: "CLI092", "cli.dap.not-running", Usage,
+        "Only a running program can be paused.",
+        "A launch waits for configurationDone. A stop or the end of a run \
+         also leaves no execution to pause.",
+        "Wait for the run to start. Inspect an existing stop directly or \
+         resume it before asking for a later pause.";
+
+    DAP_NOT_STOPPED: "CLI093", "cli.dap.not-stopped", Usage,
+        "The debug adapter has no stop to resume.",
+        "Continue and step requests require a stop. A run waiting for \
+         configurationDone, still running or already ended has none.",
+        "Send configurationDone when setup is complete. Wait for a stopped \
+         event before resuming. Launch again to start a new run after \
+         termination.";
+
+    DAP_FRAME_ID: "CLI094", "cli.dap.frame-id", Usage,
+        "The frameId field must name a frame by number.",
+        "The scopes request requires a nonnegative integer frameId. The \
+         evaluate request also checks this field when given a non-null \
+         value.",
+        "At a stop, copy the id of the desired frame from stackTrace into \
+         frameId. For evaluate, omit frameId to use the top frame.";
+
+    DAP_FRAME: "CLI095", "cli.dap.frame", Usage,
+        "The selected frame is absent from this stack.",
+        "A frame number is an index into the current stack, starting at \
+         zero. The stack can change after resuming.",
+        "Request stackTrace at the current stop. Copy an id from \
+         stackFrames and inspect the frame before resuming.";
+
+    DAP_VARIABLES: "CLI096", "cli.dap.variables", Usage,
+        "The adapter has no variables for this reference.",
+        "A positive variablesReference identifies a group of values \
+         available for inspection. A zero reference has no children.",
+        "At a stop, request scopes for a frame. Use a positive \
+         variablesReference from that response or from a value at the same \
+         stop.";
+
+    DAP_EXPRESSION: "CLI097", "cli.dap.expression", Usage,
+        "The debugger evaluates a single name.",
+        "The evaluate request reads a binding. It accepts a letter or \
+         underscore followed by letters, digits or underscores.",
+        "Copy one name from the frame's locals, captures or globals. \
+         Inspect a value's children with variables.";
+
+    DAP_UNBOUND: "CLI098", "cli.dap.unbound", Name,
+        "The selected frame has no binding with this name.",
+        "The debugger looks through the frame's locals, its captures and \
+         the module values stored so far.",
+        "Check the name and frameId against scopes and variables. If a \
+         binding has yet to run, stop after its value has been stored.";
+
+    DAP_NO_FAULT: "CLI099", "cli.dap.no-fault", Usage,
+        "The current run has no fault to inspect.",
+        "The exceptionInfo request describes the fault that stopped this \
+         run. An entry, step, pause or breakpoint has no such detail.",
+        "Request exceptionInfo after a stopped event whose reason is \
+         exception, before continuing or ending the run.";
+
+    DAP_SOURCE: "CLI100", "cli.dap.source", Usage,
+        "This sourceReference has no text in the current launch.",
+        "The adapter issues positive references for frame sources with no \
+         file. References from an earlier launch expire when another launch \
+         succeeds.",
+        "Copy sourceReference from the current stack frame into the source \
+         request. Open a local source directly using its path.";
+
+    DAP_SOURCE_LIMIT: "CLI101", "cli.dap.source-limit", Limit,
+        "The debugger session has used all its source references.",
+        "A source reference is a positive 31-bit number. The adapter keeps \
+         old numbers out of later launches so an old request cannot return \
+         a different text.",
+        "Start a new adapter session, launch the program again and request \
+         its stack. Check any program effects before repeating a run.";
+
+    DAP_BREAK_SOURCE: "CLI102", "cli.dap.break-source", Usage,
+        "The breakpoint path does not name a source of this program.",
+        "The adapter sets breakpoints by the paths of files loaded for this \
+         launch.",
+        "Use the entry path or the path of an imported file from the same \
+         launch. For a stack frame with a path, copy that path exactly.";
+
+    DAP_BREAK_LINE: "CLI103", "cli.dap.break-line", Usage,
+        "No executable node starts on the selected source line.",
+        "A line breakpoint needs a node starting on that line. A comment or \
+         blank line has none. Source lines in the message count from one.",
+        "Choose a line where an expression starts. If linesStartAt1 is \
+         false, subtract one from the source line when sending the request.";
+
+    DAP_BREAK_COLUMN: "CLI104", "cli.dap.break-column", Usage,
+        "The selected position has no pipe mark.",
+        "A column breakpoint must name a character of a pipe mark. Source \
+         lines and columns in the message count from one.",
+        "Request breakpointLocations for the file and line. Use a returned \
+         line and column together, or omit the column to set a line \
+         breakpoint.";
+
+    DAP_BUDGET: "CLI105", "cli.dap.budget", Usage,
+        "The debugger budget must be a nonnegative integer.",
+        "The budget field counts VM units as a JSON integer from 0 through \
+         18446744073709551615. A string or a decimal fraction cannot set \
+         the count.",
+        "Use an integer such as 1000000 for budget. Omit the field to run \
+         without a budget.";
+
+    DAP_SOURCES: "CLI106", "cli.dap.sources", Usage,
+        "The debugger does not recognize this source selection.",
+        "The hostProfile field selects which declarations and library the \
+         program can use. The spelling must match a supported name.",
+        "Choose legacy for the default host declarations, standard for the \
+         portable library or none for its pure subset. Omit hostProfile \
+         when supplying a host directory.";
+
+    DAP_HOST_SOURCES: "CLI107", "cli.dap.host-sources", Usage,
+        "The launch selects both a host directory and a source profile.",
+        "The host field supplies custom declarations for the default legacy \
+         launch. Even an explicit legacy selection in hostProfile conflicts \
+         with it.",
+        "Keep host and omit hostProfile to use the directory. Keep only \
+         hostProfile to select the corresponding built-in sources.";
+
+    DAP_PROGRAM: "CLI108", "cli.dap.program", Usage,
+        "The launch request needs a program path.",
+        "The program field identifies the entry file. A missing field or a \
+         value of another type cannot name the file.",
+        "Set program to the path of the Fipe entry file as a JSON string. \
+         Use an absolute path if the adapter starts in a different \
+         directory.";
+
+    DAP_DEFECT: "CLI109", "cli.dap.defect", Defect,
+        "The debug adapter could not obtain the expected program or \
+         library.",
+        "A source profile that requires a library must supply it. A \
+         successful check without diagnostics must provide an executable.",
+        "Report the full launch diagnostic, the Fipe version and the \
+         smallest program and launch settings that show the problem.";
+
+    DAP_LIST: "CLI110", "cli.dap.list", Usage,
+        "A debugger launch setting needs a list.",
+        "For a live launch, allowWrite and args take arrays of strings. A \
+         single string cannot stand for a list.",
+        "Put each intended directory or argument in its own array element. \
+         Omit an unused setting or use an empty array.";
+
+    DAP_ITEM: "CLI111", "cli.dap.item", Usage,
+        "A debugger launch list contains a value of another type.",
+        "Every element of allowWrite or args in a live launch must be a \
+         string.",
+        "Write each directory or argument as a JSON string. Quote a number \
+         if the intended argument is its decimal text.";
+
+    DAP_ALLOW_WRITE: "CLI112", "cli.dap.allow-write", Usage,
+        "This source selection takes no write directories.",
+        "The standard and none live launches have no write roots. A \
+         nonempty allowWrite list asks for extra roots.",
+        "Omit allowWrite or use an empty array. If the program needs legacy \
+         file operations, check its imports and select legacy before \
+         supplying the directories.";
+
+    DAP_ARGUMENTS: "CLI113", "cli.dap.arguments", Usage,
+        "A live launch with hostProfile none takes no script arguments.",
+        "This selection has no host declarations to supply script \
+         arguments.",
+        "Omit args or use an empty array. If the program needs arguments, \
+         use the source selection that provides its argument call.";
+
+    DAP_INPUT: "CLI114", "cli.dap.input", Usage,
+        "The launch input must be text.",
+        "A live launch can supply a string to a final function that takes \
+         text or bytes. The adapter reads the input field as a JSON string.",
+        "Supply the intended text as a string. For a byte input the adapter \
+         uses the UTF-8 bytes of that text. Omit input if no input is \
+         intended.";
+
+    DAP_WRITE_ROOTS: "CLI115", "cli.dap.write-roots", Io,
+        "The debug adapter could not resolve a write directory.",
+        "A live legacy launch resolves the working directory and each \
+         additional write directory before running the program.",
+        "Check the system message, cwd and every path in allowWrite. Supply \
+         existing directories the adapter can reach.";
+
+    DAP_HOST_DIRECTORY: "CLI116", "cli.dap.host-directory", Io,
+        "The debug adapter could not open the host directory.",
+        "A launch with host reads the named directory to find commands.fipe \
+         and host module declarations.",
+        "Check the directory path and the system message. Supply a readable \
+         directory or omit host to use the default declarations.";
+
+    DAP_HOST_READ: "CLI117", "cli.dap.host-read", Io,
+        "The debug adapter could not read a host declaration file.",
+        "A launch with host reads each selected declaration file as UTF-8 \
+         text.",
+        "Check the file path and system message. Supply a readable UTF-8 \
+         file in the host directory.";
+
+    DAP_TRACE_READ: "CLI118", "cli.dap.trace-read", Io,
+        "The debug adapter could not read the replay trace.",
+        "A launch with trace reads the entire trace file as UTF-8 text \
+         before starting replay.",
+        "Check the trace path and system message. Supply a readable UTF-8 \
+         trace for this program. For a live run omit trace.";
+
+    DAP_TRACE_REPLY: "CLI119", "cli.dap.trace-reply", Syntax,
+        "A call in the debugger trace has no reply separator.",
+        "A line starting with call and a space must separate the recorded \
+         call from its reply with a space, an arrow and a space.",
+        "Check the numbered trace line. Copy the complete call and reply \
+         from the recording, including a space on each side of ->.";
 }

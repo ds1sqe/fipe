@@ -6,6 +6,7 @@
 //! adapter only decides which of them the client sees. Its host calls
 //! go to the handlers offered by a [`Host`], either a replayed trace
 //! or the live std host.
+#![deny(clippy::wildcard_enum_match_arm)]
 mod breakpoints;
 mod frames;
 mod stops;
@@ -14,11 +15,12 @@ mod variables;
 use crate::{
     inspect::References,
     lines::{self, Files, Pipe},
-    protocol::Outgoing,
+    protocol::{diagnostic, Outgoing},
     run::{self, Host, Run},
 };
 use breakpoints::Breakpoint;
 use fipe_admit::admit::{AcquireError, Executable, RunView};
+use fipe_base::error::cli;
 use fipe_host_runner::exit_code;
 use fipe_host_runner::Refusal;
 use fipe_value::value::{structural::show, Value};
@@ -170,7 +172,7 @@ impl Debuggee {
     /// any effect.
     pub fn new(
         code: &Executable,
-        files: Files,
+        mut files: Files,
         host: Host,
         input: Option<String>,
         budget: Option<u64>,
@@ -179,6 +181,7 @@ impl Debuggee {
         let run = run::begin(code, host, input, budget)?;
         let pipes = {
             let view = installed(run.machine());
+            files.install(view.tables());
             lines::pipes(view.tables(), &files)
         };
         Ok(Self {
@@ -258,13 +261,16 @@ impl Debuggee {
     }
 
     /// Resume a stopped run by `command`: `continue`, `next`, `stepIn`
-    /// or `stepOut`.
+    /// or `stepOut`. See the example on [`Self::located`].
     ///
     /// # Errors
     /// When the run is not stopped at a stop it can leave.
     pub fn resume(&mut self, command: &str) -> Result<(), String> {
         if !matches!(self.phase, Phase::Stopped) {
-            return Err(String::from("the program is not stopped"));
+            return Err(diagnostic(
+                &cli::DAP_NOT_STOPPED,
+                "the program is not stopped",
+            ));
         }
         let place = self.place();
         self.mode = match command {
@@ -415,18 +421,31 @@ impl Debuggee {
     /// let mut files = Files::default();
     /// files.push("main", Some("owner.fipe".into()), text.into());
     /// let mut run = Debuggee::new(&code, files, host, None, None).unwrap();
+    /// assert!(run.resume("continue").unwrap_err().starts_with("error[CLI093]"));
+    /// let path = std::path::Path::new("owner.fipe");
+    /// let points = run.set_breakpoints(path, &[serde_json::json!({"line": 2})]);
+    /// assert_eq!(points[0]["verified"], false);
+    /// assert!(points[0]["message"].as_str().unwrap().starts_with("error[CLI103]"));
+    /// assert!(run.locations(path, 1, 2).is_empty());
     /// run.start(false);
     /// run.advance(100, &mut Default::default());
     /// let Phase::Faulted(fault) = &run.phase else { panic!() };
     /// assert_eq!(run.located(fault), "fault in main at 1:1: error[RUN002] run.divide-by-zero: division by zero");
     /// assert_eq!(run.stack()[0]["source"]["path"], "owner.fipe");
+    /// assert!(run.frame(0).is_ok());
+    /// assert!(run.frame(1).unwrap_err().starts_with("error[CLI095]"));
+    /// assert!(run.evaluate("x + 1", 0).unwrap_err().starts_with("error[CLI097]"));
     /// ```
     #[must_use]
     pub fn located(&self, fault: &Fault) -> String {
         let view = self.view();
         let tables = view.tables();
-        let name = &tables.namespaces[fault.namespace];
-        let (line, column, _) = self.files.fault_site(tables, fault);
+        let name =
+            fipe_semantic::decl::visible(&tables.namespaces[fault.namespace]);
+        let (line, column) = self
+            .files
+            .at(tables, fault.namespace)
+            .line_col(fault.span.start);
         format!(
             "fault in {name} at {line}:{column}: {}",
             fault.reason.labelled(tables)

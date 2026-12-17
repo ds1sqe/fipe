@@ -1,6 +1,7 @@
 //! Source breakpoints, pipe marks and the arrivals that hit them.
 use super::Debuggee;
-use crate::lines::Pipe;
+use crate::{lines::Pipe, protocol::diagnostic};
+use fipe_base::error::cli;
 use serde_json::{json, Value as Json};
 use std::path::Path;
 
@@ -8,7 +9,7 @@ use std::path::Path;
 #[derive(Clone, Debug)]
 pub(super) struct Breakpoint {
     id: u64,
-    namespace: String,
+    slot: usize,
     line: usize,
     pipe: Option<usize>,
 }
@@ -31,8 +32,10 @@ impl Debuggee {
                         line_entered
                             && line.is_some_and(|(namespace, line)| {
                                 line == breakpoint.line
-                                    && self.namespace(namespace)
-                                        == breakpoint.namespace
+                                    && self
+                                        .files
+                                        .slot(self.view().tables(), namespace)
+                                        == Some(breakpoint.slot)
                             })
                     },
                     |at| pipe_entered && pipe == Some(at),
@@ -42,25 +45,28 @@ impl Debuggee {
             .collect()
     }
 
-    fn namespace(&self, index: usize) -> String {
-        self.view().tables().namespaces[index].clone()
-    }
-
     /// Replace the breakpoints of one source: a line, or a line and the
     /// column of a pipe mark on it. Returns each breakpoint's answer.
+    /// See the example on [`Self::located`].
     pub fn set_breakpoints(
         &mut self,
         path: &Path,
         requested: &[Json],
     ) -> Vec<Json> {
-        let Some(namespace) = self.files.named(path).map(str::to_string) else {
+        let Some(slot) = self.files.path_slot(path) else {
             return requested
                 .iter()
-                .map(|_| json!({ "verified": false, "message": "not a source of this program" }))
+                .map(|_| {
+                    let message = diagnostic(
+                        &cli::DAP_BREAK_SOURCE,
+                        "not a source of this program",
+                    );
+                    json!({ "verified": false, "message": message })
+                })
                 .collect();
         };
         self.breakpoints
-            .retain(|breakpoint| breakpoint.namespace != namespace);
+            .retain(|breakpoint| breakpoint.slot != slot);
         requested
             .iter()
             .map(|breakpoint| {
@@ -68,7 +74,7 @@ impl Debuggee {
                 let column = breakpoint["column"]
                     .is_u64()
                     .then(|| count(&breakpoint["column"]));
-                self.breakpoint(&namespace, line, column)
+                self.breakpoint(slot, line, column)
             })
             .collect()
     }
@@ -77,22 +83,33 @@ impl Debuggee {
     /// or on `line`; its answer.
     fn breakpoint(
         &mut self,
-        namespace: &str,
+        slot: usize,
         line: usize,
         column: Option<usize>,
     ) -> Json {
         self.next_id += 1;
         let id = self.next_id;
         if let Some(column) = column {
-            let Some(pipe) = self.mark_at(namespace, line, column) else {
+            let Some(pipe) = self.mark_at(slot, line, column) else {
+                let message = if line == 0 || column == 0 {
+                    diagnostic(
+                        &cli::DAP_BREAK_COLUMN,
+                        "the pipe position needs a positive source line and column",
+                    )
+                } else {
+                    diagnostic(
+                        &cli::DAP_BREAK_COLUMN,
+                        format_args!("no pipe mark at {line}:{column} (source lines and columns start at one)"),
+                    )
+                };
                 return json!({
                     "id": id, "verified": false, "line": line,
-                    "message": format!("no pipe mark at {line}:{column}"),
+                    "message": message,
                 });
             };
             self.breakpoints.push(Breakpoint {
                 id,
-                namespace: namespace.to_string(),
+                slot,
                 line,
                 pipe: Some(pipe.node),
             });
@@ -101,15 +118,26 @@ impl Debuggee {
                 "line": pipe.line, "column": pipe.column,
             });
         }
-        if !self.has_line(namespace, line) {
+        if !self.has_line(slot, line) {
+            let message = if line == 0 {
+                diagnostic(
+                    &cli::DAP_BREAK_LINE,
+                    "the breakpoint needs a positive source line",
+                )
+            } else {
+                diagnostic(
+                    &cli::DAP_BREAK_LINE,
+                    format_args!("nothing runs on line {line} (source lines start at one)"),
+                )
+            };
             return json!({
                 "id": id, "verified": false, "line": line,
-                "message": format!("nothing runs on line {line}"),
+                "message": message,
             });
         }
         self.breakpoints.push(Breakpoint {
             id,
-            namespace: namespace.to_string(),
+            slot,
             line,
             pipe: None,
         });
@@ -117,18 +145,13 @@ impl Debuggee {
     }
 
     /// The pipe whose mark covers `line:column` in a namespace.
-    fn mark_at(
-        &self,
-        namespace: &str,
-        line: usize,
-        column: usize,
-    ) -> Option<Pipe> {
+    fn mark_at(&self, slot: usize, line: usize, column: usize) -> Option<Pipe> {
         let view = self.view();
         let tables = view.tables();
         self.pipes
             .iter()
             .find(|pipe| {
-                tables.namespaces[pipe.namespace] == namespace
+                self.files.slot(tables, pipe.namespace) == Some(slot)
                     && pipe.line == line
                     && (pipe.column..pipe.column + pipe.mark.len())
                         .contains(&column)
@@ -137,12 +160,17 @@ impl Debuggee {
     }
 
     /// Whether some node of a namespace starts on `line`.
-    fn has_line(&self, namespace: &str, line: usize) -> bool {
+    fn has_line(&self, slot: usize, line: usize) -> bool {
         let view = self.view();
         let tables = view.tables();
         tables.nodes.iter().any(|node| {
-            tables.namespaces[node.namespace] == namespace
-                && self.files.position(namespace, node.span.start).0 == line
+            self.files.slot(tables, node.namespace) == Some(slot)
+                && self
+                    .files
+                    .at(tables, node.namespace)
+                    .line_col(node.span.start)
+                    .0
+                    == line
         })
     }
 
@@ -150,7 +178,7 @@ impl Debuggee {
     /// breakpoint locations.
     #[must_use]
     pub fn locations(&self, path: &Path, from: usize, to: usize) -> Vec<Json> {
-        let Some(namespace) = self.files.named(path) else {
+        let Some(slot) = self.files.path_slot(path) else {
             return Vec::new();
         };
         let view = self.view();
@@ -159,7 +187,7 @@ impl Debuggee {
             .pipes
             .iter()
             .filter(|pipe| {
-                tables.namespaces[pipe.namespace] == namespace
+                self.files.slot(tables, pipe.namespace) == Some(slot)
                     && (from..=to).contains(&pipe.line)
             })
             .map(|pipe| (pipe.line, pipe.column))

@@ -110,3 +110,61 @@ fn header_byte_limits_preserve_boundaries_and_eof_policy() {
     assert_eq!(error.to_string(), "headers exceed 32768 bytes");
     assert_eq!(blanks.consumed, MAX_HEADER_BYTES);
 }
+
+struct Unavailable;
+
+impl Read for Unavailable {
+    fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+        Err(io::Error::other("first\nsecond\u{2028}third"))
+    }
+}
+
+#[test]
+fn message_reads_keep_the_original_io_error_and_label_its_detail_once() {
+    for prefix in [
+        b"".as_slice(),
+        b"Content-Length: 5\r\n\r\n{",
+        b"Content-Length: 16777217\r\n\r\n{",
+    ] {
+        let mut plain = io::BufReader::new(prefix.chain(Unavailable));
+        let mut labelled = io::BufReader::new(prefix.chain(Unavailable));
+        let plain = read(&mut plain).unwrap_err();
+        let (entry, error) = read_with_entry(&mut labelled).unwrap_err();
+        assert_eq!(plain.kind(), error.kind());
+        assert_eq!(plain.to_string(), error.to_string());
+        assert_eq!(error.to_string(), "first\nsecond\u{2028}third");
+        assert_eq!(
+            diagnostic(entry, error),
+            r"error[CLI079] cli.dap.read: first\nsecond\u{2028}third"
+        );
+    }
+}
+
+#[test]
+fn reading_with_an_entry_keeps_the_header_limits_and_short_body_rule() {
+    let mut line = vec![b'x'; MAX_HEADER_LINE - 1];
+    line.extend(b"\nContent-Length: 2\n\n{}");
+    for bytes in [line, padded_header(MAX_HEADER_BYTES)] {
+        assert_eq!(
+            read_with_entry(&mut Cursor::new(bytes)).unwrap(),
+            Some(Incoming::Message(json!({})))
+        );
+    }
+    for (bytes, id) in [
+        (vec![b'x'; MAX_HEADER_LINE + 1], "CLI081"),
+        (padded_header(MAX_HEADER_BYTES + 1), "CLI082"),
+        (b"X: \xff\r\n\r\n".to_vec(), "CLI083"),
+    ] {
+        let (entry, error) =
+            read_with_entry(&mut Cursor::new(&bytes)).unwrap_err();
+        assert_eq!(entry.id, id);
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(
+            error.to_string(),
+            read(&mut Cursor::new(&bytes)).unwrap_err().to_string()
+        );
+    }
+    assert!(read_with_entry(&mut &b"Content-Length: 5\n\n{}"[..])
+        .unwrap()
+        .is_none());
+}

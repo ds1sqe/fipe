@@ -372,7 +372,10 @@ fn a_line_breakpoint_in_a_function_shows_its_locals_and_evaluates_a_name() {
     assert_eq!(expression["success"], false);
     let unbound = client
         .request("evaluate", json!({ "expression": "nope", "frameId": 0 }));
-    assert_eq!(unbound["message"], "nope is not bound in this frame");
+    assert_eq!(
+        unbound["message"],
+        "error[CLI098] cli.dap.unbound: nope is not bound in this frame"
+    );
     let effects = client.scope(0, "Effects");
     assert!(effects.len() >= 2, "{effects:?}");
 }
@@ -445,7 +448,7 @@ fn a_column_without_a_mark_is_not_verified() {
     );
     let answers = &response["body"]["breakpoints"];
     assert_eq!(answers[0]["verified"], false);
-    assert_eq!(answers[0]["message"], "no pipe mark at 7:2");
+    assert_eq!(answers[0]["message"], "error[CLI104] cli.dap.break-column: no pipe mark at 7:2 (source lines and columns start at one)");
     assert_eq!(answers[1]["verified"], false);
 }
 
@@ -913,7 +916,10 @@ fn debugger_inspects_values_without_calling_the_host() {
         let invalid =
             client.request("variables", json!({"variablesReference":99999}));
         assert_eq!(invalid["success"], false);
-        assert_eq!(invalid["message"], "no variables behind 99999");
+        assert_eq!(
+            invalid["message"],
+            "error[CLI096] cli.dap.variables: no variables behind 99999"
+        );
         assert_eq!(client.scope(0, "Effects"), effects);
         assert_eq!(fs::read(&calls).unwrap(), b"");
         client.request("continue", json!({"threadId":1}));

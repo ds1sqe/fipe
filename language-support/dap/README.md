@@ -23,29 +23,34 @@ The launch mode determines which handlers serve calls.
   different call or no call, replay fails and the run Faults at that call.
   A recorded reply of the wrong type causes the same failure.
 
-A run admission refuses fails `launch` before any effect:
-`the run is not admitted for <program path>: <why>`. The path identifies
-the launched program. Core's refusal locator does not prove which source
-file contains its span, so the adapter reports no line, column or source
-fragment for a refusal that may come from a used module or the prelude.
+An admission refusal ends `launch` before any effect. The message begins
+with `the run is not admitted for <program path>` and gives the diagnostic,
+including its ID and code. The path identifies the launched program.
+A refusal may come from an imported module or the prelude. When the
+adapter cannot identify which source contains the span, it omits the
+line, column and source fragment.
 
 ## Launch configuration
+
+To replay the outcomes example from a Fipe checkout, replace
+`/path/to/fipe` with the checkout's absolute path in all three fields.
+The trace and host declarations belong to this example.
 
 ```json
 {
   "type": "fipe",
   "request": "launch",
-  "program": "/path/to/program.fipe",
-  "hostProfile": "legacy",
-  "host": "/path/to/host-declarations",
-  "trace": "/path/to/trace.txt",
-  "cwd": "/path/to/run/in",
-  "allowWrite": ["/another/dir"],
-  "args": ["a", "b"],
-  "input": "text for the last line\n",
+  "program": "/path/to/fipe/Documentation/examples/02-outcomes.fipe",
+  "host": "/path/to/fipe/tests/fixtures/host",
+  "trace": "/path/to/fipe/tests/fixtures/traces/02-outcomes.txt",
   "budget": 1000000
 }
 ```
+
+The example uses the default legacy selection. When using `host`, omit
+`hostProfile` entirely. Even an explicit `"legacy"` in that field would
+give `error[CLI107] cli.dap.host-sources`. For a live launch omit `trace`.
+The settings `cwd`, `allowWrite`, `args` and `input` apply only to live runs.
 
 - `program`: the file to run. File modules it `use`s are read from its
   directory by stem.
@@ -58,14 +63,13 @@ fragment for a refusal that may come from a used module or the prelude.
   (`std.path`, `std.codec.json`, `std.env` and `std.time` for
   `standard`; the path-and-JSON library over no host declarations for
   `none`). Live, the host is built as `fipe run` builds it: no write
-  roots (`allowWrite` is refused), and under `standard` `args` is
+  roots (a nonempty `allowWrite` is refused), and under `standard` `args` is
   `env.args` (a NUL, or more than `fipe run`'s bounds, fails the launch)
   and every clock is granted; `env.get`, `env.vars` and `env.cwd`
-  answer `Unavailable`. `none` takes no `args`. Under a trace, the
-  replay uses the source profile's declarations, so `env.*` calls are answered
-  from the trace's record. `host` together with `hostProfile` fails the
-  launch.
-- `host` selects a directory of host declarations for Legacy launches.
+  answer `Unavailable`. For `none`, omit `args` or use an empty array.
+  Replay uses the selected declarations and answers `env.*` calls
+  from the trace. Setting both `host` and `hostProfile` fails the launch.
+- `host` selects a directory of host declarations for legacy launches.
   `commands.fipe` supplies the command namespace. Other `*.fipe` files
   supply host modules named by their stems. A host module named `main`
   causes launch to fail with
@@ -88,14 +92,18 @@ fragment for a refusal that may come from a used module or the prelude.
   without one the run is unbounded. Anything else fails the launch.
 
 Launch diagnostics retain exact source origins, including helper files named
-`main` or `prelude`.
+`main` or `prelude`. A request refusal carries its diagnostic in `message`.
+Look up the ID or code with `fipe help error CLI107` or
+`fipe help error cli.dap.host-sources`. A fault's full description shows
+control characters visibly. The shorter `stopped.text` and
+`exceptionInfo.details.message` retain the underlying text.
 
 ## Supported requests
 
 | Request | What it does |
 | --- | --- |
 | `initialize` | answers `supportsConfigurationDoneRequest`, `supportsBreakpointLocationsRequest`, `supportsExceptionInfoRequest` and `supportsTerminateRequest`; `linesStartAt1` and `columnsStartAt1` set how every line and column is counted both ways (from one by default) |
-| `launch` | checks the program and has admission prove and begin its run, then sends `initialized`; a program that does not check, or a run admission refuses, fails the request, naming the first diagnostic or the refusal in words; `stopOnEntry` stops before the first node |
+| `launch` | checks and admits the program, then sends `initialized`. A refusal gives the diagnostic or admission reason. With `stopOnEntry` the adapter stops before the first node, including an imported module's initialization. A program with no nodes returns `()` and ends without an entry stop |
 | `setBreakpoints` | a line, or a line and the column of a pipe mark (`\|`, `\|:`, `\|!`, `\|\|`, `&&`) for a stage; a column with no mark, or a line nothing runs on, is not verified; a line breakpoint stops each time a frame arrives at its line, not again while the line runs a closure written on it or when the run comes back to a `with` or pattern on it after their code; every call arrives anew, a recursive one included |
 | `breakpointLocations` | the pipe marks of the lines asked for: the stage columns |
 | `configurationDone` | runs the program to a breakpoint, its end or its Fault |
@@ -106,6 +114,7 @@ Launch diagnostics retain exact source origins, including helper files named
 | `pause` | stops a running program at its next stop; during a live `sleep` it stops at once, and the sleep's reply waits for the resume |
 | `threads` | the one thread, `1` |
 | `stackTrace` | the body frames, innermost first, named by their definition, `main`, a module's init or `arm at line:column`; at a pipe the column is its mark; after a Fault, one frame where it happened |
+| `source` | for a frame without a local path, send its positive `sourceReference` in the request arguments to read the recorded text in `body.content`. A successful new launch retires earlier references. Open a real file using the frame's `source.path` |
 | `scopes` | for a `frameId` of the stop (an unknown one is refused): Locals (each local the source names), Captures (a closure's), Globals (the module-level values stored so far, of the program and its file modules), Pipe (the top frame's pipe: `mark`, `in`, `side`, `stage`, `out`), Effects (the host calls so far with their replies) and Budget (`remaining`, `budget`, `charged`) |
 | `variables` | a scope's items; a record opens by field label, a sequence or tuple by index |
 | `evaluate` | the value of a name bound in the frame (`frameId`, the top one when absent; an unknown one is refused): a local, then a capture, then a module-level value; never an expression |
@@ -113,7 +122,13 @@ Launch diagnostics retain exact source origins, including helper files named
 | `terminate` | ends the run: a live `sleep` is cancelled and its timer joined, then `exited` (code 1) and `terminated`; the session stays until `disconnect` |
 | `disconnect` | ends the session |
 
-Events: `output` events carry, by category:
+The same name can identify different sources. For example, an import of
+`prelude.fipe` has a local path while the built-in prelude has a source
+reference. A breakpoint belongs to the file named in `source.path`.
+Line and column numbers in a breakpoint's `message` count from one.
+The numeric fields follow the client's choices.
+
+The `output` events use these categories.
 
 - `stdout` and `stderr`: the program's output, each top-level line's
   value when its line ends, by the conformance host's policy (`()` and
@@ -185,9 +200,14 @@ fipe-dap -h
 `--version` prints `fipe-dap <package-version>` and exits successfully.
 Help prints usage and exits successfully. These commands take no protocol input
 and run before a session starts. Version accepts no extra operands.
-Other process arguments are rejected with usage on stderr and exit 1; older
-prerelease builds ignored them. Launch settings belong in DAP requests. With no
-arguments, stdio remains protocol-only and EOF retains its successful exit.
+Other process arguments print usage and a `CLI078` diagnostic on stderr
+and exit 1. Launch settings belong in DAP requests. With no arguments,
+stdio carries only the protocol and EOF exits successfully.
+
+If a command print fails, the Linux development build exits 101 and the
+workspace release build exits 134. A failure on stdout reports `CLI026`
+on a working stderr. Protocol read and write errors have their own
+diagnostics and exit 1 when stderr works.
 
 Resource values display as `<resource>` without expandable payloads. Recorded text cannot reconstruct a resource; ordinary data replay remains available.
 

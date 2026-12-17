@@ -107,6 +107,8 @@ mod hosts;
 mod launch;
 #[path = "sessions/malformed.rs"]
 mod malformed;
+#[path = "sessions/registered.rs"]
+mod registered;
 #[path = "sessions/replay.rs"]
 mod replay;
 #[path = "sessions/sleep.rs"]

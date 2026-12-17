@@ -133,7 +133,10 @@ fn a_frame_that_does_not_exist_is_refused() {
         |seq: u64| sent.iter().find(|m| m["request_seq"] == seq).unwrap();
     for seq in [4, 5] {
         assert_eq!(response(seq)["success"], false);
-        assert_eq!(response(seq)["message"], "no frame 424242");
+        assert_eq!(
+            response(seq)["message"],
+            "error[CLI095] cli.dap.frame: no frame 424242"
+        );
     }
     assert_eq!(response(6)["success"], true);
 }
@@ -284,4 +287,40 @@ fn line_stepping_sends_the_recorded_responses_and_events() {
         }
     }
     assert_eq!(recorded.next(), None);
+}
+
+#[test]
+fn a_large_zero_based_coordinate_leaves_the_next_request_available() {
+    let program = scratch("coordinates").join("entry.fipe");
+    std::fs::write(&program, "[11] | sort\n").unwrap();
+    let max = i64::MAX;
+    let sent = drive(&[
+        json!({"type":"request","command":"initialize","seq":1,
+            "arguments":{"linesStartAt1":false,"columnsStartAt1":false}}),
+        json!({"type":"request","command":"launch","seq":2,"arguments":{"program":program}}),
+        json!({"type":"request","command":"setBreakpoints","seq":3,
+            "arguments":{"source":{"path":program},"breakpoints":[
+                {"line":max},{"line":0,"column":max},{"line":0,"column":5,"endLine":max,"endColumn":max}]}}),
+        json!({"type":"request","command":"breakpointLocations","seq":4,
+            "arguments":{"source":{"path":program},"line":max,"column":max,"endLine":max,"endColumn":max}}),
+        json!({"type":"request","command":"threads","seq":5}),
+    ]);
+    let marks = &sent[3]["body"]["breakpoints"];
+    assert_eq!(
+        marks[0],
+        json!({"id":1,"line":0,"verified":false,
+        "message":"error[CLI103] cli.dap.break-line: the breakpoint needs a positive source line"})
+    );
+    assert_eq!(
+        marks[1],
+        json!({"id":2,"line":0,"verified":false,
+        "message":"error[CLI104] cli.dap.break-column: the pipe position needs a positive source line and column"})
+    );
+    assert_eq!(
+        marks[2],
+        json!({"id":3,"line":0,"column":5,"verified":true})
+    );
+    assert_eq!(sent[4]["body"]["breakpoints"], json!([]));
+    assert_eq!(sent[5]["request_seq"], 5);
+    assert_eq!(sent[5]["success"], true);
 }

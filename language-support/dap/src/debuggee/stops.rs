@@ -52,7 +52,19 @@ impl Debuggee {
                     };
                     (category, &record.fields[0])
                 }
-                value => ("stdout", value),
+                Value::Unit
+                | Value::Resource(_)
+                | Value::Int(_)
+                | Value::Big(_)
+                | Value::F32(_)
+                | Value::F64(_)
+                | Value::Text(_)
+                | Value::Seq(_)
+                | Value::Tuple(_)
+                | Value::Record(_)
+                | Value::Function(_)
+                | Value::Meaning(_)
+                | Value::Packed(_) => ("stdout", value),
             };
             if *value != Value::Unit {
                 output(out, category, &format!("{}\n", show(value, tables)));
@@ -152,6 +164,11 @@ impl Debuggee {
         if self.in_receiver_adapter() {
             return;
         }
+        // An empty body still returns unit. Its placeholder node zero
+        // has no source when the whole program has no nodes.
+        if self.view().tables().nodes.is_empty() {
+            return;
+        }
         let depth = self.depth();
         self.tracks.truncate(depth);
         let before = value.is_none();
@@ -171,10 +188,12 @@ impl Debuggee {
         {
             return;
         }
-        let name = &tables.namespaces[entry.namespace];
         let line = Some((
             entry.namespace,
-            self.files.position(name, entry.span.start).0,
+            self.files
+                .at(tables, entry.namespace)
+                .line_col(entry.span.start)
+                .0,
         ));
         let pipe =
             lines::pipe_of(node, tables, &self.pipes).map(|pipe| pipe.node);

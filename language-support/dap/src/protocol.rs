@@ -1,8 +1,23 @@
 //! The wire: Debug Adapter Protocol messages, each a JSON body after a
 //! `Content-Length` header, and the few message shapes the adapter
 //! sends.
+#![deny(clippy::wildcard_enum_match_arm)]
+use fipe_base::error::{cli, Entry};
 use serde_json::{json, Value};
 use std::io::{self, BufRead, Read, Write};
+
+/// Label one detail in a response or event.
+pub(crate) fn diagnostic(
+    entry: &Entry,
+    detail: impl std::fmt::Display,
+) -> String {
+    let detail = detail.to_string();
+    format!(
+        "{}: {}",
+        entry.label(),
+        fipe_semantic::decl::visible(&detail)
+    )
+}
 
 /// The longest body the adapter reads; a longer one is discarded
 /// unread and reported, never allocated.
@@ -16,10 +31,10 @@ pub const MAX_HEADER_BYTES: usize = 32768;
 fn header_line(
     input: &mut impl BufRead,
     used: &mut usize,
-) -> io::Result<Option<String>> {
+) -> Result<Option<String>, (&'static Entry, io::Error)> {
     let mut line = Vec::new();
     loop {
-        let available = input.fill_buf()?;
+        let available = input.fill_buf().map_err(read_error)?;
         if available.is_empty() {
             if line.is_empty() {
                 return Ok(None);
@@ -31,15 +46,21 @@ fn header_line(
             .position(|byte| *byte == b'\n')
             .map_or(available.len(), |at| at + 1);
         if count > MAX_HEADER_LINE - line.len() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "header line exceeds 8192 bytes",
+            return Err((
+                &cli::DAP_HEADER_LINE,
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "header line exceeds 8192 bytes",
+                ),
             ));
         }
         if count > MAX_HEADER_BYTES - *used {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "headers exceed 32768 bytes",
+            return Err((
+                &cli::DAP_HEADERS,
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "headers exceed 32768 bytes",
+                ),
             ));
         }
         let complete = available[count - 1] == b'\n';
@@ -50,9 +71,12 @@ fn header_line(
             break;
         }
     }
-    String::from_utf8(line)
-        .map(Some)
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+    String::from_utf8(line).map(Some).map_err(|error| {
+        (
+            &cli::DAP_HEADER_TEXT,
+            io::Error::new(io::ErrorKind::InvalidData, error),
+        )
+    })
 }
 
 /// What one framed message on the input is.
@@ -75,6 +99,43 @@ pub enum Incoming {
 /// A failed read or a header exceeding [`MAX_HEADER_LINE`] or
 /// [`MAX_HEADER_BYTES`]. Over-limit headers are fatal, not recoverable messages.
 pub fn read(input: &mut impl BufRead) -> io::Result<Option<Incoming>> {
+    read_message(input, |_, reason| Incoming::Malformed(reason))
+        .map_err(|(_, error)| error)
+}
+
+/// Read as [`read`] does, labelling a recoverable message for the client.
+/// A read that ends the session retains the original I/O error.
+///
+/// ```
+/// use fipe_dap::protocol::{read_with_entry, Incoming};
+/// let mut input = &b"Content-Length: 1\r\n\r\n{"[..];
+/// let Some(Incoming::Malformed(message)) = read_with_entry(&mut input).unwrap()
+///     else { panic!() };
+/// assert!(message.starts_with("error[CLI087] cli.dap.json:"));
+/// let mut long = &b"x".repeat(8193)[..];
+/// let (entry, error) = read_with_entry(&mut long).unwrap_err();
+/// assert_eq!(entry.id, "CLI081");
+/// assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+/// ```
+///
+/// # Errors
+/// The catalogue entry and I/O error for an unreadable stream or header.
+pub fn read_with_entry(
+    input: &mut impl BufRead,
+) -> Result<Option<Incoming>, (&'static Entry, io::Error)> {
+    read_message(input, |entry, reason| {
+        Incoming::Malformed(diagnostic(entry, reason))
+    })
+}
+
+const fn read_error(error: io::Error) -> (&'static Entry, io::Error) {
+    (&cli::DAP_READ, error)
+}
+
+fn read_message(
+    input: &mut impl BufRead,
+    malformed: fn(&Entry, String) -> Incoming,
+) -> Result<Option<Incoming>, (&'static Entry, io::Error)> {
     let mut length = None;
     let mut header = false;
     let mut used = 0;
@@ -100,23 +161,29 @@ pub fn read(input: &mut impl BufRead) -> io::Result<Option<Incoming>> {
     let length = match length {
         Some(Ok(length)) => length,
         Some(Err(_)) => {
-            return Ok(Some(Incoming::Malformed(String::from(
-                "the Content-Length header is not a number",
-            ))))
+            return Ok(Some(malformed(
+                &cli::DAP_LENGTH,
+                String::from("the Content-Length header is not a number"),
+            )))
         }
         None => {
-            return Ok(Some(Incoming::Malformed(String::from(
-                "a message without a Content-Length header",
-            ))))
+            return Ok(Some(malformed(
+                &cli::DAP_MISSING_LENGTH,
+                String::from("a message without a Content-Length header"),
+            )))
         }
     };
     if length > MAX_LENGTH {
         let wanted = u64::try_from(length).unwrap_or(u64::MAX);
-        io::copy(&mut input.by_ref().take(wanted), &mut io::sink())?;
-        return Ok(Some(Incoming::Malformed(format!(
-            "a message of {length} bytes is longer than the {MAX_LENGTH} \
+        io::copy(&mut input.by_ref().take(wanted), &mut io::sink())
+            .map_err(read_error)?;
+        return Ok(Some(malformed(
+            &cli::DAP_BODY_SIZE,
+            format!(
+                "a message of {length} bytes is longer than the {MAX_LENGTH} \
              the adapter reads"
-        ))));
+            ),
+        )));
     }
     let mut body = vec![0; length];
     match input.read_exact(&mut body) {
@@ -124,10 +191,12 @@ pub fn read(input: &mut impl BufRead) -> io::Result<Option<Incoming>> {
         Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => {
             return Ok(None)
         }
-        Err(error) => return Err(error),
+        Err(error) => return Err(read_error(error)),
     }
     Ok(Some(serde_json::from_slice(&body).map_or_else(
-        |error| Incoming::Malformed(format!("the body is not JSON: {error}")),
+        |error| {
+            malformed(&cli::DAP_JSON, format!("the body is not JSON: {error}"))
+        },
         Incoming::Message,
     )))
 }

@@ -124,3 +124,80 @@ fn launch_input_refusals_still_describe_the_input_spot() {
          resource references"
     );
 }
+
+#[test]
+fn source_references_stop_at_the_largest_positive_protocol_id() {
+    let dir = std::env::temp_dir()
+        .join(format!("fipe-dap-sources-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let program = dir.join("sort.fipe");
+    fs::write(&program, "[3, 1, 2] | sort").unwrap();
+    let mut session = Session {
+        last_source: i32::MAX - 1,
+        ..Session::default()
+    };
+    for _ in 0..2 {
+        session.handle(&json!({"type":"request","command":"launch","arguments":{"program":program,"budget":6}}));
+        session
+            .handle(&json!({"type":"request","command":"configurationDone"}));
+        session.settle();
+        assert!(session.stopped());
+        if session.last_source == i32::MAX {
+            assert_eq!(session.stack_trace().unwrap_err(),"error[CLI101] cli.dap.source-limit: no source references remain in this session");
+            assert!(session
+                .source(&json!({"sourceReference":i32::MAX}))
+                .is_err());
+        } else {
+            let stack = session.stack_trace().unwrap();
+            assert_eq!(
+                stack["stackFrames"][0]["source"]["sourceReference"],
+                i32::MAX
+            );
+            assert_eq!(session.stack_trace().unwrap(), stack);
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn replacing_a_file_with_recorded_text_gives_the_frame_a_reference() {
+    let text = "# Here\n\n42\n";
+    let code = Executable::check_script(
+        text,
+        "owner",
+        vec![],
+        &fipe_host::declarations(),
+        check::Options::default(),
+        Limits::default(),
+        ProducerLimits::default(),
+    )
+    .unwrap()
+    .into_executable()
+    .unwrap();
+    let host = Host::Live(
+        Box::new(fipe_host::Host::new(fipe_host::Policy::none())),
+        fipe_host::checked_declarations(),
+    );
+    let mut files = Files::default();
+    let path = Path::new("earlier.fipe");
+    files.push_origin(Origin::This, Some(path.into()), "1".into());
+    files.push_origin(Origin::This, None, text.into());
+    let mut run = Debuggee::new(&code, files, host, None, None).unwrap();
+    let points = run.set_breakpoints(path, &[json!({"line":3})]);
+    assert!(points[0].get("id").is_none());
+    assert!(points[0]["message"]
+        .as_str()
+        .unwrap()
+        .starts_with("error[CLI102]"));
+    run.start(true);
+    let mut session = Session {
+        debuggee: Some(Box::new(run)),
+        ..Session::default()
+    };
+    session.settle();
+    let stack = session.stack_trace().unwrap();
+    let frame = &stack["stackFrames"][0];
+    assert_eq!(frame["line"], 3);
+    assert_eq!(frame["source"], json!({"name":"main","sourceReference":1}));
+    assert_eq!(session.source(&frame["source"]).unwrap()["content"], text);
+}

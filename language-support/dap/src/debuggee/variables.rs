@@ -3,8 +3,10 @@ use super::{installed, Debuggee, Phase, PipeState};
 use crate::{
     inspect::{self, Item},
     lines,
+    protocol::diagnostic,
 };
-use fipe_hir::hir::{Kind, Tables};
+use fipe_base::error::cli;
+use fipe_hir::hir::{Definition, Kind, Tables};
 use fipe_value::value::Value;
 use serde_json::{json, Value as Json};
 
@@ -13,7 +15,7 @@ type Named = Vec<(String, Item)>;
 
 impl Debuggee {
     /// The scopes of a frame: Locals, Captures, Globals, the Pipe of the
-    /// top frame's stop, Effects and Budget.
+    /// top frame's stop, Effects and Budget. See [`Self::evaluate`].
     pub fn scopes(&mut self, frame: usize) -> Vec<Json> {
         let view = installed(self.run.machine());
         let tables = view.tables();
@@ -27,7 +29,12 @@ impl Debuggee {
                 scopes.push(scope("Captures", reference));
             }
         }
-        let globals = self.globals(tables);
+        let globals: Named = self
+            .globals(tables)
+            .map(|(definition, value)| {
+                (definition.label.clone(), Item::Value(value.clone()))
+            })
+            .collect();
         if !globals.is_empty() {
             let reference = self.references.add(globals);
             scopes.push(scope("Globals", reference));
@@ -71,9 +78,12 @@ impl Debuggee {
                 Some((name, Item::Value(value.clone())))
             })
             .collect();
-        let slots = match &tables.nodes[body.node].kind {
-            Kind::Function { captures, .. } => captures.as_slice(),
-            _ => &[],
+        let slots = if let Kind::Function { captures, .. } =
+            &tables.nodes[body.node].kind
+        {
+            captures.as_slice()
+        } else {
+            &[]
         };
         let captures = frame
             .captures
@@ -94,27 +104,26 @@ impl Debuggee {
     fn slot_name(&self, slot: usize, tables: &Tables) -> Option<String> {
         let (namespace, span) = tables.slots.get(slot)?.name?;
         self.files
-            .slice(&tables.namespaces[namespace], span)
+            .at(tables, namespace)
+            .slice(span)
             .map(str::to_string)
     }
 
-    /// The module-level values the runs so far stored, of the program
-    /// and the file modules it loaded, by name.
-    fn globals(&self, tables: &Tables) -> Named {
+    /// Stored values of the program and its files, in definition order.
+    fn globals<'a>(
+        &'a self,
+        tables: &'a Tables,
+    ) -> impl Iterator<Item = (&'a Definition, &'a Value)> {
         self.run
             .machine()
             .globals()
-            .filter_map(|(definition, value)| {
+            .filter_map(move |(definition, value)| {
                 let definition = &tables.definitions[definition];
-                let namespace = &tables.namespaces[definition.namespace];
                 self.files
-                    .get(namespace)
+                    .site(tables, definition.namespace)
                     .is_some_and(|file| file.path.is_some())
-                    .then(|| {
-                        (definition.label.clone(), Item::Value(value.clone()))
-                    })
+                    .then_some((definition, value))
             })
-            .collect()
     }
 
     /// The pipe the stop is at: its mark, the value fed to it, the side
@@ -207,6 +216,34 @@ impl Debuggee {
 
     /// The value of a name bound in a frame: its latest local of that
     /// name, else a capture, else a module-level value.
+    /// Prefer a stored value in the frame's namespace. If there is
+    /// none, use the first matching value in the Globals scope.
+    ///
+    /// ```
+    /// use fipe_dap::{debuggee::Debuggee, lines::Files, run::Host};
+    /// use fipe_admit::admit::Executable;
+    /// use fipe_host::{Host as StdHost, Policy};
+    /// use fipe_semantic::resolve::Origin;
+    /// let entry = "use leaf\nanswer: Integer = 24\nleaf.read answer";
+    /// let leaf = "pub answer: Integer = 9\n\
+    ///             pub read: Integer -> Integer = n => {\n    answer\n}";
+    /// let code = Executable::check_script(entry, "owner", vec![("leaf".into(), leaf.into())],
+    ///     &fipe_host::declarations(), Default::default(), Default::default(),
+    ///     Default::default()).unwrap().into_executable().unwrap();
+    /// let host = Host::Live(Box::new(StdHost::new(Policy::none())),
+    ///     fipe_host::checked_declarations());
+    /// let mut files = Files::default();
+    /// let path = std::path::Path::new("leaf.fipe");
+    /// files.push_origin(Origin::This, Some("owner.fipe".into()), entry.into());
+    /// files.push_origin(Origin::File("leaf".into()), Some(path.into()), leaf.into());
+    /// let mut run = Debuggee::new(&code, files, host, None, None).unwrap();
+    /// run.set_breakpoints(path, &[serde_json::json!({"line": 3})]);
+    /// run.start(false);
+    /// run.advance(100, &mut Default::default());
+    /// assert_eq!(run.evaluate("answer", 0).unwrap()["result"], "9");
+    /// assert_eq!(run.evaluate("answer", 1).unwrap()["result"], "24");
+    /// assert!(run.scopes(0).iter().any(|scope| scope["name"] == "Globals"));
+    /// ```
     ///
     /// # Errors
     /// When `expression` is not a name, or names nothing in the frame.
@@ -217,7 +254,8 @@ impl Debuggee {
     ) -> Result<Json, String> {
         let name = expression.trim();
         if !is_name(name) {
-            return Err(String::from(
+            return Err(diagnostic(
+                &cli::DAP_EXPRESSION,
                 "evaluate takes a name bound in the frame, not an expression",
             ));
         }
@@ -228,10 +266,23 @@ impl Debuggee {
             .into_iter()
             .rev()
             .chain(captures)
-            .chain(self.globals(tables))
-            .find(|(bound, _)| bound == name);
-        let Some((_, item)) = found else {
-            return Err(format!("{name} is not bound in this frame"));
+            .find(|(bound, _)| bound == name)
+            .map(|(_, item)| item)
+            .or_else(|| {
+                let namespace = self.stack_namespace(tables, frame);
+                self.globals(tables)
+                    .filter(|(definition, _)| definition.label == name)
+                    // Equal keys keep the first value in Globals order.
+                    .min_by_key(|(definition, _)| {
+                        Some(definition.namespace) != namespace
+                    })
+                    .map(|(_, value)| Item::Value(value.clone()))
+            });
+        let Some(item) = found else {
+            return Err(diagnostic(
+                &cli::DAP_UNBOUND,
+                format_args!("{name} is not bound in this frame"),
+            ));
         };
         let variable = self.references.variable(name, &item, tables);
         Ok(json!({
