@@ -2,14 +2,23 @@
 //! each place that spells it.
 #![deny(clippy::wildcard_enum_match_arm)]
 
-use fipe_ast::documentation;
+use std::borrow::Cow;
+use std::collections::BTreeMap;
+
+use fipe_ast::{ast, documentation};
 use fipe_base::error::{cli, Entry};
-use fipe_base::token::Kind;
+use fipe_base::token::{Kind, Span};
 use fipe_lex::lex::lex;
 use fipe_parse::parse;
-use fipe_semantic::resolve::{self, Origin, Target};
+use fipe_semantic::resolve::{
+    self, Alias, Origin, Reference, Resolved, Target,
+};
+
+use crate::{analysis::Analysis, loader::Host};
 
 type Selection<T> = Result<T, (&'static Entry, &'static str)>;
+
+pub(crate) const HOST_NAME: &str = "a prelude or host name cannot be renamed";
 
 const NO_NAME: (&Entry, &str) =
     (&cli::LSP_RENAME_TARGET, "nothing here can be renamed");
@@ -59,10 +68,9 @@ fn renamed_with_entry(target: &Target, on_head: bool) -> Selection<Target> {
         | Target::Constructor { origin, .. }
         | Target::Type { origin, .. } => match origin {
             Origin::This | Origin::File(_) => Ok(target.clone()),
-            Origin::Prelude | Origin::Commands | Origin::Host(_) => Err((
-                &cli::LSP_RENAME_EXTERNAL,
-                "a prelude or host name cannot be renamed",
-            )),
+            Origin::Prelude | Origin::Commands | Origin::Host(_) => {
+                Err((&cli::LSP_RENAME_EXTERNAL, HOST_NAME))
+            }
             Origin::Line(_) => Err((
                 &cli::LSP_RENAME_LINE,
                 "a session line's name cannot be renamed",
@@ -161,6 +169,13 @@ pub enum Symbol {
 }
 
 impl Symbol {
+    pub(crate) const fn origin(&self) -> Option<&Origin> {
+        match self {
+            Self::Target(target) => crate::origin(target),
+            Self::Alias(alias) => Some(&alias.origin),
+        }
+    }
+
     #[must_use]
     pub fn with_origin(&self, origin: Origin) -> Self {
         match self {
@@ -177,12 +192,28 @@ impl Symbol {
 
 /// Select the source binding at a byte offset in the document.
 ///
+/// In a qualified type member, the name before the member denotes
+/// the type. An import itself may have two bindings. The editor
+/// checks the uses in other scripts before deciding which to edit.
+/// This helper has only the loaded files when following a public
+/// type alias. In `bridge.Known.answer`, if `Known` aliases a host
+/// type, identifying its declaration requires the current host.
+/// The helper declines that selection. The editor supplies the host
+/// and can rename the alias in the script.
+///
 /// ```
 /// use fipe_lsp::{actions::rename::selected, analysis::Analysis, loader::Host};
 /// let text = "count = 4\ncount\n";
 /// let analysis = Analysis::new(text, None, &Host::default(), &|_| None);
 /// let (_, name) = selected(&analysis, text.rfind("count").unwrap()).unwrap();
 /// assert_eq!(name, "count");
+/// let path = std::env::temp_dir().join("entry.fipe");
+/// let text = "use lib\nlib.Light.answer\n";
+/// let library = "pub type Light { Light, Dark }\nimpl Light { pub answer = 4 }\n";
+/// let analysis = Analysis::new(text, Some(&path), &Host::default(), &|_| Some(library.into()));
+/// let (name, _) = selected(&analysis, 12).unwrap();
+/// use fipe_lsp::actions::rename::Symbol;
+/// assert!(matches!(name, Symbol::Target(fipe_semantic::resolve::Target::Type { .. })));
 /// ```
 ///
 /// # Errors
@@ -192,14 +223,149 @@ pub fn selected(
     analysis: &crate::analysis::Analysis,
     offset: usize,
 ) -> Result<(Symbol, String), &'static str> {
-    selected_with_entry(analysis, offset).map_err(|(_, reason)| reason)
+    let reference = reference_at(analysis, offset, None);
+    selected_with_entry(analysis, offset, reference.as_deref())
+        .map_err(|(_, reason)| reason)
+}
+
+pub(crate) fn qualifiers<'a>(
+    text: &str,
+    resolved: &'a Resolved,
+) -> BTreeMap<usize, &'a Origin> {
+    resolved
+        .references
+        .iter()
+        .filter_map(|reference| {
+            let Target::Module(origin) = &reference.target else {
+                return None;
+            };
+            let end = reference.span.end;
+            (text.as_bytes().get(end) == Some(&b'.'))
+                .then_some((end + 1, origin))
+        })
+        .collect()
+}
+
+/// A dotted segment is normally recorded as a value between two dots.
+/// For `m.T.member.field` the expression names a type member, with one
+/// further field. Count back over that tail to find the actual type name.
+pub(crate) fn member_types<'a>(
+    syntax: &'a ast::Module,
+    resolved: &'a Resolved,
+) -> impl Iterator<Item = (Span, &'a str, &'a Target)> {
+    resolved.expressions().filter_map(|(id, target)| {
+        let (head, tail) = if let Target::Members { head, members } = target {
+            (head.as_ref(), members.len())
+        } else {
+            (target, 0)
+        };
+        let Target::TypeMember { ty, .. } = head else {
+            return None;
+        };
+        // A script can export a local alias for a type from the host.
+        if !matches!(ty.as_ref(), Target::Type { .. }) {
+            return None;
+        }
+        let (ast::ExprKind::Name(name) | ast::ExprKind::Instance { name, .. }) =
+            &syntax.expr(id)?.kind
+        else {
+            return None;
+        };
+        let index = name.segments.len().checked_sub(2 + tail)?;
+        if index == 0 {
+            // An unqualified type already has its exact local binding.
+            return None;
+        }
+        let spelling = name.segments[index].as_str();
+        let start = name.span.start
+            + name.segments[..index]
+                .iter()
+                .map(|part| part.len() + 1)
+                .sum::<usize>();
+        let span = Span {
+            start,
+            end: start + spelling.len(),
+        };
+        Some((span, spelling, ty.as_ref()))
+    })
+}
+
+/// The type and a constructor exported under the same spelling can
+/// have different aliases. A public import may also pass an alias on.
+pub(crate) fn type_aliases(
+    origin: &Origin,
+    resolved: &Resolved,
+) -> BTreeMap<String, Alias> {
+    let aliases: BTreeMap<_, _> = resolved
+        .references
+        .iter()
+        .filter_map(|r| {
+            let alias = r.alias.as_ref()?;
+            matches!(r.target, Target::Type { .. }).then_some((r.span, alias))
+        })
+        .collect();
+    resolved
+        .exports
+        .iter()
+        .filter_map(|export| {
+            let Target::Type { .. } = export.target else {
+                return None;
+            };
+            let mut alias = (*aliases.get(&export.span)?).clone();
+            if alias.origin == Origin::This {
+                alias.origin = origin.clone();
+            }
+            Some((export.name.clone(), alias))
+        })
+        .collect()
+}
+
+pub(crate) fn reference_at<'a>(
+    analysis: &'a Analysis,
+    offset: usize,
+    host: Option<&Host>,
+) -> Option<Cow<'a, Reference>> {
+    let Some((span, spelling, ty)) =
+        member_types(&analysis.module, &analysis.resolved)
+            .find(|(span, _, _)| span.start <= offset && offset <= span.end)
+    else {
+        return analysis.reference_at(offset).map(Cow::Borrowed);
+    };
+    let alias = analysis.resolved.references.iter().find_map(|reference| {
+        let Target::Module(origin @ Origin::File(stem)) = &reference.target
+        else {
+            return None;
+        };
+        if reference.span.end + 1 != span.start
+            || crate::origin(ty) == Some(origin)
+        {
+            return None;
+        }
+        if host.is_none() && matches!(crate::origin(ty), Some(Origin::Host(_)))
+        {
+            return None;
+        }
+        let index =
+            analysis.files.iter().position(|file| &file.stem == stem)?;
+        let module = host.map_or_else(
+            || analysis.file_resolved(&Host::default(), index),
+            |host| analysis.file_resolved(host, index),
+        );
+        type_aliases(origin, &module).remove(spelling)
+    });
+    Some(Cow::Owned(Reference {
+        span,
+        target: ty.clone(),
+        alias,
+    }))
 }
 
 pub(crate) fn selected_with_entry(
     analysis: &crate::analysis::Analysis,
     offset: usize,
+    reference: Option<&Reference>,
 ) -> Selection<(Symbol, String)> {
-    if let Some(reference) = analysis.reference_at(offset) {
+    if let Some(reference) = reference {
         if let Some(alias) = &reference.alias {
             if !matches!(alias.origin, Origin::This | Origin::File(_)) {
                 return Err((
@@ -234,11 +400,76 @@ pub(crate) fn selected_with_entry(
     Ok((Symbol::Target(target), old))
 }
 
-/// Exact source segments that a rename may change, preserving explicit aliases.
+/// A record has one declaration in two namespaces. An explicitly named
+/// constructor has a declaration of its own. Navigation also lists
+/// same-named constructors when looking up a type's references.
+#[derive(Clone, Copy)]
+pub(crate) enum Matching {
+    Exact,
+    Record,
+    References,
+}
+
+/// Name segments recorded in one resolution, preserving explicit aliases.
+///
+/// This list alone can give a constructor or no segment for the type
+/// in `lib.Light.answer`. Editor rename also reads the expression.
+///
+/// For an imported type, use [`crate::analysis::Analysis::rename_references`]
+/// to check its constructor against the declaration in the other file.
+///
+/// ```
+/// use fipe_lsp::{actions::rename, analysis::Analysis, loader::Host};
+/// let text = "type Light { Light, Dark }\np: Light = Light\n";
+/// let analysis = Analysis::new(text, None, &Host::default(), &|_| None);
+/// let (ty, _) = rename::selected(&analysis, 5).unwrap();
+/// let start = text.find(": Light").unwrap() + 2;
+/// assert_eq!(rename::sites(&analysis.resolved, &ty), [(start, start + 5)]);
+/// ```
 #[must_use]
 pub fn sites(
     resolved: &resolve::Resolved,
     symbol: &Symbol,
+) -> Vec<(usize, usize)> {
+    let matching = if symbol.origin() == Some(&Origin::This) {
+        declared(resolved, symbol)
+    } else {
+        Matching::References
+    };
+    matching_sites(resolved, symbol, matching)
+}
+
+pub(crate) fn declared(owner: &resolve::Resolved, symbol: &Symbol) -> Matching {
+    let name = match symbol {
+        Symbol::Target(Target::Type { name, .. }) => name,
+        Symbol::Target(Target::Constructor { ty, name, .. }) if ty == name => {
+            name
+        }
+        Symbol::Target(_) | Symbol::Alias(_) => return Matching::Exact,
+    };
+    let ty = Target::Type {
+        origin: Origin::This,
+        name: name.clone(),
+    };
+    let constructor = Target::Constructor {
+        origin: Origin::This,
+        ty: name.clone(),
+        name: name.clone(),
+    };
+    if owner
+        .site(&ty)
+        .is_some_and(|site| owner.site(&constructor) == Some(site))
+    {
+        Matching::Record
+    } else {
+        Matching::Exact
+    }
+}
+
+pub(crate) fn matching_sites(
+    resolved: &resolve::Resolved,
+    symbol: &Symbol,
+    matching: Matching,
 ) -> Vec<(usize, usize)> {
     let local = match symbol {
         Symbol::Target(target) => resolved
@@ -254,10 +485,8 @@ pub fn sites(
             Symbol::Alias(alias) => reference.alias.as_ref() == Some(alias),
             Symbol::Target(target) => {
                 reference.alias.is_none()
-                    && (same(&reference.target, target)
-                        || local.as_ref().is_some_and(|target| {
-                            same(&reference.target, target)
-                        }))
+                    && (same(&reference.target, target, matching)
+                        || local.as_ref() == Some(&reference.target))
             }
         };
         let span = (reference.span.start, reference.span.end);
@@ -268,11 +497,20 @@ pub fn sites(
     found.into_iter().collect()
 }
 
-fn same(found: &Target, target: &Target) -> bool {
+fn same(found: &Target, target: &Target, matching: Matching) -> bool {
+    let constructor_of = |value: &Target, ty: &Target| {
+        matches!((value, ty),
+            (Target::Constructor { origin, ty, name }, Target::Type { origin: wanted, name: declared })
+                if origin == wanted && ty == declared && name == declared)
+    };
     found == target
-        || matches!((found, target),
-        (Target::Constructor { origin, ty, name }, Target::Type { origin: wanted, name: declared })
-            if origin == wanted && ty == declared && name == declared)
+        || match matching {
+            Matching::Exact => false,
+            Matching::Record => {
+                constructor_of(found, target) || constructor_of(target, found)
+            }
+            Matching::References => constructor_of(found, target),
+        }
 }
 
 /// Whether a replacement name could capture an existing name in an affected file.

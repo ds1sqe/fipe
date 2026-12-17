@@ -51,6 +51,41 @@ fn unix_paths_preserve_filename_bytes_and_backslashes() {
     ));
 }
 
+#[cfg(unix)]
+#[test]
+fn an_edit_address_names_the_exact_file() {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+
+    let bytes = Path::new(OsStr::from_bytes(b"/file-\xff.fipe"));
+    let text = Path::new("/file-�.fipe");
+    assert_eq!(of(bytes), of(text));
+    assert!(for_edit(bytes).is_none());
+    assert!(for_edit(Path::new("relative.fipe")).is_none());
+    for file in [text, Path::new("/café %FF\\\t\n.fipe")] {
+        assert_eq!(for_edit(file), Some(of(file)));
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn an_edit_preserves_disk_and_share_paths() {
+    use std::{ffi::OsString, os::windows::ffi::OsStringExt};
+
+    for file in [
+        Path::new(r"D:\dir space\file.fipe"),
+        Path::new(r"\\?\D:\dir space\file.fipe"),
+        Path::new(r"\\server\share\file.fipe"),
+        Path::new(r"\\?\UNC\server\share\file.fipe"),
+    ] {
+        assert_eq!(for_edit(file), Some(of(file)));
+    }
+    let mut name = OsString::from("D:\\letter-");
+    name.push(OsString::from_wide(&[0xd800]));
+    name.push(".fipe");
+    assert!(for_edit(Path::new(&name)).is_none());
+    assert!(for_edit(Path::new(r"\\.\COM1")).is_none());
+}
+
 #[cfg(windows)]
 #[test]
 fn windows_drive_paths_use_standard_file_uris() {

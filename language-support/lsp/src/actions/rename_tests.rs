@@ -80,3 +80,75 @@ fn rename_targets_keep_the_public_reason_and_select_a_specific_entry() {
         assert_eq!(renamed(target, on_head), Err(reason));
     }
 }
+
+#[test]
+fn a_public_type_alias_is_selected_at_both_ends_of_its_member_use() {
+    let host = Host::default();
+    let entry = std::env::temp_dir().join("entry.fipe");
+    let script = "use bridge\nbridge.Known.answer\n";
+    let public = "pub use sun.Spark as Known\npub use sky.Dusk as Known\n";
+    let analysis = Analysis::new(script, Some(&entry), &host, &|path| {
+        let text = match path.file_name()?.to_str()? {
+            "bridge.fipe" => public,
+            "sun.fipe" => {
+                "pub type Spark { Dark, Pale }\nimpl Spark { pub answer = 4 }\n"
+            }
+            "sky.fipe" => "pub type Sky { Dusk, Cloud }\n",
+            _ => return None,
+        };
+        Some(text.to_owned())
+    });
+    let start = script.find("Known").unwrap();
+    for offset in [start, start + 5] {
+        let (name, old) = selected(&analysis, offset).unwrap();
+        assert_eq!(old, "Known");
+        let Symbol::Alias(alias) = name else {
+            panic!("expected the alias declared in bridge");
+        };
+        assert_eq!(alias.origin, Origin::File("bridge".into()));
+        assert_eq!(alias.site.start, public.find("Known").unwrap());
+        assert_eq!(alias.site.end, alias.site.start + 5);
+    }
+    assert!(selected(&analysis, script.find("answer").unwrap()).is_err());
+}
+
+#[test]
+fn selecting_the_alias_of_a_host_type_before_a_member_needs_the_host() {
+    let dir = std::env::temp_dir().join("host-type");
+    let input = crate::loader::Interface {
+        module: "sun".into(),
+        path: dir.join("api.fipi"),
+    };
+    let ty = "pub type Spark { Dark, Pale }\nimpl Spark { pub answer = 4 }\n";
+    let host = Host::default()
+        .with_interfaces_open(&[input], &|_| Some(ty.into()))
+        .unwrap();
+    let script = "use bridge\nbridge.Known.answer\n";
+    for public in [
+        "pub use sun.Spark as Known\n",
+        "pub use sun.Spark as Known\npub use sky.Dusk as Known\n",
+    ] {
+        let entry = dir.join("entry.fipe");
+        let analysis = Analysis::new(script, Some(&entry), &host, &|path| {
+            let text = match path.file_name()?.to_str()? {
+                "bridge.fipe" => public,
+                "sky.fipe" => "pub type Sky { Dusk, Cloud }\n",
+                _ => return None,
+            };
+            Some(text.to_owned())
+        });
+        for offset in [18, 23] {
+            assert!(selected(&analysis, offset).is_err());
+            let reference = reference_at(&analysis, offset, Some(&host));
+            let (symbol, spelling) =
+                selected_with_entry(&analysis, offset, reference.as_deref())
+                    .unwrap();
+            assert_eq!(spelling, "Known");
+            let Symbol::Alias(alias) = symbol else {
+                panic!("expected the type alias in bridge");
+            };
+            assert_eq!(alias.origin, Origin::File("bridge".into()));
+            assert_eq!(alias.site, Span { start: 21, end: 26 });
+        }
+    }
+}

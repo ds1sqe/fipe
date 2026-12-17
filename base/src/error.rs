@@ -290,7 +290,14 @@ pub mod nat;
 /// ```
 /// use fipe_base::error::cli;
 /// assert_eq!(cli::ALL[0], &cli::MISSING_COMMAND);
+/// assert_eq!(cli::LSP_RENAME_EXTERNAL.id, "CLI147");
+/// assert_eq!(cli::LSP_RENAME_EXTERNAL.code, "cli.lsp.rename-external");
 /// assert_eq!(cli::LSP_RENAME_DISCARD.id, "CLI154");
+/// assert_eq!(cli::LSP_RENAME_PATH.id, "CLI155");
+/// assert_eq!(cli::LSP_RENAME_PATH.code, "cli.lsp.rename-path");
+/// assert_eq!(cli::LSP_RENAME_IMPORT.id, "CLI156");
+/// assert_eq!(cli::LSP_RENAME_IMPORT.code, "cli.lsp.rename-import");
+/// assert_eq!(cli::LSP_RENAME_IMPORT.kind, fipe_base::error::Kind::Refused);
 /// assert!(cli::ALL.is_sorted_by_key(|entry| entry.id));
 /// ```
 pub mod cli;

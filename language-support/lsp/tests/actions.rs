@@ -2,6 +2,8 @@
 //! examples, the conformance host and files written for the test.
 
 mod common;
+#[path = "actions/imports.rs"]
+mod imports;
 #[path = "actions/replacement.rs"]
 mod replacement;
 

@@ -3,6 +3,8 @@
 use fipe_ast::ast::ExprKind;
 use fipe_semantic::types::Scheme;
 
+use crate::actions::rename::{self, Matching, Symbol};
+
 use super::{
     ast, decl, declaration_lines, declared, export_site, import_spans,
     member_spans, name_at, namespace, origin, resolve, resolve_partial_at,
@@ -173,7 +175,7 @@ impl Analysis {
     }
 
     /// The resolution of file module `index`, as a used module.
-    pub(super) fn file_resolved(&self, host: &Host, index: usize) -> Resolved {
+    pub(crate) fn file_resolved(&self, host: &Host, index: usize) -> Resolved {
         let module = &self.files[index].module;
         resolve_partial_at(
             module,
@@ -433,33 +435,65 @@ impl Analysis {
         })
     }
 
-    /// Rename locations across the current document and its loaded modules.
+    /// Recorded name locations across the current document and its loaded modules.
+    ///
+    /// A record's type and constructor share a single declaration.
+    /// For a name such as `lib.Light.answer` the recorded segments alone
+    /// can omit the type or name a constructor. The editor's rename request
+    /// reads the expression too and checks imports used by other scripts.
+    ///
+    /// ```
+    /// use fipe_lsp::{actions::rename, analysis::Analysis, loader::Host};
+    /// let host = Host::default();
+    /// let text = "type Point { x: Integer }\np: Point = Point 4\n";
+    /// let analysis = Analysis::new(text, None, &host, &|_| None);
+    /// let (name, _) = rename::selected(&analysis, text.rfind("Point").unwrap()).unwrap();
+    /// assert_eq!(analysis.rename_references(&host, &name).len(), 3);
+    /// ```
     #[must_use]
     pub fn rename_references(
         &self,
         host: &Host,
-        symbol: &crate::actions::rename::Symbol,
+        symbol: &Symbol,
     ) -> Vec<Located> {
-        use crate::actions::rename::{self, Symbol};
-        let mut found: Vec<_> = rename::sites(&self.resolved, symbol)
-            .into_iter()
-            .map(|span| (Source::This, span))
-            .collect();
-        let defined_in = match symbol {
-            Symbol::Target(target) => origin(target).and_then(|origin| {
-                if let Origin::File(key) = origin {
-                    self.file_index(key)
-                } else {
-                    None
-                }
-            }),
-            Symbol::Alias(alias) => {
-                if let Origin::File(key) = &alias.origin {
-                    self.file_index(key)
-                } else {
-                    None
-                }
+        self.symbol_sites(host, symbol, self.rename_matching(host, symbol))
+    }
+
+    pub(crate) fn rename_matching(
+        &self,
+        host: &Host,
+        symbol: &Symbol,
+    ) -> Matching {
+        let Symbol::Target(Target::Type { .. } | Target::Constructor { .. }) =
+            symbol
+        else {
+            return Matching::Exact;
+        };
+        match symbol.origin() {
+            Some(Origin::This) => rename::declared(&self.resolved, symbol),
+            Some(Origin::File(stem)) => {
+                self.file_index(stem).map_or(Matching::Exact, |index| {
+                    rename::declared(&self.file_resolved(host, index), symbol)
+                })
             }
+            _ => Matching::Exact,
+        }
+    }
+
+    pub(crate) fn symbol_sites(
+        &self,
+        host: &Host,
+        symbol: &Symbol,
+        matching: Matching,
+    ) -> Vec<Located> {
+        let mut found: Vec<_> =
+            rename::matching_sites(&self.resolved, symbol, matching)
+                .into_iter()
+                .map(|span| (Source::This, span))
+                .collect();
+        let defined_in = match symbol.origin() {
+            Some(Origin::File(key)) => self.file_index(key),
+            _ => None,
         };
         for (index, _) in self
             .files
@@ -474,7 +508,7 @@ impl Analysis {
             };
             let resolved = self.file_resolved(host, index);
             found.extend(
-                rename::sites(&resolved, &local)
+                rename::matching_sites(&resolved, &local, matching)
                     .into_iter()
                     .map(|span| (Source::File(index), span)),
             );

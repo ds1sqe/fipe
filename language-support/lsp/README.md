@@ -257,9 +257,45 @@ What the actions do not do:
   example, rename `n` in `n = 4` or `n => n + 1` to `_v` to keep it.
   An explicit alias for a value or module and a parameter with a
   default can still be named `_`.
-- Rename follows companion owners to the root directory, examines its `.fipe`
-  root documents (including open buffers), and follows their imported graphs.
-  Other workspace operations retain their document/import/sibling scope.
+- Starting at a declaration, an import or a use, rename follows the
+  selected name to the file that declares it. For a public alias this
+  is the file that introduces the alias. Rename follows companion owners
+  to the root directory, examines its `.fipe` root documents (including
+  open buffers), and follows their imported graphs. Both paths recorded
+  for a selected interface stay outside script edits and conflict checks,
+  even if its canonical path ends in `.fipe`. A script can load that
+  file as a module. Its imports and uses must still resolve in the
+  last accepted text. If any would need to change, rename returns
+  `CLI147`. A client can still rename its own explicit alias. For
+  example, in `pub use sun.Spark as Known`, a script can rename
+  `Known` and its use in `bridge.Known.answer` even when the host
+  declares `Spark`. Rename uses the open text
+  and URI for each script. If several buffers name one file, the
+  request's own buffer takes priority. For other files, the server
+  prefers the URI it generates, then the first matching URI in sorted
+  order. Other workspace operations retain their document/import/sibling
+  scope.
+- If a file that needs an edit has no exact file URI, rename returns
+  `CLI155` without edits. Give the file a name the editor can open,
+  update references to that path and try again.
+- A record type and its constructor share a declaration and change
+  together. In `pub type Light { Light, Dark }` the type and constructor
+  have separate declarations. A single `use lib.Light` can import both.
+  In `lib.Light.answer`, `Light` names the type that declares `answer`.
+  This also holds in `lib.Light.answer.item`, where `item` is a field
+  of the result. The member and field themselves stay outside rename.
+  If only one is used, selecting `Light` in the import renames that
+  declaration. One explicit alias for both declarations can still be
+  renamed for both uses. Two separate aliases spelled `Known` can
+  refer to a type and a constructor from different modules.
+- When one import needs both declarations, renaming just one returns
+  `CLI156` without edits. Replace `use lib.Light` with `use lib` and
+  write `p: lib.Light = lib.Light`. Select the first `Light` on that
+  line for the type or the second for the constructor. Check users of
+  a public import too. For example, if `bridge.fipe` exports both
+  through `pub use lib.Light`, change it to `pub use lib`. In each
+  client replace `use bridge.Light` with `use bridge.lib` and qualify
+  the uses with `lib.` before trying the rename again.
 - Signature help knows labeled spots only: a function of bare spots
   answers nothing. Inlay hints and the annotation action write the
   scheme as `fipe-semantic` spells it, with its variables and obligations.

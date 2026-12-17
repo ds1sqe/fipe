@@ -150,6 +150,14 @@ pub(crate) fn same_path(left: &Path, right: &Path) -> bool {
     }
 }
 
+/// An edit must name the original file, even when another file's name
+/// contains the replacement character used by a lossy path conversion.
+pub(crate) fn for_edit(file: &Path) -> Option<Uri> {
+    file.to_str()?;
+    let uri = Uri::from_str(&file_uri(file)?).ok()?;
+    same_path(file, &path(&uri)?).then_some(uri)
+}
+
 /// The `file:` URI of an absolute path.
 ///
 /// # Panics

@@ -236,8 +236,7 @@ macro_rules! with_server {
                  place the cursor on its name.";
 
             LSP_RENAME_EXTERNAL: "CLI147", "cli.lsp.rename-external", Refused,
-                "The name belongs to declarations outside the editable \
-                 sources.",
+                "This rename requires a change outside the editable sources.",
                 "The language server cannot change prelude, command or \
                  host declarations or aliases declared outside the script \
                  and its file modules.",
@@ -311,6 +310,29 @@ macro_rules! with_server {
                  can still be named _.",
                 "Choose an unused name such as _v. Apply the edits to \
                  the definition and its uses in every affected file.";
+
+            LSP_RENAME_PATH: "CLI155", "cli.lsp.rename-path", Refused,
+                "The editor cannot address a file that needs an edit.",
+                "Rename needs a file URI that identifies each affected \
+                 script exactly. If the path changes when read back from \
+                 its URI, the editor could change a different file.",
+                "Give the file a name the editor can open, such as \
+                 client.fipe. Update any references to its path, reopen \
+                 the file and try the rename again.";
+
+            LSP_RENAME_IMPORT: "CLI156", "cli.lsp.rename-import", Refused,
+                "One import needs both the type and the constructor.",
+                "A type and a separately declared constructor can share \
+                 a name or be exported under the same alias. Changing \
+                 the import to follow one would leave the other out of \
+                 scope.",
+                "Import the module and qualify each use. For example, \
+                 replace use lib.Light with use lib and write \
+                 p: lib.Light = lib.Light. Rename the first Light for \
+                 the type or the second for the constructor. If bridge \
+                 exports both with pub use lib.Light, change it to \
+                 pub use lib. Update clients to use bridge.lib and \
+                 qualify their uses too.";
         }
     };
 }
