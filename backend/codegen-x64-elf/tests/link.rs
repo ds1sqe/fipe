@@ -178,3 +178,53 @@ fn same_named_scratch_directories_preserve_other_callers() {
     }
     assert_eq!(std::fs::read(sentinel).unwrap(), b"first caller");
 }
+
+#[test]
+fn linker_errors_keep_the_original_detail_and_show_a_single_line() {
+    let detail = "Sam's \"tool\"\\name é\tpart\nnext line\r\n";
+    let error = link::Error::Spawn(std::io::Error::other(detail));
+    assert_eq!(error.kind(), fipe_mir::Kind::Io);
+    assert_eq!(
+        error.diagnostic().to_string(),
+        "error[NAT019] native.cc-invoke: cannot run cc or collect its result: Sam's \"tool\"\\name é\\tpart\\nnext line\\r\\n"
+    );
+    let link::Error::Spawn(kept) = error else {
+        unreachable!()
+    };
+    assert_eq!(kept.to_string(), detail);
+    let error = link::Error::Failed(detail.into());
+    assert_eq!(
+        error.diagnostic().to_string(),
+        "error[NAT020] native.cc-status: cc failed: Sam's \"tool\"\\name é\\tpart\\nnext line\\r\\n"
+    );
+    let link::Error::Failed(kept) = error else {
+        unreachable!()
+    };
+    assert_eq!(kept, detail);
+    let empty = link::Error::Failed(String::new());
+    assert_eq!(empty.entry().id, "NAT020");
+    assert!(empty.to_string().contains("without a message"));
+}
+
+#[test]
+fn duplicate_symbol_diagnostic_keeps_the_name() {
+    let name = "sum é\nnext\tpart";
+    let symbol = Symbol {
+        name: name.into(),
+        section: Section::Text,
+        offset: 0,
+        size: 0,
+        global: false,
+    };
+    let object = Object {
+        symbols: vec![symbol; 2],
+        ..Object::default()
+    };
+    let error = elf::write(&object).unwrap_err();
+    assert_eq!(error, elf::Error::Duplicate(name.into()));
+    assert_eq!(error.kind(), fipe_mir::Kind::Name);
+    assert_eq!(
+        error.diagnostic().to_string(),
+        "error[NAT018] native.duplicate-symbol: symbol sum é\\nnext\\tpart defined twice"
+    );
+}

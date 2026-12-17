@@ -14,7 +14,7 @@
 #![deny(clippy::wildcard_enum_match_arm)]
 
 use fipe_admit::admit::{CheckedMachine, ExternalCall, RunLimits, Store};
-use fipe_base::error::hst;
+use fipe_base::error::{hst, nat, Entry};
 use fipe_embed::embed::{Reply, Request};
 use fipe_hir::hir::{self, Tables};
 use fipe_host::{EnvGrants, Environment, Policy, SourceProfile, TimeGroups};
@@ -49,11 +49,36 @@ pub enum Error {
     Codec(codec::Error),
 }
 
+impl Error {
+    const fn entry(&self) -> &'static Entry {
+        match self {
+            // A call or final send needs the active pipe. A prior error
+            // is reported before startup can attempt a final send.
+            Self::Absent => &nat::DEFECT,
+            Self::Io(_) => &nat::PIPE_IO,
+            Self::Codec(error) => error.entry(),
+        }
+    }
+
+    #[cfg(test)]
+    const fn kind(&self) -> fipe_base::error::Kind {
+        self.entry().kind
+    }
+
+    pub fn diagnostic(&self) -> impl fmt::Display + '_ {
+        fmt::from_fn(move |f| write!(f, "{}: {self}", self.entry().label()))
+    }
+}
+
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Absent => f.write_str("no host is connected"),
-            Self::Io(error) => write!(f, "the host pipe failed: {error}"),
+            Self::Io(error) => write!(
+                f,
+                "the host pipe failed: {}",
+                nat::visible(&error.to_string())
+            ),
             Self::Codec(error) => write!(f, "{error}"),
         }
     }
@@ -65,7 +90,8 @@ pub enum Host {
     Pipe {
         requests: File,
         replies: File,
-        failed: bool,
+        /// Retain the first cause until startup reports it instead of Done.
+        failed: Option<Rc<Error>>,
     },
     /// The std host, its output streamed to stdout and stderr, and the
     /// machine that uses the host's offers.
@@ -91,7 +117,7 @@ impl Host {
             return Ok(Self::Pipe {
                 requests,
                 replies,
-                failed: false,
+                failed: None,
             });
         }
         Self::std(profile, store)
@@ -134,7 +160,7 @@ impl Host {
         (node, result, meanings): (usize, &hir::Type, &[hir::Type]),
         lines: &[(usize, Value)],
         tables: &Tables,
-    ) -> Result<Result<Value, String>, Error> {
+    ) -> Result<Result<Value, String>, Rc<Error>> {
         match self {
             Self::Std(host, machine) => {
                 host.sink.lines(lines, tables);
@@ -185,7 +211,9 @@ impl Host {
                     }
                 }
             }
-            Self::Pipe { failed: true, .. } => Err(Error::Absent),
+            Self::Pipe {
+                failed: Some(_), ..
+            } => Err(Rc::new(Error::Absent)),
             Self::Pipe { .. } => {
                 let frame = Frame::Call {
                     request: request.clone(),
@@ -197,13 +225,14 @@ impl Host {
                     };
                     read_reply(replies)
                 });
-                if result.is_err() {
+                result.map_err(|error| {
                     let Self::Pipe { failed, .. } = self else {
                         unreachable!()
                     };
-                    *failed = true;
-                }
-                result
+                    let error = Rc::new(error);
+                    *failed = Some(Rc::clone(&error));
+                    error
+                })
             }
         }
     }
@@ -212,7 +241,7 @@ impl Host {
     pub fn send(&mut self, frame: &Frame) -> Result<(), Error> {
         let Self::Pipe {
             requests,
-            failed: false,
+            failed: None,
             ..
         } = self
         else {
@@ -231,8 +260,13 @@ fn legacy() -> Result<fipe_host::Host, String> {
     let allow: Vec<PathBuf> = std::env::var_os("FIPE_ALLOW_WRITE")
         .map(|dirs| std::env::split_paths(&dirs).collect())
         .unwrap_or_default();
-    let policy = Policy::new(Path::new("."), &allow)
-        .map_err(|error| format!("the write roots: {error}"))?;
+    let policy = Policy::new(Path::new("."), &allow).map_err(|error| {
+        format!(
+            "the write roots: {}: {}",
+            nat::WRITE_ROOTS.label(),
+            nat::visible(&error.to_string())
+        )
+    })?;
     let args = std::env::args_os()
         .skip(1)
         .map(|arg| arg.to_string_lossy().into_owned())
@@ -277,7 +311,7 @@ impl Host {
         Self::Pipe {
             requests: null().unwrap(),
             replies: null().unwrap(),
-            failed: false,
+            failed: None,
         }
     }
 }

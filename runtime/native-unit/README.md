@@ -13,17 +13,59 @@ Only an object name too long on its own becomes `x.o`. The executable
 keeps its chosen name. With `--object` the command writes directly
 to the path given by `-o`, replacing an existing file.
 
-Keep all Fipe crates on the same prerelease version: the byte formats and
-Rust APIs are experimental.
+Build the tools and runtime and read the host pipe with the exact same
+Fipe revision. Frames and replies carry no version. In particular, a
+`Done` frame from a different revision may decode as a different fault
+without any error.
 
+## Diagnostics
 
-Native commands compile source with `Unit::new_checked`. Under a marked
-header, the checker must prove ordinary pricing and data transport for the
-program. An open Host result, function-typed input or materialized resource type
-produces a located refusal. Lowering, object output, listings, LLVM and
-source reconstruction check the same condition. Startup checks before opening
-the Host, reading input or calling generated code. The raw MIR APIs, including
-`Unit::new` and `Unit::compile`, retain the whole-header refusal.
+Use `fipe help error NAT003` or `fipe help error native.tag` to read
+the entry for a tag that does not fit the field. In Rust, call
+`codec::Error::entry` or `kind` to inspect the cause and `diagnostic`
+to print the label and detail together. The build and reconstruction
+functions returning strings already include the labels.
+
+In `fipe-native` diagnostics, a backslash in an argument appears as
+`\\`. A line feed appears as `\n` and a tab as `\t`. For example,
+`a\n/math.fipe` has a line feed in the directory name, while
+`a\\n/math.fipe` has a backslash followed by `n`. Other controls and
+line separators use Unicode escapes such as `\u{85}` for U+0085.
+A byte outside UTF-8 appears as `\x` and two hex digits. In
+`'café "book"\xff'` the last byte is FF.
+The command puts single quotes around an empty argument or one with
+a space or apostrophe, and writes an apostrophe as `\'`. Both
+`fipe-native build` and `fipe build` use this spelling for the output
+path in `NAT034` and `NAT036`. Pass the original names to the commands.
+
+Callers matching `codec::Error` exhaustively need four more variants.
+`RepeatedHost`, `RepeatedFile`, `RepeatedPrepared` and `RepeatedEntry`
+carry the original repeated name. A prepared source keeps the library
+label `LIB002`. The name in a diagnostic quotes control characters.
+
+`Unit::decode` reads the source rows. Compiling the unit checks for
+the main entry and host file named `main`, then repeated host and file
+names. `Envelope::decode` checks the end of the input before looking for
+repeated host, file and prepared sources in that order. A host list
+includes `commands`. A cache entry name is checked for a repeat after
+reading its value.
+
+`rebuild` checks the stored fingerprint. A legacy unit records the
+program fingerprint. An envelope also covers its contents, including
+comments. A different stored number alone can give `NAT014`. After
+admission the runtime compares the admitted and rebuilt program
+fingerprints. See `fipe help error NAT014`.
+
+## Checked input
+
+The native commands check the program before emission. With resource
+declarations, the checker determines whether execution can use ordinary
+values, data supplied by supported host members or resources at closed
+positions. A checked executable can use those resources on the admitted
+in-process host. The pipe refuses that route at startup. A host result
+with an open resource position can prevent native output. Raw MIR,
+`Unit::new` and `Unit::compile` refuse any resource declarations, even
+unused ones.
 
 Genuine `Value::Resource` values are also refused by `codec::Frame::encode` and
 `codec::encode_reply` with `Error::Opaque`. This includes resources inside
@@ -46,11 +88,11 @@ encoder allocation quota. Slice-only decoding, runtime-to-Host frames and
 in-process Standard behavior are unchanged.
 
 An excessive incoming length is refused before runtime allocation/body reads.
-Short, malformed or failed reply transports are terminal: runtime exit 2, no Done
-frame, no transport reuse. Hosts close both ends and reap their child with a
-supervisor deadline; they must not wait for Done after a failed write. Normal
-encoded Host failures and typed mismatch still use ordinary Fault/Done exit 1.
-This length/error policy does not add resource transport or change scalar ABI.
+For an incomplete exchange or a codec refusal, the runtime prints the first
+cause, makes no further pipe writes and exits 2 without a `Done` frame.
+Close both ends and reap the child under a deadline if a write stops
+early. A complete error reply or a complete value of the wrong type
+still gives a `RUN008` fault, a `Done` frame and status 1.
 
 ## Finite float payloads
 
@@ -59,8 +101,8 @@ The shared codec refuses NaN and either infinity as `Error::Malformed` when
 encoding or decoding an actual float leaf, including nested data and frame
 arguments, environment, lines, and results. Previously accepted nonfinite
 wire bits now refuse; finite bit patterns, signed zero and subnormals retain
-the same bytes. Runtime malformed replies use the existing poisoned-transport
-exit2/no-Done behavior.
+the same bytes. The runtime reports a nonfinite reply as `NAT004` and exits
+2 without `Done`.
 
 Rust producers can use `fipe::value::float::Float::F32(number).finite()` or
 `fipe::value::float::Float::F64(number).finite()` to construct a checked `Value`;

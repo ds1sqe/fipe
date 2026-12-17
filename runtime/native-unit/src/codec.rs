@@ -6,10 +6,17 @@
 //!
 //! A function crosses only where the host shows it, in a main line or
 //! the run's result, as the placeholder [`function`], which shows as
-//! `<function>`; in a request or a reply it is [`Error::Opaque`].
+//! `<function>`. Encoding a function in a call argument or reply gives
+//! [`Error::Opaque`]. Reading its tag there gives [`Error::Tag`].
+//!
+//! ```
+//! use fipe_native::codec::{decode_reply, Error};
+//! assert_eq!(decode_reply(&[]), Err(Error::Short));
+//! ```
 //!
 //! The build commands, native runtime and code generator tests use
 //! these formats.
+mod catalogue;
 mod embedded;
 mod envelope;
 mod types;
@@ -23,7 +30,7 @@ pub use envelope::{Envelope, ENVELOPE_MAGIC};
 use fipe_admit::admit::{self, Executable, Limits, Store};
 use fipe_ast::ast;
 use fipe_base::{
-    error::hst,
+    error::{hst, nat},
     token::{Source, Span},
 };
 use fipe_check::check::{self, NativeRoute, Standalone};
@@ -56,33 +63,58 @@ use types::type_into;
 #[cfg(test)]
 use values::{value_allocation, MAX_VALUE_DEPTH, VALUE_REFERENCE};
 
-/// Why bytes do not decode, or a value does not cross the pipe.
+/// Why native encoding or decoding stopped. Repeated names retain
+/// their original text and identify the list in which they occurred.
+///
+/// ```
+/// use fipe_native::codec::Error;
+/// let error = Error::RepeatedHost("commands".into());
+/// assert_eq!(error.entry().id, "NAT006");
+/// assert_eq!(Error::RepeatedFile("math".into()).entry().id, "NAT007");
+/// assert_eq!(Error::RepeatedPrepared("std".into()).entry().id, "LIB002");
+/// assert_eq!(Error::RepeatedEntry("row".into()).entry().id, "NAT008");
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
     /// The bytes end inside an item.
     Short,
     /// An encoded reply exceeds [`MAX_REPLY_BYTES`].
     TooLong(u64),
-    /// A tag no item has.
+    /// A tag not allowed for this item or position.
     Tag(u64),
-    /// Malformed text, numbers, graph references or excessive Value depth.
+    /// An invalid format, text, number, reference or value depth.
     Malformed,
-    /// A closure or a witness the host would read, which only the
-    /// program can.
+    /// A function, witness or resource in a position that requires data.
     Opaque,
+    /// A repeated host source, including commands.
+    RepeatedHost(String),
+    /// A repeated file module.
+    RepeatedFile(String),
+    /// A repeated prepared library source.
+    RepeatedPrepared(String),
+    /// A repeated embedded cache entry.
+    RepeatedEntry(String),
 }
 
+#[deny(clippy::wildcard_enum_match_arm)]
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut repeated = |row: &str, name: &str| {
+            write!(f, "repeated {row} '{}'", name.escape_debug())
+        };
         match self {
-            Self::Short => f.write_str("the frame ends early"),
+            Self::Short => f.write_str("the native bytes end inside an item"),
             Self::TooLong(length) => write!(f,
                 "a reply of {length} bytes exceeds the {MAX_REPLY_BYTES} byte limit"),
-            Self::Tag(tag) => write!(f, "no item has tag {tag}"),
-            Self::Malformed => f.write_str("a malformed codec payload"),
+            Self::Tag(tag) => write!(f, "tag {tag} is not valid here"),
+            Self::Malformed => f.write_str("the data does not fit the native encoding"),
             Self::Opaque => f.write_str(
-                "a function or a witness cannot cross the host pipe",
+                "a function, witness or resource cannot cross the host pipe here",
             ),
+            Self::RepeatedHost(name) => repeated("host source", name),
+            Self::RepeatedFile(name) => repeated("file module", name),
+            Self::RepeatedPrepared(name) => repeated("library source", name),
+            Self::RepeatedEntry(name) => repeated("embedded cache entry", name),
         }
     }
 }
@@ -92,11 +124,18 @@ impl std::error::Error for Error {}
 /// Reject a program whose complete Host declaration set contains resources.
 ///
 /// # Errors
-/// Resource declarations are not supported by native execution, even when unused.
+/// The raw MIR route refuses even unused resource declarations.
+///
+/// ```
+/// use fipe_native::codec::{Unit, ensure_resource_free};
+/// let (_, program) = Unit::new("42", vec![], vec![]).unwrap();
+/// assert!(ensure_resource_free(&program).is_ok());
+/// ```
 pub fn ensure_resource_free(program: &Program) -> Result<(), String> {
     if program.tables.borrow().has_resources {
-        return Err(String::from(
-            "native execution does not support resource declarations",
+        return Err(format!(
+            "{}: raw native input cannot use resource declarations",
+            nat::RAW_RESOURCES.label()
         ));
     }
     Ok(())
@@ -111,11 +150,26 @@ mod sealed {
 }
 
 /// A backend can emit raw legacy MIR or a compiler-owned checked artifact.
+///
+/// ```
+/// use fipe_native::codec::{NativeInput, Unit};
+/// fn accepts(input: &impl NativeInput) -> bool {
+///     input.with_native_transport(|_| ()).is_ok()
+/// }
+/// let (_, code) = Unit::new_checked("1", vec![], vec![]).unwrap();
+/// assert!(accepts(&code));
+/// ```
 pub trait NativeInput: sealed::Input {
     /// Borrow the program while its native transport proof is valid.
     ///
     /// # Errors
-    /// A located transport refusal, or the legacy refusal for raw MIR.
+    /// A labelled transport refusal, located for checked input.
+    ///
+    /// ```
+    /// use fipe_native::codec::{NativeInput, Unit, fingerprint};
+    /// let (unit, code) = Unit::new_checked("1", vec![], vec![]).unwrap();
+    /// assert_eq!(code.with_native_transport(fingerprint), Ok(unit.fingerprint));
+    /// ```
     fn with_native_transport<T>(
         &self,
         emit: impl FnOnce(&Program) -> T,
@@ -170,8 +224,11 @@ impl NativeInput for Executable {
 
 fn untransported(source: &str, span: Span) -> String {
     format!(
-        "native execution cannot carry this program's values at {source} bytes {}..{}",
-        span.start, span.end
+        "{}: native execution cannot carry this program's values at {} bytes {}..{}",
+        nat::TRANSPORT.label(),
+        decl::visible(source),
+        span.start,
+        span.end
     )
 }
 
@@ -413,6 +470,7 @@ impl Unit {
             ));
         }
         distinct_sources(host, files)
+            .map_err(|error| error.diagnostic().to_string())
     }
 
     fn declarations(&self) -> Result<(Declarations, CheckSources<'_>), String> {
@@ -420,7 +478,9 @@ impl Unit {
             .sources
             .split_first()
             .filter(|((name, _), _)| name == "main")
-            .ok_or("missing program entry")?;
+            .ok_or_else(|| {
+                format!("{}: missing program entry", nat::MISSING_MAIN.label())
+            })?;
         Self::check_names(host, &self.files)?;
         let sources = CheckSources {
             main,
@@ -447,7 +507,15 @@ impl Unit {
 
     /// # Errors
     ///
-    /// Bytes that are not a unit.
+    /// Bytes that are not a unit. The source names are checked later,
+    /// when compiling the unit.
+    ///
+    /// ```
+    /// use fipe_native::codec::Unit;
+    /// let unit = Unit { sources: vec![], files: vec![], fingerprint: 0 };
+    /// let read = Unit::decode(&unit.encode()).unwrap();
+    /// assert!(read.compile_checked().err().unwrap().contains("NAT011"));
+    /// ```
     pub fn decode(input: &[u8]) -> Result<Self, Error> {
         let mut input = Reader(input);
         let fingerprint = input.number()?;
@@ -470,16 +538,9 @@ impl Unit {
 fn distinct_sources(
     host: &[(String, String)],
     files: &[(String, String)],
-) -> Result<(), String> {
-    for (kind, sources) in [("host source", host), ("file module", files)] {
-        let mut seen = std::collections::BTreeSet::new();
-        for (name, _) in sources {
-            if !seen.insert(name) {
-                return Err(format!("repeated {kind} {name}"));
-            }
-        }
-    }
-    Ok(())
+) -> Result<(), Error> {
+    envelope::distinct(host.iter().map(|row| &row.0), Error::RepeatedHost)?;
+    envelope::distinct(files.iter().map(|row| &row.0), Error::RepeatedFile)
 }
 
 /// The source map for a check, keeping file and host namespaces distinct.
@@ -509,14 +570,15 @@ impl CheckSources<'_> {
         &self,
         report: Result<admit::CheckedReport, admit::PrepareError>,
     ) -> Result<Executable, String> {
-        let report =
-            report.map_err(|error| format!("main: {}", error.diagnostic()))?;
+        let report = report.map_err(|error| {
+            format!("main: {}", decl::visible(&error.diagnostic().to_string()))
+        })?;
         if !report.diagnostics().is_empty() {
             return Err(self.diagnostics(report.diagnostics()));
         }
-        report
-            .into_executable()
-            .ok_or_else(|| String::from("main: no executable"))
+        report.into_executable().ok_or_else(|| {
+            format!("main: {}: no executable", nat::DEFECT.label())
+        })
     }
 
     fn diagnostics(&self, errors: &[check::Error]) -> String {
@@ -567,6 +629,8 @@ fn located(
     span: Span,
     message: &str,
 ) -> String {
+    let name = decl::visible(name);
+    let message = decl::visible(message);
     let Some(text) = text else {
         return format!("{name}: {message}");
     };
@@ -596,8 +660,14 @@ fn parsed_files(
         .collect()
 }
 
-/// The fingerprint of a program: FNV-1a over its bodies' `Debug`, so a
-/// change of the compiler or of a source changes it.
+/// FNV-1a over the `Debug` text of the program's bodies, receiver
+/// adapters and receiver contexts, in that order.
+///
+/// ```
+/// use fipe_native::codec::{Unit, fingerprint};
+/// let (unit, program) = Unit::new("42", vec![], vec![]).unwrap();
+/// assert_eq!(fingerprint(&program), unit.fingerprint);
+/// ```
 #[must_use]
 pub fn fingerprint(program: &Program) -> u64 {
     fnv(format!(
@@ -615,7 +685,15 @@ pub fn fnv(bytes: &[u8]) -> u64 {
     })
 }
 
-/// A frame the program writes on fd 3.
+/// A frame the program writes on fd 3. Both ends need the same Fipe
+/// revision. A frame has no version, so a mismatch may go undetected.
+///
+/// ```
+/// use fipe_native::codec::Frame;
+/// use fipe_value::value::Value;
+/// let done = Frame::Done { result: Ok(Value::Int(3)), lines: vec![], charged: 2 };
+/// assert_eq!(Frame::decode(&done.encode().unwrap()).unwrap(), done);
+/// ```
 #[derive(Clone, Debug, PartialEq)]
 pub enum Frame {
     /// A host call, with the main lines kept so far; a reply follows

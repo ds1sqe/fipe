@@ -276,7 +276,7 @@ pub fn resource_contract_persistence(
     let decoded = Unit::decode(&unit.encode()).unwrap();
     assert_eq!(decoded, unit);
     assert_eq!(decoded.source("api"), Some(source));
-    let expected = "native execution does not support resource declarations";
+    let expected = "error[NAT009] native.raw-resources: raw native input cannot use resource declarations";
     assert_eq!(
         Unit::new(
             RESOURCE_CONTRACT_MAIN,

@@ -20,7 +20,7 @@ fn resource_program_emitters_refuse_private_unused_declarations() {
     assert!(tables.has_resources);
     assert!(tables.meanings.iter().all(|meaning| !meaning.resource));
     drop(tables);
-    let expected = "native execution does not support resource declarations";
+    let expected = "error[NAT009] native.raw-resources: raw native input cannot use resource declarations";
     assert_eq!(codec::ensure_resource_free(&program).unwrap_err(), expected);
     common::assert_native_emitters_refuse(&program, expected);
     let ordinary = classified_program("type Packet");
@@ -35,7 +35,7 @@ fn resource_program_emitters_refuse_private_unused_declarations() {
 #[test]
 fn resource_unit_metadata_roundtrips_but_cannot_compile() {
     let host = vec![("private".into(), "type resource Table".into())];
-    let expected = "native execution does not support resource declarations";
+    let expected = "error[NAT009] native.raw-resources: raw native input cannot use resource declarations";
     assert_eq!(Unit::new("1", host.clone(), vec![]).unwrap_err(), expected);
     let program = classified_program("type resource Table");
     let unit = Unit {

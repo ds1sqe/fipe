@@ -49,15 +49,24 @@ temporary directory (`TMPDIR`), then a shorter path to the parent through
 `/proc` on Linux. Only an object name too long on its own becomes `x.o`.
 The executable keeps its chosen name.
 
-The executable carries the program's sources and
-checks them again with `fipe-admit` at startup; it refuses to run (exit 2)
-when they no longer compile to the program it was built from. It also
-carries the compilation cache entries of the build's check and of the
+The executable carries the program's sources and checks them again
+with `fipe-admit` at startup. The runtime compares the computed program
+or envelope fingerprint with the stored number. An envelope includes
+source text, even comments. After admission the runtime compares the
+admitted and rebuilt program fingerprints. Either disagreement gives
+`NAT014` and exit 2.
+
+The executable also carries the cache entries of the build's check and of the
 std host's checked declarations (about 1.8 MB), and startup reuses them, as
 `fipe run` reuses its cache. They are the executable's own bytes,
 trusted like the rest of it, and startup writes nothing. An entry from
 another build of the runtime, or a corrupt one, misses, and startup
 checks cold with the same result.
+
+For a linker diagnostic, `fipe help error NAT019` describes a problem
+running `cc` or obtaining its result. `NAT020` means `cc` returned an
+unsuccessful status. The Rust error retains the system error or the
+standard error text. Use `diagnostic()` for a labelled line.
 
 ## Running
 
@@ -88,6 +97,10 @@ Raise `FIPE_STACK` or bound the run with `FIPE_BUDGET`.
 
 ## Host pipe protocol
 
+Use the exact same Fipe revision for the compiler, runtime and host
+reader. Frames and replies have no version field. A `Done` frame from
+another revision may decode as a different fault without any error.
+
 A host starts the executable with two pipes: the program writes frames
 on fd 3 and reads replies on fd 4. Native code blocks on each reply.
 
@@ -102,10 +115,12 @@ in-process Standard results, and encoding an already-owned large value can still
 allocate before final size refusal.
 
 A short header/body, excessive length, malformed reply or pipe I/O error makes the
-transport unusable. The runtime exits 2 without a Done frame: writing Done while a
+transport unusable. The runtime reports the first cause with its
+catalogue label and exits 2 without a Done frame: writing Done while a
 peer is blocked writing a rejected body could deadlock. Process exit closes all
 inherited descriptor copies. A valid Host error or a well-formed wrong-type reply
-still produces the ordinary source Fault/Done and exits 1. After any transport
+still produces the ordinary source Fault/Done and exits 1. A complete
+host error reply keeps its exact text in the `RUN008` fault. After any transport
 error, hosts must close both pipe ends and reap the child under a deadline, killing
 it if necessary; do not retry or fall back to Standard. Supervisors must drain or
 file-back stderr. Length bounds do not time out a peer that stops sending a valid
@@ -184,10 +199,10 @@ to execute a resource-bearing member. The pipe still refuses resource-priced
 programs and genuine resource values; only the std host's admitted run issues
 resources natively.
 
-A function crosses only where the host shows it: in a main line or the
-run's result, as tag 10. In a request's arguments or `with`
-environment it cannot cross, and the call Faults `Host`; a reply may
-not hold one. A witness never crosses.
+A function can appear as tag 10 for display in a main line or the
+run's result. A function in a request argument, its `with` environment
+or a reply gives `NAT005` when encoding. Reading tag 10 directly in
+one of those positions gives `NAT003`. A witness never crosses.
 
 **Frames**, program to host on fd 3, a tag number first:
 

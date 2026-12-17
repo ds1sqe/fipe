@@ -16,6 +16,28 @@ fn std_sources() -> Vec<(String, String)> {
 }
 
 #[test]
+fn admission_compares_its_program_fingerprint_with_the_rebuilt_one() {
+    let (unit, _) = Unit::new_checked("42", std_sources(), vec![]).unwrap();
+    let bytes = unit.encode();
+    let rebuilt = codec::rebuild(&bytes).unwrap();
+    let (_, other) = Unit::new("x = 17\nx", vec![], vec![]).unwrap();
+    let Host::Std(_, mut machine) =
+        Host::std(SourceProfile::Legacy, None).unwrap()
+    else {
+        panic!("the std host");
+    };
+    let result =
+        admitted(&mut machine, &rebuilt.code, &other, &rebuilt.sources);
+    assert_eq!(result.err(), Some(2));
+    let selected = machine.external_program().unwrap();
+    assert_eq!(
+        codec::fingerprint(selected),
+        codec::fingerprint(&rebuilt.program)
+    );
+    assert_ne!(codec::fingerprint(selected), codec::fingerprint(&other));
+}
+
+#[test]
 fn a_refused_run_or_program_starts_no_generated_code() {
     CALLS.store(0, Ordering::SeqCst);
     // A member the std host does not implement: the gate refuses it.
@@ -39,7 +61,7 @@ fn a_refused_run_or_program_starts_no_generated_code() {
         Err(AcquireError::Refused(RunError::MissingMember { .. }))
     ));
     assert_eq!(started_on(&unit.encode(), generated, Host::std), 2);
-    // The fingerprint of another program.
+    // Only the stored fingerprint changes.
     let (mut unit, _) = Unit::new_checked(
         "f: Integer -> Integer = n => n + 1\nf 2",
         std_sources(),

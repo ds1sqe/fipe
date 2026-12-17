@@ -261,6 +261,15 @@ pub mod ana;
 /// ```
 pub mod rep;
 
+/// Native code generation, startup and host pipe diagnostics.
+///
+/// ```
+/// use fipe_base::error::nat;
+/// assert_eq!(nat::ALL[0], &nat::SHORT);
+/// assert!(nat::ALL.is_sorted_by_key(|entry| entry.id));
+/// ```
+pub mod nat;
+
 /// All families, each in id order.
 ///
 /// ```
@@ -285,6 +294,7 @@ pub const fn families() -> &'static [&'static [&'static Entry]] {
         hst::ALL,
         ana::ALL,
         rep::ALL,
+        nat::ALL,
     ]
 }
 

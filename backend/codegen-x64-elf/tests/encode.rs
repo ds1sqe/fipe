@@ -204,3 +204,34 @@ fn a_label_jumped_to_must_be_bound_once() {
         "f: label .L3 is never bound"
     );
 }
+
+#[test]
+fn assembly_diagnostics_keep_function_names_and_label_numbers() {
+    let name = "f é\tfirst\nsecond";
+    let label = Label(7);
+    for (body, expected, code) in [
+        (
+            vec![Inst::Jmp(label)],
+            Error::Unbound(name.into(), label),
+            "error[NAT021] native.unbound-label",
+        ),
+        (
+            vec![Inst::Bind(label); 2],
+            Error::Rebound(name.into(), label),
+            "error[NAT022] native.rebound-label",
+        ),
+    ] {
+        let error = x64::assemble(&[Function {
+            name: name.into(),
+            body,
+            global: false,
+        }])
+        .unwrap_err();
+        assert_eq!(error, expected);
+        assert_eq!(error.kind(), fipe_mir::Kind::Name);
+        assert!(error
+            .diagnostic()
+            .to_string()
+            .starts_with(&format!("{code}: f é\\tfirst\\nsecond: label .L7")));
+    }
+}

@@ -213,6 +213,7 @@ fn help_error_lists_families_and_counts() {
         "HST host 24",
         "ANA analysis 4",
         "REP repl 22",
+        "NAT native 37",
     ] {
         let fields = lines.next().unwrap().split_whitespace();
         assert!(fields.eq(row.split_whitespace()), "{text}");

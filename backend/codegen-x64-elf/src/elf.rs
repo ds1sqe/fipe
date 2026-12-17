@@ -4,6 +4,7 @@
 //! relocations of `.text` and `.data.rel.ro`. A symbol a relocation
 //! names and no symbol defines is written undefined and global, for the
 //! linker to find.
+use fipe_mir::{nat, Entry, Kind};
 use std::fmt;
 
 /// A section a symbol can be defined in.
@@ -78,10 +79,56 @@ pub enum Error {
     Duplicate(String),
 }
 
+#[deny(clippy::wildcard_enum_match_arm)]
+impl Error {
+    /// The catalogue entry for this reason.
+    ///
+    /// ```
+    /// use fipe_codegen_x64_elf::elf::Error;
+    /// let error = Error::Duplicate("sum".into());
+    /// assert_eq!(error.entry().id, "NAT018");
+    /// ```
+    #[must_use]
+    pub const fn entry(&self) -> &'static Entry {
+        match self {
+            Self::Duplicate(_) => &nat::DUPLICATE_SYMBOL,
+        }
+    }
+
+    /// The kind of this diagnostic.
+    ///
+    /// ```
+    /// use fipe_codegen_x64_elf::elf::Error;
+    /// use fipe_mir::Kind;
+    /// let error = Error::Duplicate("sum".into());
+    /// assert_eq!(error.kind(), Kind::Name);
+    /// ```
+    #[must_use]
+    pub const fn kind(&self) -> Kind {
+        self.entry().kind
+    }
+
+    /// A single labelled line without a command prefix.
+    ///
+    /// ```
+    /// use fipe_codegen_x64_elf::elf::Error;
+    /// let error = Error::Duplicate("sum".into());
+    /// assert_eq!(error.diagnostic().to_string(),
+    ///     "error[NAT018] native.duplicate-symbol: symbol sum defined twice");
+    /// ```
+    #[must_use]
+    pub fn diagnostic(&self) -> impl fmt::Display + '_ {
+        fmt::from_fn(move |f| write!(f, "{}: {self}", self.entry().label()))
+    }
+}
+
+#[deny(clippy::wildcard_enum_match_arm)]
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Duplicate(name) => write!(f, "symbol {name} defined twice"),
+            Self::Duplicate(name) => {
+                write!(f, "symbol {} defined twice", nat::visible(name))
+            }
         }
     }
 }

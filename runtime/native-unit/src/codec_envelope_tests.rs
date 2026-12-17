@@ -33,7 +33,7 @@ fn legacy_unit_bytes_are_unchanged_and_a_magic_fingerprint_is_refused() {
     };
     assert_eq!(
         rebuild(&disguised.encode()).err(),
-        Some(Error::Malformed.to_string())
+        Some(Error::Malformed.diagnostic().to_string())
     );
 }
 
@@ -123,24 +123,30 @@ fn envelope_round_trips_and_decode_refuses_malformed_bytes() {
     ] {
         assert!(Envelope::decode(&bad).is_err());
     }
-    for duplicated in [
-        Envelope {
-            declarations: vec![envelope.declarations[0].clone(); 2],
-            ..envelope.clone()
-        },
-        Envelope {
-            prepared: vec![envelope.prepared[0].clone(); 2],
-            ..envelope.clone()
-        },
-        Envelope {
-            files: vec![envelope.files[0].clone(); 2],
-            ..envelope.clone()
-        },
+    for (duplicated, cause) in [
+        (
+            Envelope {
+                declarations: vec![envelope.declarations[0].clone(); 2],
+                ..envelope.clone()
+            },
+            Error::RepeatedHost("a".into()),
+        ),
+        (
+            Envelope {
+                prepared: vec![envelope.prepared[0].clone(); 2],
+                ..envelope.clone()
+            },
+            Error::RepeatedPrepared("std".into()),
+        ),
+        (
+            Envelope {
+                files: vec![envelope.files[0].clone(); 2],
+                ..envelope.clone()
+            },
+            Error::RepeatedFile("f".into()),
+        ),
     ] {
-        assert_eq!(
-            Envelope::decode(&duplicated.encode()),
-            Err(Error::Malformed)
-        );
+        assert_eq!(Envelope::decode(&duplicated.encode()), Err(cause));
     }
 }
 
@@ -169,21 +175,21 @@ fn repeated_names_are_refused_before_checking_assembled_envelopes() {
     envelope.files.push(("f".into(), "pub n = )".into()));
     assert_eq!(
         envelope.compile_checked().err().as_deref(),
-        Some("repeated file module f")
+        Some("error[NAT007] native.repeated-file: repeated file module 'f'")
     );
     assert_eq!(
         envelope.standalone().err().as_deref(),
-        Some("repeated file module f")
+        Some("error[NAT007] native.repeated-file: repeated file module 'f'")
     );
     envelope.files.clear();
     envelope.declarations.push(("a".into(), "pub n = 9".into()));
     assert_eq!(
         envelope.compile_checked().err().as_deref(),
-        Some("repeated host source a")
+        Some("error[NAT006] native.repeated-host: repeated host source 'a'")
     );
     assert_eq!(
         envelope.standalone().err().as_deref(),
-        Some("repeated host source a")
+        Some("error[NAT006] native.repeated-host: repeated host source 'a'")
     );
 }
 
@@ -306,4 +312,113 @@ fn preparation_uses_the_declaration_text_for_a_host_fault() {
         "the library: helper:4:37: error[CHK009] check.message: \
          the value demanded at compile time Faults: oops",
     );
+}
+
+#[test]
+fn a_repeated_row_keeps_its_name_through_decoding_and_both_rebuilds() {
+    let name = "row é\tpart\nnext";
+    for (origin, cause) in [
+        ("host", Error::RepeatedHost(name.into())),
+        ("commands", Error::RepeatedHost("commands".into())),
+        ("file", Error::RepeatedFile(name.into())),
+        ("prepared", Error::RepeatedPrepared(name.into())),
+    ] {
+        let mut envelope = sample_envelope();
+        match origin {
+            "host" => {
+                envelope.declarations = vec![(name.into(), String::new()); 2];
+            }
+            "commands" => {
+                envelope.declarations =
+                    vec![("commands".into(), String::new()); 2];
+            }
+            "file" => envelope.files = vec![(name.into(), String::new()); 2],
+            "prepared" => {
+                envelope.prepared =
+                    vec![(name.into(), String::new(), vec![]); 2];
+            }
+            _ => unreachable!(),
+        }
+        let bytes = envelope.encode();
+        assert_eq!(Envelope::decode(&bytes), Err(cause.clone()));
+        let expected = cause.diagnostic().to_string();
+        assert!(!expected.contains(char::is_control));
+        let stored = embedded(&bytes, envelope.profile, Recorded::default());
+        for input in [&bytes, &stored] {
+            assert_eq!(rebuild(input).err().as_ref(), Some(&expected));
+            assert_eq!(carried_bytes(input).err().as_ref(), Some(&expected));
+        }
+        if origin != "prepared" {
+            assert_eq!(
+                envelope.compile_checked().err().as_ref(),
+                Some(&expected)
+            );
+            assert_eq!(envelope.standalone().err().as_ref(), Some(&expected));
+        }
+    }
+}
+
+#[test]
+fn envelope_fields_and_end_precede_host_file_and_library_name_checks() {
+    let mut envelope = sample_envelope();
+    envelope.declarations = ["b", "a", "a", "b"]
+        .map(|name| (name.into(), String::new()))
+        .to_vec();
+    envelope.files.push(envelope.files[0].clone());
+    envelope.prepared.push(envelope.prepared[0].clone());
+    let bytes = envelope.encode();
+    let mut version = bytes.clone();
+    version[8] = 0;
+    let mut profile = bytes.clone();
+    profile[16] = 0;
+    let mut bad_text = bytes.clone();
+    bad_text[40] = 255;
+    for input in [version, profile, bad_text, [&bytes[..], &[0]].concat()] {
+        assert_eq!(Envelope::decode(&input), Err(Error::Malformed));
+        assert_eq!(
+            rebuild(&input).err(),
+            Some(Error::Malformed.diagnostic().to_string())
+        );
+        assert_eq!(carried_bytes(&input).err(), rebuild(&input).err());
+    }
+    assert_eq!(
+        Envelope::decode(&bytes[..bytes.len() - 1]),
+        Err(Error::Short)
+    );
+    assert_eq!(
+        Envelope::decode(&bytes),
+        Err(Error::RepeatedHost("a".into()))
+    );
+    envelope.declarations.clear();
+    assert_eq!(
+        Envelope::decode(&envelope.encode()),
+        Err(Error::RepeatedFile("f".into()))
+    );
+    envelope.files.clear();
+    assert_eq!(
+        Envelope::decode(&envelope.encode()),
+        Err(Error::RepeatedPrepared("std".into()))
+    );
+}
+
+#[test]
+fn prepared_rows_keep_the_library_checks_before_and_after_encoding() {
+    let mut envelope = library_input("math", "");
+    envelope.prepared.push(envelope.prepared[0].clone());
+    let expected =
+        "error[LIB002] library.duplicate: repeated library source 'math'";
+    assert_eq!(
+        envelope.standalone().err(),
+        Some(format!("the library: {expected}"))
+    );
+    let data = envelope.encode();
+    assert_eq!(carried_bytes(&data).err().as_deref(), Some(expected));
+    assert_eq!(rebuild(&data).err().as_deref(), Some(expected));
+    envelope.declarations = vec![("api".into(), "1".into())];
+    assert!(envelope
+        .compile_checked()
+        .err()
+        .unwrap()
+        .contains("error[DCL006]"));
+    assert_eq!(rebuild(&envelope.encode()).err().as_deref(), Some(expected));
 }

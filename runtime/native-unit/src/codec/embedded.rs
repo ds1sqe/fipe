@@ -5,6 +5,7 @@ use super::{
     SourceProfile, Unit, ENVELOPE_MAGIC,
 };
 use fipe_admit::admit::{Executable, Store};
+use fipe_base::error::nat;
 use fipe_host_runner::PrepareProfile;
 use fipe_lex::lex::lex;
 use fipe_mir::mir::Program;
@@ -141,7 +142,9 @@ fn split_home(bytes: &[u8]) -> Result<(Option<String>, &[u8]), String> {
         return Ok((None, bytes));
     };
     let mut input = Reader(rest);
-    let home = input.text().map_err(|error| error.to_string())?;
+    let home = input
+        .text()
+        .map_err(|error| error.diagnostic().to_string())?;
     Ok((Some(home), input.0))
 }
 
@@ -204,7 +207,7 @@ pub(super) fn entries(
         let name = std::str::from_utf8(piece(&mut rest)?)
             .map_err(|_| Error::Malformed)?;
         if entries.insert(name, piece(&mut rest)?).is_some() {
-            return Err(Error::Malformed);
+            return Err(Error::RepeatedEntry(name.to_owned()));
         }
     }
     if !rest.is_empty() {
@@ -230,31 +233,40 @@ pub struct Rebuilt<'a> {
 
 /// The program an executable carries, rebuilt.
 ///
-/// It is a [`Unit`] or an [`Envelope`] by its magic, matched with its
-/// fingerprint. Its check reuses the [`embedded`] entries it carries, if
-/// any; one that misses is checked cold, with the same result.
+/// The check reuses matching [`embedded`] entries and compares the
+/// computed fingerprint with the stored number. A [`Unit`] records the
+/// program fingerprint. An [`Envelope`] records a fingerprint computed
+/// from the program fingerprint and all envelope bytes before the
+/// stored number, including source text and comments.
 ///
 /// # Errors
-/// Bytes that do not decode, sources that do not rebuild, or a program
-/// other than the one the executable was built from.
+/// Bytes that do not decode, sources that do not rebuild or a computed
+/// fingerprint that differs from the stored one. The diagnostic keeps
+/// the name of a repeated row.
+///
+/// ```
+/// use fipe_native::codec::{Unit, rebuild};
+/// assert!(rebuild(&[0]).err().unwrap().starts_with("error[NAT001]"));
+/// let (mut unit, _) = Unit::new_checked("42", vec![], vec![]).unwrap();
+/// unit.fingerprint ^= 1;
+/// let reason = rebuild(&unit.encode()).err().unwrap();
+/// assert!(reason.starts_with("error[NAT014] native.fingerprint:"));
+/// ```
 pub fn rebuild(bytes: &[u8]) -> Result<Rebuilt<'_>, String> {
-    let mismatch = || {
-        String::from(
-            "the program does not match the one this executable was built from",
-        )
-    };
-    let (bytes, entries) = entries(bytes).map_err(|error| error.to_string())?;
+    let (bytes, entries) =
+        entries(bytes).map_err(|error| error.diagnostic().to_string())?;
     let (home, bytes) = split_home(bytes)?;
     let store = entries.as_ref().map(|entries| entries as &dyn Store);
-    let (code, profile, sources, sealed) = if bytes.starts_with(&ENVELOPE_MAGIC)
-    {
-        let envelope =
-            Envelope::decode(bytes).map_err(|error| error.to_string())?;
+    let is_envelope = bytes.starts_with(&ENVELOPE_MAGIC);
+    let (code, profile, sources, sealed) = if is_envelope {
+        let envelope = Envelope::decode(bytes)
+            .map_err(|error| error.diagnostic().to_string())?;
         let (code, program) = envelope.checked(home.as_deref(), store)?;
         let sealed = envelope.seal(program) == envelope.fingerprint;
         (code, envelope.profile, envelope.sources(), sealed)
     } else {
-        let unit = Unit::decode(bytes).map_err(|error| error.to_string())?;
+        let unit = Unit::decode(bytes)
+            .map_err(|error| error.diagnostic().to_string())?;
         let (code, program) = unit.checked(home.as_deref(), store)?;
         let sources = unit.sources.iter().chain(&unit.files).cloned().collect();
         (
@@ -265,7 +277,11 @@ pub fn rebuild(bytes: &[u8]) -> Result<Rebuilt<'_>, String> {
         )
     };
     if !sealed {
-        return Err(mismatch());
+        let what = if is_envelope { "envelope" } else { "program" };
+        return Err(format!(
+            "{}: the computed {what} fingerprint differs from the stored fingerprint",
+            nat::FINGERPRINT.label()
+        ));
     }
     let program = code.with_native_transport(Program::clone)?;
     Ok(Rebuilt {
@@ -282,17 +298,30 @@ pub fn rebuild(bytes: &[u8]) -> Result<Rebuilt<'_>, String> {
 /// again by `Standalone`.
 ///
 /// # Errors
-/// As [`rebuild`].
+/// Decoding and checking use the same diagnostics as [`rebuild`].
+/// This call does not compare the program fingerprint.
+///
+/// ```
+/// use fipe_native::codec::{Unit, carried_bytes};
+/// let unit = Unit {
+///     sources: vec![("main".into(), "1".into())],
+///     files: vec![("a".into(), "pub n = 1".into()); 2],
+///     fingerprint: 0,
+/// };
+/// let error = carried_bytes(&unit.encode()).unwrap_err();
+/// assert!(error.contains("repeated file module 'a'"));
+/// ```
 pub fn carried_bytes(bytes: &[u8]) -> Result<bool, String> {
-    let (bytes, _) = entries(bytes).map_err(|error| error.to_string())?;
+    let (bytes, _) =
+        entries(bytes).map_err(|error| error.diagnostic().to_string())?;
     let (home, bytes) = split_home(bytes)?;
     let standalone = if bytes.starts_with(&ENVELOPE_MAGIC) {
         Envelope::decode(bytes)
-            .map_err(|error| error.to_string())?
+            .map_err(|error| error.diagnostic().to_string())?
             .standalone_at(home.as_deref())?
     } else {
         Unit::decode(bytes)
-            .map_err(|error| error.to_string())?
+            .map_err(|error| error.diagnostic().to_string())?
             .standalone_at(home.as_deref())?
     };
     Ok(carried(&standalone))

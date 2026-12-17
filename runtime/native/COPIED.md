@@ -737,3 +737,14 @@ driver. The price helpers still charge in the same order.
 The resource catalogue declaration in `program/value/src/value/resource.rs`
 adds diagnostic methods in a child module. Neither the logical data scan
 in `ops/fits.rs` nor the priced traversal in `ops/priced.rs` changes for it.
+
+## Native pipe diagnostic review
+
+`backend/vm/src/vm.rs` checks the input before running the main body
+and records the result of applying the input as the last line.
+`src/start.rs` keeps that order and the same input checks. The VM's
+`replied` and the native `src/ops/calls.rs` both turn a complete
+error reply into `Reason::Host` with the supplied text. The native
+runtime keeps the first pipe or codec error separately for startup
+to print before exiting without a further frame. This changes no VM
+operation, call order, reply contents or charge.

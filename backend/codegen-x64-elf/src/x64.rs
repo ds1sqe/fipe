@@ -3,6 +3,7 @@
 //! Every jump and call takes a 32-bit displacement, so an instruction's size
 //! never depends on a label and labels resolve in one pass at the end.
 use crate::elf::{Relocation, RelocationKind, Section, Symbol};
+use fipe_mir::{nat, Entry, Kind};
 use std::fmt::{self, Write};
 
 /// A 64-bit general-purpose register, numbered as the encoding does.
@@ -149,14 +150,67 @@ pub enum Error {
     Rebound(String, Label),
 }
 
+#[deny(clippy::wildcard_enum_match_arm)]
+impl Error {
+    /// The catalogue entry for this reason.
+    ///
+    /// ```
+    /// use fipe_codegen_x64_elf::x64::{Error, Label};
+    /// let error = Error::Unbound("sum".into(), Label(4));
+    /// assert_eq!(error.entry().id, "NAT021");
+    /// ```
+    #[must_use]
+    pub const fn entry(&self) -> &'static Entry {
+        match self {
+            Self::Unbound(..) => &nat::UNBOUND_LABEL,
+            Self::Rebound(..) => &nat::REBOUND_LABEL,
+        }
+    }
+
+    /// The kind of this diagnostic.
+    ///
+    /// ```
+    /// use fipe_codegen_x64_elf::x64::{Error, Label};
+    /// use fipe_mir::Kind;
+    /// let error = Error::Unbound("sum".into(), Label(4));
+    /// assert_eq!(error.kind(), Kind::Name);
+    /// ```
+    #[must_use]
+    pub const fn kind(&self) -> Kind {
+        self.entry().kind
+    }
+
+    /// A single labelled line without a command prefix.
+    ///
+    /// ```
+    /// use fipe_codegen_x64_elf::x64::{Error, Label};
+    /// let error = Error::Unbound("sum".into(), Label(4));
+    /// assert_eq!(error.diagnostic().to_string(),
+    ///     "error[NAT021] native.unbound-label: sum: label .L4 is never bound");
+    /// ```
+    #[must_use]
+    pub fn diagnostic(&self) -> impl fmt::Display + '_ {
+        fmt::from_fn(move |f| write!(f, "{}: {self}", self.entry().label()))
+    }
+}
+
+#[deny(clippy::wildcard_enum_match_arm)]
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Unbound(name, Label(label)) => {
-                write!(f, "{name}: label .L{label} is never bound")
+                write!(
+                    f,
+                    "{}: label .L{label} is never bound",
+                    nat::visible(name)
+                )
             }
             Self::Rebound(name, Label(label)) => {
-                write!(f, "{name}: label .L{label} is bound twice")
+                write!(
+                    f,
+                    "{}: label .L{label} is bound twice",
+                    nat::visible(name)
+                )
             }
         }
     }

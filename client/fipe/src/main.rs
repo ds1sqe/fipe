@@ -54,7 +54,7 @@ mod format;
 mod help;
 
 use fipe_admit::admit::Executable;
-use fipe_base::error::hst;
+use fipe_base::error::{hst, nat, Entry};
 use fipe_codegen_x64_elf::{elf, link, lower};
 use fipe_host::{EnvGrants, Environment, Host, Policy, SourceProfile};
 use fipe_host_runner::{
@@ -64,6 +64,7 @@ use fipe_host_runner::{
 #[cfg(test)]
 use fipe_native::codec::{self, Recorded};
 use fipe_native::codec::{Envelope, NativeInput, Unit};
+use fipe_semantic::decl::visible;
 use std::{
     ffi::OsString,
     fs,
@@ -575,6 +576,7 @@ fn repl(args: &[OsString]) -> Ran {
     Ok(0)
 }
 
+#[deny(clippy::wildcard_enum_match_arm)]
 fn build(args: &[OsString]) -> Ran {
     let options = parse(args, &["-o", "--runtime", "--llvm", "--host-profile"])
         .map_err(usage)?;
@@ -590,7 +592,10 @@ fn build(args: &[OsString]) -> Ran {
     if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
         return Err((
             1,
-            "fipe: native builds are supported only on x86-64 Linux".into(),
+            format!(
+                "fipe: {}: native builds are supported only on x86-64 Linux",
+                nat::PLATFORM.label()
+            ),
         ));
     }
     let (bytes, input) =
@@ -600,34 +605,43 @@ fn build(args: &[OsString]) -> Ran {
         .runtime
         .or_else(|| std::env::var_os("FIPE_NATIVE_RUNTIME").map(PathBuf::from))
         .ok_or_else(|| {
-            failed(String::from(
-                "no runtime: pass --runtime or set FIPE_NATIVE_RUNTIME",
+            failed(format!(
+                "{}: no runtime: pass --runtime or set FIPE_NATIVE_RUNTIME",
+                nat::RUNTIME.label()
             ))
         })?;
-    let write_error =
-        |error: io::Error| failed(format!("{}: {error}", output.display()));
+    let output_error = |entry: &Entry, error: io::Error| {
+        failed(format!(
+            "{}: {}: {}",
+            fipe_native::display_argument(output.as_os_str()),
+            entry.label(),
+            visible(&error.to_string())
+        ))
+    };
+    let path_error = |error| output_error(&nat::OBJECT_PATH, error);
     let path = if options.llvm {
         let ir = input
             .with_native_transport(|program| {
                 fipe_codegen_llvm::module(program, &bytes)
             })
             .map_err(failed)?;
-        let path = link::temporary(output, "o").map_err(write_error)?;
+        let path = link::temporary(output, "o").map_err(path_error)?;
         fipe_codegen_llvm::compile(&ir, path.as_ref())
-            .map_err(|error| failed(error.to_string()))?;
+            .map_err(|error| failed(error.diagnostic().to_string()))?;
         path
     } else {
         let object = input
             .with_native_transport(|program| lower::object(program, &bytes))
             .map_err(failed)?;
-        let bytes =
-            elf::write(&object).map_err(|error| failed(error.to_string()))?;
-        let path = link::temporary(output, "o").map_err(write_error)?;
-        fs::write(path.as_ref(), &bytes).map_err(write_error)?;
+        let bytes = elf::write(&object)
+            .map_err(|error| failed(error.diagnostic().to_string()))?;
+        let path = link::temporary(output, "o").map_err(path_error)?;
+        fs::write(path.as_ref(), &bytes)
+            .map_err(|error| output_error(&nat::OBJECT_WRITE, error))?;
         path
     };
     link::link(path.as_ref(), &runtime, output)
-        .map_err(|error| failed(error.to_string()))?;
+        .map_err(|error| failed(error.diagnostic().to_string()))?;
     Ok(0)
 }
 

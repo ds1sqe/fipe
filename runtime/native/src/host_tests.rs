@@ -74,3 +74,65 @@ fn native_reply_reader_bounds_lengths_before_body_and_preserves_valid_errors() {
         .chain(Cursor::new(payload.as_slice()));
     assert_eq!(read_reply(&mut input).unwrap(), Ok(value));
 }
+
+#[test]
+fn the_first_pipe_reason_survives_another_call_and_send() {
+    let mut host = Host::unreached();
+    let request = Request::Call {
+        declaration: 0,
+        arguments: vec![codec::function()],
+        environment: vec![],
+    };
+    let tables = Tables::default();
+    let call = |host: &mut Host| {
+        host.call(&request, (0, &hir::Type::Unit, &[]), &[], &tables)
+            .unwrap_err()
+    };
+    let first = call(&mut host);
+    assert!(matches!(*first, Error::Codec(codec::Error::Opaque)));
+    assert_eq!(first.entry(), &nat::OPAQUE);
+    assert_eq!(first.kind(), fipe_base::error::Kind::Refused);
+    let later = call(&mut host);
+    assert!(matches!(*later, Error::Absent));
+    assert_eq!(later.entry(), &nat::DEFECT);
+    let done = Frame::Done {
+        result: Ok(Value::Unit),
+        lines: vec![],
+        charged: 0,
+    };
+    assert!(matches!(host.send(&done), Err(Error::Absent)));
+    let Host::Pipe {
+        failed: Some(kept), ..
+    } = host
+    else {
+        panic!("expected a recorded pipe error")
+    };
+    assert!(Rc::ptr_eq(&first, &kept));
+}
+
+#[test]
+fn read_and_write_details_stay_on_one_diagnostic_line() {
+    let detail = "a é\tb\nsecond line";
+    let error = Error::Io(io::Error::other(detail));
+    assert_eq!(
+        error.diagnostic().to_string(),
+        "error[NAT015] native.pipe-io: the host pipe failed: a é\\tb\\nsecond line"
+    );
+    let Error::Io(kept) = error else {
+        unreachable!()
+    };
+    assert_eq!(kept.to_string(), detail);
+    let mut host = Host::Pipe {
+        requests: File::open("/dev/null").unwrap(),
+        replies: File::open("/dev/null").unwrap(),
+        failed: None,
+    };
+    let done = Frame::Done {
+        result: Ok(Value::Int(7)),
+        lines: vec![],
+        charged: 0,
+    };
+    let error = host.send(&done).unwrap_err();
+    assert!(matches!(error, Error::Io(_)));
+    assert_eq!(error.entry(), &nat::PIPE_IO);
+}

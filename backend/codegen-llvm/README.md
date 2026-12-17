@@ -25,8 +25,10 @@ under the same runtime:
 - a call to a body without witnesses is a direct call; a `Switch` and a
   gate's `Test` are LLVM `switch`es on the runtime's answer;
 - `@fipe_main` runs each module's init body once, then the main;
-  `@fipe_bodies` holds each body's address, `@fipe_unit` the unit's
-  length and bytes, which the runtime compiles again at startup.
+  `@fipe_bodies` holds each body's address, `@fipe_unit` the length
+  and bytes the runtime uses to rebuild the program. The runtime
+  [checks the fingerprints](../../runtime/native/README.md#native-startup-and-the-host-pipe)
+  at startup.
 
 `module(program, unit)` gives the IR. `compile(ir, object)` writes it
 to a new directory, runs `clang -c -O2 -fPIC -x ir` and removes the
@@ -37,6 +39,12 @@ For `sum.o` the IR file keeps the name `sum.ll` that clang records in
 the object. A neighbouring `sum.ll` stays in place. Only an IR name
 too long on its own becomes `x.ll`. The compiler is `FIPE_CLANG`, else
 `clang-23`.
+
+For a compiler diagnostic, use `fipe help error NAT023` for the
+temporary IR file, `NAT024` for running clang or obtaining its result,
+or `NAT025` for an unsuccessful status. The Rust error retains the I/O
+error or compiler text. Its `diagnostic()` method prints one labelled
+line with control characters shown as text.
 
 ## Stack
 

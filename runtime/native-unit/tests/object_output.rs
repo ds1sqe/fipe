@@ -51,10 +51,48 @@ fn failed_object_write_keeps_destination_and_exact_path_error() {
         assert_eq!(result.status.code(), Some(1));
         assert_eq!(
             String::from_utf8(result.stderr).unwrap(),
-            format!("fipe-native: {}: {expected}\n", path.display())
+            format!("fipe-native: {}: error[NAT034] native.object-write: {expected}\n",
+                fipe_native::display_argument(path.as_os_str()))
         );
     }
     assert_eq!(fs::read(directory.join("sentinel")).unwrap(), b"untouched");
+}
+
+#[cfg(unix)]
+#[test]
+fn missing_output_parent_keeps_the_requested_object_or_executable_name() {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+    let dir = common::scratch("output-spelling");
+    fs::write(dir.join("main.fipe"), "42").unwrap();
+    for (path, spelling) in [
+        (&b"absent/caf\xc3\xa9\xfe"[..], r"absent/café\xfe"),
+        (&b"absent/caf\xc3\xa9\\xfe"[..], r"absent/café\\xfe"),
+    ] {
+        let path = OsStr::from_bytes(path);
+        let detail = fs::write(dir.join(path), b"").unwrap_err();
+        for (flags, reason) in [
+            (&["--object"][..], "error[NAT034] native.object-write"),
+            (
+                &["--runtime", "unused.a"][..],
+                "error[NAT036] native.object-path",
+            ),
+        ] {
+            let result = Command::new(env!("CARGO_BIN_EXE_fipe-native"))
+                .current_dir(&dir)
+                .args(["build", "main.fipe", "-o"])
+                .arg(path)
+                .args(flags)
+                .output()
+                .unwrap();
+            assert_eq!(result.status.code(), Some(1));
+            assert!(result.stdout.is_empty());
+            assert_eq!(
+                String::from_utf8(result.stderr).unwrap(),
+                format!("fipe-native: {spelling}: {reason}: {detail}\n")
+            );
+        }
+    }
+    assert!(!dir.join("absent").exists());
 }
 
 #[cfg(target_os = "linux")]
@@ -68,7 +106,7 @@ fn full_device_reports_original_object_error() {
     assert_eq!(result.status.code(), Some(1));
     assert_eq!(
         String::from_utf8(result.stderr).unwrap(),
-        format!("fipe-native: /dev/full: {expected}\n")
+        format!("fipe-native: /dev/full: error[NAT034] native.object-write: {expected}\n")
     );
 }
 

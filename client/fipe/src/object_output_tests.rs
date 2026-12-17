@@ -90,7 +90,13 @@ fn object_error_has_original_path_context_and_preserves_destination() {
     let error = try_build(&refused);
     assert_eq!(
         error,
-        (1, format!("fipe: {}: {expected}", refused.display()))
+        (
+            1,
+            format!(
+                "fipe: {}: error[NAT036] native.object-path: {expected}",
+                fipe_native::display_argument(refused.as_os_str())
+            )
+        )
     );
     assert_eq!(fs::read(object.join("sentinel")).unwrap(), b"untouched");
     assert_eq!(fs::read_dir(&object).unwrap().count(), 1);

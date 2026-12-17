@@ -46,7 +46,8 @@ pub struct CheckedScript {
     pub(crate) profile: SourceProfile,
 }
 
-/// A diagnostic located in the file it is about.
+/// A diagnostic located in the file it is about. Display quotes
+/// control characters without changing the path or message.
 ///
 /// ```
 /// use fipe_host_runner::Diagnostic;
@@ -58,6 +59,14 @@ pub struct CheckedScript {
 /// };
 /// assert_eq!(diagnostic.entry.id, "RES003");
 /// assert_eq!(diagnostic.to_string(), format!("count.fipe:1:3: {}", diagnostic.message));
+/// let second = Diagnostic {
+///     path: "count\nrows.fipe".into(),
+///     message: "one\ttwo".into(),
+///     ..diagnostic
+/// };
+/// assert_eq!(second.to_string(), "count\\nrows.fipe:1:3: one\\ttwo");
+/// assert_eq!(second.message, "one\ttwo");
+/// assert_eq!(second.path.to_str(), Some("count\nrows.fipe"));
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Diagnostic {
@@ -73,15 +82,13 @@ pub struct Diagnostic {
 impl fmt::Display for Diagnostic {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let path = self.path.to_string_lossy();
-        let path = if self.entry == &hst::SHADOWED {
-            decl::visible(&path)
-        } else {
-            path
-        };
         write!(
             f,
             "{}:{}:{}: {}",
-            path, self.line, self.column, self.message
+            decl::visible(&path),
+            self.line,
+            self.column,
+            decl::visible(&self.message)
         )
     }
 }

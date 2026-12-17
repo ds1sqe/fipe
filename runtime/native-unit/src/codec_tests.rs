@@ -172,7 +172,7 @@ fn repeated_host_and_commands_sources_are_refused_on_every_unit_route() {
                 (name.into(), first.into()),
                 (name.into(), second.into()),
             ];
-            assert_repeated_unit_source(main, host, vec![], &format!("repeated host source {name}"));
+            assert_repeated_unit_source(main, host, vec![], &format!("error[NAT006] native.repeated-host: repeated host source '{name}'"));
         }
     }
 }
@@ -187,7 +187,7 @@ fn repeated_file_modules_are_refused_on_every_unit_route() {
         "use helper\nhelper.n",
         vec![],
         files,
-        "repeated file module helper",
+        "error[NAT007] native.repeated-file: repeated file module 'helper'",
     );
 }
 
@@ -227,4 +227,93 @@ fn done_frame_preserves_every_fault_reason_and_its_tag() {
         assert_eq!(bytes[40..48], (tag as u64).to_le_bytes());
         assert_eq!(Frame::decode(&bytes).unwrap(), frame);
     }
+}
+
+#[test]
+fn codec_diagnostics_follow_the_reason_and_keep_the_original_values() {
+    use fipe_base::error::Kind;
+
+    let name = "é row\tfirst\nsecond";
+    for (cause, id, kind) in [
+        (Error::Short, "NAT001", Kind::Corrupt),
+        (Error::TooLong(MAX_REPLY_BYTES + 1), "NAT002", Kind::Limit),
+        (Error::Tag(10), "NAT003", Kind::Corrupt),
+        (Error::Malformed, "NAT004", Kind::Corrupt),
+        (Error::Opaque, "NAT005", Kind::Refused),
+        (Error::RepeatedHost(name.into()), "NAT006", Kind::Name),
+        (Error::RepeatedFile(name.into()), "NAT007", Kind::Name),
+        (Error::RepeatedPrepared(name.into()), "LIB002", Kind::Name),
+        (Error::RepeatedEntry(name.into()), "NAT008", Kind::Corrupt),
+    ] {
+        assert_eq!(cause.entry().id, id);
+        assert_eq!(cause.kind(), kind);
+        let line = cause.diagnostic().to_string();
+        assert!(line.starts_with(&format!("error[{id}] ")));
+        assert!(!line.contains(char::is_control));
+    }
+    let mut reply = Vec::new();
+    number(&mut reply, 0);
+    number(&mut reply, 10);
+    assert_eq!(decode_reply(&reply), Err(Error::Tag(10)));
+    assert_eq!(
+        Error::Tag(10).diagnostic().to_string(),
+        "error[NAT003] native.tag: tag 10 is not valid here"
+    );
+    let value = Err(name.to_owned());
+    assert_eq!(decode_reply(&encode_reply(&value).unwrap()), Ok(value));
+}
+
+#[test]
+fn unit_names_are_checked_after_decoding_in_source_order() {
+    let row = |name: &str| (name.to_owned(), String::from(")"));
+    let mut unit = Unit {
+        sources: vec![row("first"), row("a"), row("a"), row("main")],
+        files: vec![row("x"), row("x")],
+        fingerprint: 0,
+    };
+    for (index, id) in
+        ["NAT011", "HST004", "NAT006", "NAT007"].iter().enumerate()
+    {
+        let encoded = unit.encode();
+        let decoded = Unit::decode(&encoded).unwrap();
+        assert_eq!(unit, decoded);
+        for error in [
+            decoded.compile_checked().err(),
+            decoded.standalone().err(),
+            rebuild(&encoded).err(),
+            carried_bytes(&encoded).err(),
+        ] {
+            assert!(error.unwrap().starts_with(&format!("error[{id}]")));
+        }
+        if index == 0 {
+            unit.sources[0] = row("main");
+        } else {
+            unit.sources.pop();
+        }
+    }
+}
+
+#[test]
+fn a_check_keeps_the_raw_name_for_lookup_and_shows_each_detail_once() {
+    let name = "file é\tpart\nrow";
+    let sources = CheckSources {
+        main: "1",
+        host: &[],
+        files: &[(name.into(), "\n\ntext".into())],
+        prepared: &[],
+    };
+    let error = check::Error::Compile {
+        origin: Origin::File(name.into()),
+        span: Span { start: 3, end: 5 },
+        what: check::Evaluated::Demand,
+        reason: Reason::Message("one\ntwo".into()),
+    };
+    assert_eq!(
+        sources.diagnostics(&[error]),
+        "file é\\tpart\\nrow:3:2: error[CHK009] check.message: the value demanded at compile time Faults: one\\ntwo"
+    );
+    assert_eq!(
+        untransported(name, Span { start: 3, end: 5 }),
+        "error[NAT010] native.transport: native execution cannot carry this program's values at file é\\tpart\\nrow bytes 3..5"
+    );
 }

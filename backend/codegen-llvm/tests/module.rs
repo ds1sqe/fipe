@@ -102,7 +102,7 @@ fn resource_program_module_refuses_private_unused_declarations() {
         program
             .with_native_transport(|p| fipe_codegen_llvm::module(p, b""))
             .unwrap_err(),
-        "native execution does not support resource declarations"
+        "error[NAT009] native.raw-resources: raw native input cannot use resource declarations"
     );
 }
 
@@ -138,4 +138,41 @@ fn compile_keeps_the_requested_name_and_records_the_ir_file_name() {
         fs::remove_file(neighbour).unwrap();
     }
     fs::remove_dir(dir).unwrap();
+}
+
+#[test]
+fn llvm_diagnostics_keep_the_system_and_compiler_details() {
+    use fipe_codegen_llvm::Error;
+
+    let detail = "one é\ttwo\nthree\r\n";
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("absent-{}/main.o", std::process::id()));
+    let error = fipe_codegen_llvm::compile("", &path).unwrap_err();
+    assert!(matches!(error, Error::Write(_)));
+    assert_eq!(error.entry().id, "NAT023");
+    for (error, entry) in [
+        (Error::Write(std::io::Error::other(detail)), "NAT023"),
+        (Error::Spawn(std::io::Error::other(detail)), "NAT024"),
+    ] {
+        assert_eq!(error.entry().id, entry);
+        assert_eq!(error.kind(), fipe_mir::Kind::Io);
+        let line = error.diagnostic().to_string();
+        assert!(line.ends_with("one é\\ttwo\\nthree\\r\\n"), "{line}");
+        let (Error::Write(kept) | Error::Spawn(kept)) = error else {
+            unreachable!()
+        };
+        assert_eq!(kept.to_string(), detail);
+    }
+    let error = Error::Failed(detail.into());
+    assert_eq!(
+        error.diagnostic().to_string(),
+        "error[NAT025] native.clang-status: clang failed: one é\\ttwo\\nthree\\r\\n"
+    );
+    let Error::Failed(kept) = error else {
+        unreachable!()
+    };
+    assert_eq!(kept, detail);
+    let empty = Error::Failed(String::new());
+    assert_eq!(empty.entry().id, "NAT025");
+    assert!(empty.to_string().contains("without a message"));
 }

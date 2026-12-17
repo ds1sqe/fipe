@@ -1,8 +1,8 @@
-//! Startup: the unit or envelope the executable carries is checked
-//! again with `fipe-admit`, reusing the cache entries it carries beside them,
-//! the fingerprint of the program it joins compared with the one
-//! recorded, and the program runs on a thread of its own,
-//! whose stack (`FIPE_STACK` bytes, 256 MiB by default) holds its
+//! Startup checks the unit or envelope using `fipe-admit` and the
+//! executable's cache entries. Rebuilding checks the stored fingerprint.
+//! After admission the runtime compares the admitted and rebuilt program
+//! fingerprints. The program runs on a thread of its own, whose stack
+//! (`FIPE_STACK` bytes, 256 MiB by default) holds its
 //! recursion. The budget is `FIPE_BUDGET` units, unbounded when unset.
 //! Without a host pipe the std host answers in the process (`host`), as
 //! in `fipe run`. Admission checks the whole run against the host's offers
@@ -14,6 +14,7 @@ use crate::{
     ops::{self, State},
 };
 use fipe_admit::admit::{self, AcquireError, RunLimits};
+use fipe_base::error::nat;
 use fipe_hir::hir;
 use fipe_host_runner::{exit_code, read_for_run, refusal, Refusal};
 use fipe_mir::mir::Program;
@@ -119,7 +120,10 @@ fn started_on(
                 match codec::carried_bytes(unit) {
                     Ok(false) => {}
                     Ok(true) => {
-                        eprintln!("fipe: a resource-priced program cannot run over the host pipe");
+                        eprintln!(
+                            "fipe: {}: a resource-priced program cannot run over the host pipe",
+                            nat::PIPE_RESOURCES.label()
+                        );
                         return 2;
                     }
                     Err(error) => {
@@ -148,10 +152,13 @@ fn started_on(
     let result = ran(run, input, spot.as_ref(), line);
     let mut state = STATE.take().expect("the run's state");
     match &mut state.host {
-        Host::Pipe { failed: true, .. } => {
+        Host::Pipe {
+            failed: Some(error),
+            ..
+        } => {
             // /dev/fd/4 opens a duplicate. Only process exit closes every copy;
             // writing Done first could deadlock against a blocked reply writer.
-            eprintln!("fipe: the host pipe failed; transport closed");
+            eprintln!("fipe: {}", error.diagnostic());
             2
         }
         Host::Pipe { .. } => {
@@ -162,7 +169,7 @@ fn started_on(
                 charged: state.charged,
             };
             if let Err(error) = state.host.send(&done) {
-                eprintln!("fipe: {error}");
+                eprintln!("fipe: {}", error.diagnostic());
                 return 2;
             }
             code
@@ -213,7 +220,7 @@ fn admitted(
             let entry = std::env::args_os().next().unwrap_or_default();
             eprintln!(
                 "the run is not admitted for {}: {}",
-                std::path::Path::new(&entry).display(),
+                nat::visible(&entry.to_string_lossy()),
                 error.diagnostic()
             );
             return Err(2);
@@ -222,9 +229,11 @@ fn admitted(
     let admitted = machine
         .external_program()
         .expect("an admitted external run");
-    // The generated code was lowered from `program`.
     if codec::fingerprint(admitted) != codec::fingerprint(program) {
-        eprintln!("fipe: the admitted program is not the one this executable was built from");
+        eprintln!(
+            "fipe: {}: the admitted and rebuilt program fingerprints differ",
+            nat::FINGERPRINT.label()
+        );
         return Err(2);
     }
     Ok((admitted.clone(), input, machine.ordinary_resources()))

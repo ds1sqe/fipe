@@ -7,6 +7,7 @@ use super::{
 #[cfg(doc)]
 use super::{embedded, Unit};
 use fipe_admit::admit::{self, Executable, Limits, PrepareError, Store};
+use fipe_base::error::nat;
 use fipe_check::check::{self, Standalone};
 use fipe_host_runner::PrepareProfile;
 use fipe_library::library;
@@ -74,9 +75,12 @@ impl Envelope {
         home: Option<&str>,
         store: Option<&dyn Store>,
     ) -> Result<(Self, Executable), String> {
-        let prepared = profile
-            .prepared()
-            .ok_or("the legacy profile builds a unit, not an envelope")?;
+        let prepared = profile.prepared().ok_or_else(|| {
+            format!(
+                "{}: the legacy profile builds a unit",
+                nat::LEGACY_ENVELOPE.label()
+            )
+        })?;
         let owned = |text: &&str| String::from(*text);
         let mut envelope = Self {
             profile,
@@ -246,7 +250,8 @@ impl Envelope {
     }
 
     fn declarations(&self) -> Result<Declarations, String> {
-        distinct_sources(&self.declarations, &self.files)?;
+        distinct_sources(&self.declarations, &self.files)
+            .map_err(|error| error.diagnostic().to_string())?;
         self.check_sources().declarations()
     }
 
@@ -357,7 +362,17 @@ impl Envelope {
     ///
     /// Bytes that are not an envelope: another magic or version, a
     /// Legacy or unknown profile, a list longer than the bytes left, a
-    /// repeated name, or bytes after the fingerprint.
+    /// repeated name, or bytes after the fingerprint. Name checks
+    /// follow the end check, in host, file and prepared source order.
+    ///
+    /// ```
+    /// use fipe_native::codec::{Envelope, Error, SourceProfile};
+    /// let (mut envelope, _) =
+    ///     Envelope::new_checked(SourceProfile::None, "1", vec![]).unwrap();
+    /// envelope.files = vec![("math".into(), "pub n = 2".into()); 2];
+    /// assert_eq!(Envelope::decode(&envelope.encode()),
+    ///     Err(Error::RepeatedFile("math".into())));
+    /// ```
     pub fn decode(input: &[u8]) -> Result<Self, Error> {
         let rest = input
             .strip_prefix(&ENVELOPE_MAGIC)
@@ -386,11 +401,8 @@ impl Envelope {
         if !input.0.is_empty() {
             return Err(Error::Malformed);
         }
-        if distinct_sources(&declarations, &files).is_err()
-            || !unique(prepared.iter().map(|(name, _, _)| name))
-        {
-            return Err(Error::Malformed);
-        }
+        distinct_sources(&declarations, &files)?;
+        distinct(prepared.iter().map(|row| &row.0), Error::RepeatedPrepared)?;
         Ok(Self {
             profile,
             declarations,
@@ -404,7 +416,16 @@ impl Envelope {
     }
 }
 
-fn unique<'a>(mut names: impl Iterator<Item = &'a String>) -> bool {
+/// Keep the first repeated name and the list in which it occurred.
+pub(super) fn distinct<'a>(
+    names: impl Iterator<Item = &'a String>,
+    repeated: fn(String) -> Error,
+) -> Result<(), Error> {
     let mut seen = std::collections::BTreeSet::new();
-    names.all(|name| seen.insert(name))
+    for name in names {
+        if !seen.insert(name) {
+            return Err(repeated(name.clone()));
+        }
+    }
+    Ok(())
 }

@@ -17,6 +17,7 @@ use fipe_hir::hir;
 use fipe_mir::mir::{
     self, Callee, Operand, Program, Rvalue, Statement, Terminator,
 };
+use fipe_mir::{nat, Entry, Kind};
 use std::{fmt, fmt::Write as _, io, path::Path, process::Command};
 
 // Which operands the runtime reads for a site it performs.
@@ -500,23 +501,90 @@ impl<'a> Body<'a> {
     }
 }
 
-/// Why compiling the IR failed.
+/// Why compiling the IR failed. The fields keep the original I/O error
+/// or standard error text. Only its display quotes control characters.
+///
+/// ```
+/// use fipe_codegen_llvm::Error;
+/// let error = Error::Spawn(std::io::Error::other("line one\nline two"));
+/// assert_eq!(error.entry().id, "NAT024");
+/// assert!(error.to_string().contains("one\\nline"));
+/// ```
 #[derive(Debug)]
 pub enum Error {
     /// The IR file could not be written.
     Write(io::Error),
-    /// `clang` could not be started.
+    /// Could not start `clang` or collect its result.
     Spawn(io::Error),
-    /// `clang` ran and failed; its standard error.
+    /// `clang` ended unsuccessfully. Its standard error may be empty.
     Failed(String),
 }
 
+#[deny(clippy::wildcard_enum_match_arm)]
+impl Error {
+    /// The catalogue entry for this reason.
+    ///
+    /// ```
+    /// use fipe_codegen_llvm::Error;
+    /// let error = Error::Failed("one\ntwo".into());
+    /// assert_eq!(error.entry().id, "NAT025");
+    /// ```
+    #[must_use]
+    pub const fn entry(&self) -> &'static Entry {
+        match self {
+            Self::Write(_) => &nat::IR_WRITE,
+            Self::Spawn(_) => &nat::CLANG_INVOKE,
+            Self::Failed(_) => &nat::CLANG_STATUS,
+        }
+    }
+
+    /// The kind of this diagnostic.
+    ///
+    /// ```
+    /// use fipe_codegen_llvm::Error;
+    /// use fipe_mir::Kind;
+    /// let error = Error::Failed("one\ntwo".into());
+    /// assert_eq!(error.kind(), Kind::Refused);
+    /// ```
+    #[must_use]
+    pub const fn kind(&self) -> Kind {
+        self.entry().kind
+    }
+
+    /// A single labelled line without a command prefix.
+    ///
+    /// ```
+    /// use fipe_codegen_llvm::Error;
+    /// let error = Error::Failed("one\ntwo".into());
+    /// assert_eq!(error.diagnostic().to_string(),
+    ///     "error[NAT025] native.clang-status: clang failed: one\\ntwo");
+    /// ```
+    #[must_use]
+    pub fn diagnostic(&self) -> impl fmt::Display + '_ {
+        fmt::from_fn(move |f| write!(f, "{}: {self}", self.entry().label()))
+    }
+}
+
+#[deny(clippy::wildcard_enum_match_arm)]
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Write(error) => write!(f, "cannot write the IR: {error}"),
-            Self::Spawn(error) => write!(f, "cannot run clang: {error}"),
-            Self::Failed(stderr) => write!(f, "clang failed:\n{stderr}"),
+            Self::Write(error) => write!(
+                f,
+                "cannot prepare or write the IR: {}",
+                nat::visible(&error.to_string())
+            ),
+            Self::Spawn(error) => write!(
+                f,
+                "cannot run clang or collect its result: {}",
+                nat::visible(&error.to_string())
+            ),
+            Self::Failed(stderr) if stderr.is_empty() => {
+                f.write_str("clang failed without a message on standard error")
+            }
+            Self::Failed(stderr) => {
+                write!(f, "clang failed: {}", nat::visible(stderr))
+            }
         }
     }
 }
@@ -537,7 +605,8 @@ fn clang() -> String {
 ///
 /// # Errors
 ///
-/// When the IR cannot be written or `clang` cannot run or fails.
+/// When the IR file cannot be prepared or written, clang cannot
+/// be started, its result is unavailable or it exits unsuccessfully.
 ///
 /// ```
 /// let output = std::env::temp_dir().join("answer");

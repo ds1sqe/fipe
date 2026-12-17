@@ -70,6 +70,54 @@ fn shown(rebuilt: &Rebuilt<'_>) -> (u64, SourceProfile, usize) {
 }
 
 #[test]
+fn rebuilding_a_unit_checks_the_stored_number_even_for_the_same_program() {
+    let (mut unit, _) = Unit::new_checked("42", vec![], vec![]).unwrap();
+    let bytes = unit.encode();
+    let original = rebuild(&bytes).unwrap();
+    unit.fingerprint ^= 1;
+    let changed = unit.encode();
+    assert_eq!(bytes[8..], changed[8..]);
+    let code = unit.compile_checked().unwrap();
+    assert_eq!(
+        code.with_native_transport(fingerprint),
+        Ok(fingerprint(&original.program))
+    );
+    assert_eq!(
+        rebuild(&changed).err().as_deref(),
+        Some("error[NAT014] native.fingerprint: the computed program fingerprint differs from the stored fingerprint")
+    );
+    assert_eq!(carried_bytes(&changed), Ok(false));
+}
+
+#[test]
+fn the_envelope_fingerprint_includes_comments_with_the_same_program() {
+    let (mut envelope, _) =
+        Envelope::new_checked(SourceProfile::None, "42 # a", vec![]).unwrap();
+    let original = envelope.encode();
+    let rebuilt = rebuild(&original).unwrap();
+    let program = fingerprint(&rebuilt.program);
+    let expected = "error[NAT014] native.fingerprint: the computed envelope fingerprint differs from the stored fingerprint";
+
+    envelope.fingerprint ^= 1;
+    assert_eq!(rebuild(&envelope.encode()).err().as_deref(), Some(expected));
+    envelope.fingerprint ^= 1;
+
+    envelope.main = "42 # b".into();
+    let code = envelope.compile_checked().unwrap();
+    code.with_native_transport(|checked| {
+        assert_eq!(checked.bodies, rebuilt.program.bodies);
+        assert_eq!(fingerprint(checked), program);
+    })
+    .unwrap();
+    assert_ne!(envelope.seal(program), envelope.fingerprint);
+    assert_eq!(rebuild(&envelope.encode()).err().as_deref(), Some(expected));
+    assert_eq!(carried_bytes(&envelope.encode()), Ok(false));
+    envelope.fingerprint = envelope.seal(program);
+    let updated = envelope.encode();
+    assert_eq!(fingerprint(&rebuild(&updated).unwrap().program), program);
+}
+
+#[test]
 fn a_unit_reuses_its_entries_and_a_flipped_entry_checks_cold() {
     let recorded = Recorded::default();
     let main = "f: Integer -> Integer = n => n + 1\nf 2";
@@ -218,4 +266,29 @@ fn a_child_of_an_imported_module_does_not_need_the_entry_stem() {
         bytes == expected,
         "the entry stem changed the embedded bytes"
     );
+}
+
+#[test]
+fn the_second_cache_value_is_read_before_the_repeated_name_is_reported() {
+    let name = "key é\tline\ntwo";
+    let mut data = ENTRIES_MAGIC.to_vec();
+    bytes(&mut data, &[]);
+    number(&mut data, 2);
+    for _ in 0..2 {
+        bytes(&mut data, name.as_bytes());
+        bytes(&mut data, b"entry");
+    }
+    let cause = Error::RepeatedEntry(name.into());
+    assert_eq!(entries(&data).err(), Some(cause));
+    let expected = "error[NAT008] native.repeated-entry: repeated embedded cache entry 'key é\\tline\\ntwo'";
+    assert_eq!(rebuild(&data).err().as_deref(), Some(expected));
+    assert_eq!(carried_bytes(&data).err().as_deref(), Some(expected));
+    let short = &data[..data.len() - 1];
+    assert_eq!(entries(short).err(), Some(Error::Short));
+    assert_eq!(
+        rebuild(short).err(),
+        Some(Error::Short.diagnostic().to_string())
+    );
+    data.push(1);
+    assert_eq!(rebuild(&data).err().as_deref(), Some(expected));
 }

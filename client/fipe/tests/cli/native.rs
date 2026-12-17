@@ -40,7 +40,7 @@ fn assert_unsupported_native_build(
         shown(&native_build_command(dir, arguments, runtime)),
         (
             String::new(),
-            "fipe: native builds are supported only on x86-64 Linux\n".into(),
+            "fipe: error[NAT037] native.platform: native builds are supported only on x86-64 Linux\n".into(),
             1,
         )
     );
@@ -82,7 +82,7 @@ fn native_build_rejects_unsupported_hosts_before_effects() {
             )),
             (
                 String::new(),
-                "fipe: no runtime: pass --runtime or set FIPE_NATIVE_RUNTIME\n"
+                "fipe: error[NAT035] native.runtime: no runtime: pass --runtime or set FIPE_NATIVE_RUNTIME\n"
                     .into(),
                 1,
             )
@@ -108,6 +108,55 @@ fn native_build_rejects_unsupported_hosts_before_effects() {
         arguments[2] = "existing.exe";
         assert_unsupported_native_build(&dir, &arguments, None);
     }
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn missing_output_parent_keeps_each_name_on_both_build_routes() {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+    let dir = scratch("native-missing-output");
+    fs::write(dir.join("main.fipe"), "42").unwrap();
+    for (raw, spelling) in [
+        (&b"absent/\xfe"[..], r"absent/\xfe"),
+        (&b"absent/\xff"[..], r"absent/\xff"),
+        (&br"absent/\xfe"[..], r"absent/\\xfe"),
+    ] {
+        let output = OsStr::from_bytes(raw);
+        let detail = fs::write(dir.join(output), b"").unwrap_err();
+        for flags in [&[][..], &["--llvm"][..]] {
+            let build = |profile: &str| {
+                Command::new(env!("CARGO_BIN_EXE_fipe"))
+                    .current_dir(&dir)
+                    .args(["build", "main.fipe", "--host-profile", profile])
+                    .args(flags)
+                    .args(["--runtime", "unused.a", "-o"])
+                    .arg(output)
+                    .output()
+                    .unwrap()
+            };
+            let reason = "error[NAT036] native.object-path";
+            assert_eq!(
+                shown(&build("legacy")),
+                (
+                    String::new(),
+                    format!("fipe: {spelling}: {reason}: {detail}\n"),
+                    1
+                )
+            );
+            if output.to_str().is_none() {
+                let expected = format!(
+                    "fipe: error[HST018] host.argument-utf8: argument {spelling} is not UTF-8\n"
+                );
+                for profile in ["standard", "none"] {
+                    assert_eq!(
+                        shown(&build(profile)),
+                        (String::new(), expected.clone(), 2)
+                    );
+                }
+            }
+        }
+    }
+    assert!(!dir.join("absent").exists());
 }
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
@@ -434,4 +483,90 @@ fn llvm_builds_when_only_the_ir_needs_a_shorter_directory() {
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
     }
     fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn check_run_and_build_quote_each_path_and_detail_separately() {
+    let dir = scratch("native-check-names");
+    let file = "source é\n\trow.fipe";
+    let path = "source é\\n\\trow.fipe";
+    for (source, expected) in [
+        (
+            "a\nb\n",
+            format!(
+                "{path}:1:1: error[RES003] resolve.unknown-name: unknown name\n\
+                 {path}:2:1: error[RES003] resolve.unknown-name: unknown name\n"
+            ),
+        ),
+        (
+            "x: Integer = Compile (fault \"one\\ntwo\")\nx\n",
+            format!(
+                "{path}:1:14: error[CHK009] check.message: the value demanded at compile time Faults: one\\ntwo\n"
+            ),
+        ),
+    ] {
+        fs::write(dir.join(file), source).unwrap();
+        for (args, status) in [
+            (&["check", file][..], 1),
+            (&["run", file][..], 2),
+            (&["build", file, "-o", "result"][..], 2),
+        ] {
+            let result = fipe(&dir, args, b"");
+            assert_eq!(result.status.code(), Some(status));
+            assert!(result.stdout.is_empty());
+            assert_eq!(String::from_utf8_lossy(&result.stderr), expected);
+        }
+    }
+    assert!(!dir.join("result").exists());
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn each_external_command_can_return_several_lines_or_none() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = scratch("native-tool-details");
+    fs::write(dir.join("main.fipe"), "42").unwrap();
+    for (tool, args, options, code) in [
+        (
+            "cc",
+            &[][..],
+            ("PATH", "."),
+            "error[NAT020] native.cc-status",
+        ),
+        (
+            "clang",
+            &["--llvm"][..],
+            ("FIPE_CLANG", "./clang"),
+            "error[NAT025] native.clang-status",
+        ),
+    ] {
+        let driver = dir.join(tool);
+        let mut more =
+            vec!["build", "main.fipe", "-o", "main", "--runtime", "runtime.a"];
+        more.extend(args);
+        for (script, expected) in [
+            ("printf 'a é\\tb\\nc\\r\\n' >&2", ": a é\\tb\\nc\\r\\n"),
+            ("", " without a message on standard error"),
+        ] {
+            fs::write(&driver, format!("#!/bin/sh\n{script}\nexit 1\n"))
+                .unwrap();
+            fs::set_permissions(&driver, fs::Permissions::from_mode(0o700))
+                .unwrap();
+            let result = run_exe(
+                &dir,
+                Path::new(env!("CARGO_BIN_EXE_fipe")),
+                &more,
+                b"",
+                &[options],
+            );
+            assert_eq!(result.status.code(), Some(1));
+            assert!(result.stdout.is_empty());
+            assert_eq!(
+                String::from_utf8_lossy(&result.stderr),
+                format!("fipe: {code}: {tool} failed{expected}\n")
+            );
+        }
+    }
+    assert_eq!(fs::read_dir(dir).unwrap().count(), 3);
 }

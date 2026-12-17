@@ -12,6 +12,14 @@ if mode == 'healthy':
     send(struct.pack('<QQq', 0, 1, 8))
 elif mode == 'host-error':
     send(struct.pack('<QQ', 1, 6) + b'denied')
+elif mode == 'host-lines':
+    message = b'one\ntwo\tthree'
+    send(struct.pack('<QQ', 1, len(message)) + message)
+elif mode == 'short-text':
+    send(struct.pack('<QQ', 1, 6) + b'first')
+elif mode == 'second-tag':
+    send(struct.pack('<QQq', 0, 1, 7))
+    send(struct.pack('<Q', 77))
 elif mode == 'wrong-type':
     send(struct.pack('<QQQ', 0, 5, 3) + b'bad')
 elif mode == 'short-header':
@@ -120,7 +128,28 @@ fn reply_boundary_run(
         .expect("normal native exit, not abort");
     let error = std::fs::read_to_string(&runtime_error).unwrap();
     if code == 2 {
-        assert_eq!(error, "fipe: the host pipe failed; transport closed\n");
+        let detail = match mode {
+            "short-header" | "short-body" => {
+                assert!(error.starts_with(
+                    "fipe: error[NAT015] native.pipe-io: the host pipe failed: "
+                ));
+                assert_eq!(error.lines().count(), 1);
+                None
+            }
+            "short-text" => Some(codec::Error::Short),
+            "tag" => Some(codec::Error::Tag(99)),
+            "second-tag" => Some(codec::Error::Tag(77)),
+            "over" => Some(codec::Error::TooLong(codec::MAX_REPLY_BYTES + 1)),
+            "maximum" => Some(codec::Error::TooLong(u64::MAX)),
+            "utf8" => Some(codec::Error::Malformed),
+            _ if mode.starts_with("F32:") || mode.starts_with("F64:") => {
+                Some(codec::Error::Malformed)
+            }
+            _ => panic!("unexpected pipe error for {mode}: {error}"),
+        };
+        if let Some(cause) = detail {
+            assert_eq!(error, format!("fipe: {}\n", cause.diagnostic()));
+        }
     } else {
         assert!(error.is_empty(), "{mode}: {error}");
     }
@@ -176,24 +205,25 @@ fn assert_reply_boundary_case(
         assert_eq!(labels, ["value", "after"]);
         assert_eq!(code, 0);
         assert_eq!(done, Some(&Ok(Value::Int(8))));
+    } else if mode == "second-tag" {
+        assert_eq!(labels, ["value", "after"]);
+        assert_eq!(code, 2);
+        assert!(done.is_none());
     } else {
         assert_eq!(labels, ["value"], "no later effect after refusal");
-        if matches!(mode, "host-error" | "wrong-type") {
+        if matches!(mode, "host-error" | "host-lines" | "wrong-type") {
             assert_eq!(code, 1);
             let Some(Err(fault)) = done else {
                 panic!("ordinary source Fault must send Done");
             };
-            assert_eq!(
-                fault.reason,
-                Reason::Host(
-                    if mode == "host-error" {
-                        "denied"
-                    } else {
-                        "the reply is not an Integer"
-                    }
-                    .into()
-                )
-            );
+            let expected = match mode {
+                "host-error" => "denied",
+                "host-lines" => "one\ntwo\tthree",
+                "wrong-type" => "the reply is not an Integer",
+                _ => unreachable!(),
+            };
+            assert_eq!(fault.reason, Reason::Host(expected.into()));
+            assert_eq!(fault.reason.entry().id, "RUN008");
             let source = "use probe\nx = probe.value ()\nprobe.after x";
             let start = source.find("probe.value ()").unwrap();
             assert_eq!(
@@ -230,7 +260,10 @@ fn native_reply_failures_terminate_without_done_or_later_effects() {
     for mode in [
         "healthy",
         "host-error",
+        "host-lines",
         "wrong-type",
+        "short-text",
+        "second-tag",
         "short-header",
         "short-body",
         "tag",
