@@ -2,6 +2,8 @@
 //! examples, the conformance host and files written for the test.
 
 mod common;
+#[path = "actions/replacement.rs"]
+mod replacement;
 
 use common::{at, find, message, open, references, rename, root, uri};
 use std::io::Cursor;

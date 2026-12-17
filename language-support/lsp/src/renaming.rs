@@ -4,13 +4,14 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use fipe_ast::ast::PatternKind;
 use fipe_base::error::cli;
 use lsp_types::{RenameParams, Uri};
 use serde_json::{json, Value};
 
 use super::{
-    labelled, origin, position, shared, uri, Analysis, Answer, Origin, Server,
-    Target,
+    labelled, origin, position, shared, uri, Analysis, Answer, Host, Origin,
+    Server, Source, Target,
 };
 use crate::actions::rename;
 
@@ -59,6 +60,32 @@ fn check_replacement(
         ));
     }
     Ok(())
+}
+
+/// Only a name pattern becomes a wildcard. An explicit import alias
+/// and the name of a parameter with a default still bind `_`.
+fn binds_in_pattern(
+    analysis: &Analysis,
+    host: &Host,
+    symbol: &rename::Symbol,
+) -> bool {
+    let rename::Symbol::Target(target) = symbol else {
+        return false;
+    };
+    analysis
+        .definition(host, target)
+        .into_iter()
+        .any(|(source, site)| {
+            let module = match source {
+                Source::This => &analysis.module,
+                Source::File(index) => &analysis.files[index].module,
+                Source::Host(_) | Source::Prelude => return false,
+            };
+            module.patterns.iter().any(|pattern| {
+                (pattern.span.start, pattern.span.end) == site
+                    && matches!(pattern.kind, PatternKind::Name(_))
+            })
+        })
 }
 
 impl Server {
@@ -134,6 +161,17 @@ impl Server {
                 labelled(
                     &cli::LSP_RENAME_CONFLICT,
                     format_args!("`{new}` is already used in an affected file"),
+                ),
+            ));
+        }
+        if new == "_" && binds_in_pattern(&analysis, &self.host, &symbol) {
+            return Err((
+                -32602,
+                labelled(
+                    &cli::LSP_RENAME_DISCARD,
+                    format_args!(
+                        "cannot replace `{old}` with `_`: `_` binds no name here"
+                    ),
                 ),
             ));
         }

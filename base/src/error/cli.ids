@@ -151,3 +151,4 @@ CLI150 cli.lsp.rename-target
 CLI151 cli.lsp.rename-name
 CLI152 cli.lsp.rename-self
 CLI153 cli.lsp.rename-conflict
+CLI154 cli.lsp.rename-discard

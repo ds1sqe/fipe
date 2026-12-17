@@ -290,6 +290,7 @@ pub mod nat;
 /// ```
 /// use fipe_base::error::cli;
 /// assert_eq!(cli::ALL[0], &cli::MISSING_COMMAND);
+/// assert_eq!(cli::LSP_RENAME_DISCARD.id, "CLI154");
 /// assert!(cli::ALL.is_sorted_by_key(|entry| entry.id));
 /// ```
 pub mod cli;

@@ -249,9 +249,14 @@ What the actions do not do:
 - Rename refuses direct prelude, host, command, session-line and module
   names, and fields or members. An explicit alias such as `tools` in
   `use demo.math as tools` can be renamed even when an interface selection
-  supplies the module name. Replacements must retain case, have one
-  segment and avoid existing names in affected files. A module alias
-  cannot become `self`, which selects child imports.
+  supplies the module name. Supply exactly one name segment, with no
+  extra spacing, line endings or comments. Keep the initial case and
+  avoid existing names in affected files. A module alias cannot become
+  `self`, which selects child imports.
+- A lone `_` in place of a name pattern discards the binding. For
+  example, rename `n` in `n = 4` or `n => n + 1` to `_v` to keep it.
+  An explicit alias for a value or module and a parameter with a
+  default can still be named `_`.
 - Rename follows companion owners to the root directory, examines its `.fipe`
   root documents (including open buffers), and follows their imported graphs.
   Other workspace operations retain their document/import/sibling scope.

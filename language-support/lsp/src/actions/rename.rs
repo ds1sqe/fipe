@@ -107,19 +107,27 @@ pub fn old_name(text: &str, target: &Target) -> Option<String> {
     }
 }
 
-/// Whether `new` may replace `old`: one name of one segment, of the
-/// same case, since the case says whether a name is a type or
-/// constructor.
+/// Whether all of `new` spells one name segment with the same initial
+/// case as `old`. This checks spelling only. The selected declaration
+/// determines whether `_` would discard a binding.
+///
+/// ```
+/// use fipe_lsp::actions::rename::valid;
+/// assert!(valid("inc", "step"));
+/// assert!(valid("inc", "_"));
+/// assert!(!valid("inc", "step # note"));
+/// assert!(!valid("Point", "step"));
+/// ```
 #[must_use]
 pub fn valid(old: &str, new: &str) -> bool {
-    let tokens: Vec<Kind> = lex(new)
-        .tokens
-        .into_iter()
-        .map(|token| token.kind)
-        .filter(|kind| !matches!(kind, Kind::Newline | Kind::Eof))
-        .collect();
+    let lexed = lex(new);
+    let [name, end] = lexed.tokens.as_slice() else {
+        return false;
+    };
     let upper = |name: &str| name.starts_with(|c: char| c.is_ascii_uppercase());
-    matches!(tokens.as_slice(), [Kind::Name(segments)] if segments.len() == 1)
+    lexed.errors.is_empty()
+        && matches!(end.kind, Kind::Eof)
+        && matches!(&name.kind, Kind::Name(parts) if parts.as_slice() == [new])
         && upper(old) == upper(new)
 }
 

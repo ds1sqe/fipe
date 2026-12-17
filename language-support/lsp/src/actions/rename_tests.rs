@@ -1,6 +1,46 @@
 use super::*;
 
 #[test]
+fn the_entire_replacement_must_spell_one_name() {
+    for new in ["inc", "step", "_", "_v", "_A", "self", "step2"] {
+        assert!(valid("inc", new), "{new}");
+        assert!(!valid("Point", new), "{new}");
+    }
+    for new in ["Point", "Pixel", "Smaller", "Point2", "Fresh"] {
+        assert!(valid("Point", new), "{new}");
+        assert!(!valid("inc", new), "{new}");
+    }
+    for new in [
+        "",
+        "if",
+        "pub",
+        "step.child",
+        "step step",
+        "é",
+        " step",
+        " Step",
+        "step ",
+        "step\t",
+        "\nstep",
+        "step\r",
+        "step\r\n",
+        "step\\\n",
+        "step#note",
+        "step # note",
+        "\u{feff}step",
+        "step\0",
+        "st\0ep",
+        "step\u{2028}",
+        "Shape\u{2029}",
+        "Shape\n",
+        "Shape#",
+    ] {
+        assert!(!valid("inc", new), "{}", new.escape_default());
+        assert!(!valid("Point", new), "{}", new.escape_default());
+    }
+}
+
+#[test]
 fn a_module_has_the_same_reason_at_the_import_and_its_use() {
     use crate::{analysis::Analysis, loader::Host};
 

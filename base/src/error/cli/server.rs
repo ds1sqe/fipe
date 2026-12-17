@@ -276,13 +276,15 @@ macro_rules! with_server {
             LSP_RENAME_NAME: "CLI151", "cli.lsp.rename-name", Usage,
                 "The replacement must be one name with the same initial \
                  case.",
-                "A replacement needs one name segment. If the original \
-                 begins with an uppercase ASCII letter, the new name must \
-                 also begin with one. Otherwise, choose a name starting \
-                 with a lowercase letter.",
-                "Use one unused name without dots, spaces or comments. For \
-                 example, rename inc to step or Point to Shape. Apply the \
-                 edits in every affected file.";
+                "The entire replacement must spell one name segment. If \
+                 the original starts with an uppercase ASCII letter, the \
+                 new name must also start with one. Otherwise, start \
+                 with a lowercase ASCII letter or an underscore. Use only \
+                 ASCII letters, digits and underscores after that first \
+                 character. Keywords cannot be names.",
+                "Choose an unused name such as step for inc or Shape for \
+                 Point. Omit dots, spaces, line endings and comments. \
+                 Apply the edits in every affected file.";
 
             LSP_RENAME_SELF: "CLI152", "cli.lsp.rename-self", Usage,
                 "A module alias cannot be renamed to self.",
@@ -300,6 +302,15 @@ macro_rules! with_server {
                 "Choose a name unused across those files, keeping the \
                  same initial case. If you need the existing spelling, \
                  rename the other binding first.";
+
+            LSP_RENAME_DISCARD: "CLI154", "cli.lsp.rename-discard", Name,
+                "Renaming this binding to _ would discard it.",
+                "In _ = 4 or _ => 4, the pattern _ binds no name. Uses \
+                 of the original name would lose their binding. A value \
+                 or module import alias and a parameter with a default \
+                 can still be named _.",
+                "Choose an unused name such as _v. Apply the edits to \
+                 the definition and its uses in every affected file.";
         }
     };
 }
