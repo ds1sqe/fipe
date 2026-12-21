@@ -131,39 +131,39 @@ excessive_nesting = "warn"
 
 [workspace.package]
 rust-version = "1.98.1"
-version = "0.2.5-dev"
+version = "0.2.5"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/ds1sqe/fipe"
 
 [workspace.dependencies]
-fipe-base = { version = "=0.2.5-dev", path = "base" }
-fipe-hir = { version = "=0.2.5-dev", path = "program/hir" }
-fipe-value = { version = "=0.2.5-dev", path = "program/value" }
-fipe-mir = { version = "=0.2.5-dev", path = "program/mir" }
-fipe-embed = { version = "=0.2.5-dev", path = "program/embed" }
-fipe-ast = { version = "=0.2.5-dev", path = "frontend/ast" }
-fipe-lex = { version = "=0.2.5-dev", path = "frontend/lex" }
-fipe-parse = { version = "=0.2.5-dev", path = "frontend/parse" }
-fipe-format = { version = "=0.2.5-dev", path = "frontend/format" }
-fipe-semantic = { version = "=0.2.5-dev", path = "frontend/semantic" }
-fipe-lowering = { version = "=0.2.5-dev", path = "frontend/lowering" }
-fipe-capture = { version = "=0.2.5-dev", path = "frontend/capture" }
-fipe-compile = { version = "=0.2.5-dev", path = "compile" }
-fipe-vm = { version = "=0.2.5-dev", path = "backend/vm" }
-fipe-check = { version = "=0.2.5-dev", path = "driver/check" }
-fipe-library = { version = "=0.2.5-dev", path = "driver/library" }
-fipe-session = { version = "=0.2.5-dev", path = "driver/session" }
-fipe-analysis = { version = "=0.2.5-dev", path = "driver/analysis" }
-fipe-host-contract = { version = "=0.2.5-dev", path = "driver/host-contract" }
-fipe-admit = { version = "=0.2.5-dev", path = "driver/admit" }
-fipe-native = { version = "=0.2.5-dev", path = "runtime/native-unit" }
-fipe-host-runner = { version = "=0.2.5-dev", path = "runner/host" }
-fipe-host = { version = "=0.2.5-dev", path = "adaptor/host/host" }
-fipe-codegen-core = { version = "=0.2.5-dev", path = "backend/codegen-core" }
-fipe-codegen-llvm = { version = "=0.2.5-dev", path = "backend/codegen-llvm" }
-fipe-codegen-x64-elf = { version = "=0.2.5-dev", path = "backend/codegen-x64-elf" }
-fipe-repl-core = { version = "=0.2.5-dev", path = "client/repl-core" }
-fipe-repl = { version = "=0.2.5-dev", path = "client/repl" }
-fipe-io = { version = "=0.2.5-dev", path = "adaptor/host/io" }
-fipe-host-runtime = { version = "=0.2.5-dev", path = "adaptor/host/host-runtime" }
+fipe-base = { version = "=0.2.5", path = "base" }
+fipe-hir = { version = "=0.2.5", path = "program/hir" }
+fipe-value = { version = "=0.2.5", path = "program/value" }
+fipe-mir = { version = "=0.2.5", path = "program/mir" }
+fipe-embed = { version = "=0.2.5", path = "program/embed" }
+fipe-ast = { version = "=0.2.5", path = "frontend/ast" }
+fipe-lex = { version = "=0.2.5", path = "frontend/lex" }
+fipe-parse = { version = "=0.2.5", path = "frontend/parse" }
+fipe-format = { version = "=0.2.5", path = "frontend/format" }
+fipe-semantic = { version = "=0.2.5", path = "frontend/semantic" }
+fipe-lowering = { version = "=0.2.5", path = "frontend/lowering" }
+fipe-capture = { version = "=0.2.5", path = "frontend/capture" }
+fipe-compile = { version = "=0.2.5", path = "compile" }
+fipe-vm = { version = "=0.2.5", path = "backend/vm" }
+fipe-check = { version = "=0.2.5", path = "driver/check" }
+fipe-library = { version = "=0.2.5", path = "driver/library" }
+fipe-session = { version = "=0.2.5", path = "driver/session" }
+fipe-analysis = { version = "=0.2.5", path = "driver/analysis" }
+fipe-host-contract = { version = "=0.2.5", path = "driver/host-contract" }
+fipe-admit = { version = "=0.2.5", path = "driver/admit" }
+fipe-native = { version = "=0.2.5", path = "runtime/native-unit" }
+fipe-host-runner = { version = "=0.2.5", path = "runner/host" }
+fipe-host = { version = "=0.2.5", path = "adaptor/host/host" }
+fipe-codegen-core = { version = "=0.2.5", path = "backend/codegen-core" }
+fipe-codegen-llvm = { version = "=0.2.5", path = "backend/codegen-llvm" }
+fipe-codegen-x64-elf = { version = "=0.2.5", path = "backend/codegen-x64-elf" }
+fipe-repl-core = { version = "=0.2.5", path = "client/repl-core" }
+fipe-repl = { version = "=0.2.5", path = "client/repl" }
+fipe-io = { version = "=0.2.5", path = "adaptor/host/io" }
+fipe-host-runtime = { version = "=0.2.5", path = "adaptor/host/host-runtime" }

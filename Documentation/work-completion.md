@@ -5,7 +5,7 @@ optional linked Unix/std example on Core's guarded runtime
 ([runtime admission](runtime-admission.md)). Core has no executor or new Work
 type. `Context`, `Scope` and `Host::scope` need `fipe-host-runtime`'s `runner`
 feature, which the fixture selects; a direct consumer writes
-`fipe-host-runtime = { version = "=0.2.5-dev", features = ["runner"] }`.
+`fipe-host-runtime = { version = "=0.2.5", features = ["runner"] }`.
 
 `Host` registers at most four named owned File paths or nonblocking UnixStream
 endpoints. Grants default to denied. `grant_start` authorizes acquisition and new

@@ -55,7 +55,7 @@ project, `fipe-custom-host-proof`, with exactly one dependency:
 
 ```toml
 [dependencies]
-fipe = { version = "=0.2.5-dev", default-features = false }
+fipe = { version = "=0.2.5", default-features = false }
 ```
 
 Copy the whole manifest, including its independent `[workspace]`; do not add
