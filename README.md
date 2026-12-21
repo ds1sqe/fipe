@@ -38,7 +38,7 @@ patch guarantees.
 Install the command with Rust and Cargo:
 
 ```sh
-cargo install fipe --version 0.2.4-dev --locked
+cargo install fipe --version 0.2.4 --locked
 ```
 
 Starting with 0.2.3, the `fipe` package provides the command and
@@ -71,7 +71,7 @@ in `Cargo.toml`.
 
 ```toml
 [dependencies]
-fipe = "=0.2.4-dev"
+fipe = "=0.2.4"
 ```
 
 Check a program into an `Executable`. Before running it, admit it against
@@ -192,7 +192,7 @@ for the exact contract and remaining work.
 Install the editor servers with Cargo.
 
 ```sh
-cargo install fipe-lsp fipe-dap --version 0.2.4-dev --locked
+cargo install fipe-lsp fipe-dap --version 0.2.4 --locked
 ```
 
 [Neovim](language-support/editor/nvim/README.md) and
