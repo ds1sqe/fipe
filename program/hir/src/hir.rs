@@ -101,6 +101,12 @@ pub struct Tables {
     /// The actual builtin Prelude namespace, set by checked lowering.
     /// Hand-built tables must set this explicitly to enable builtin semantics.
     pub prelude_namespace: Option<usize>,
+    /// The namespace of the entry program, set by checked lowering for
+    /// `Origin::This`. Its label is `main`, but a host or file module may
+    /// carry that label too; only this mark tells the entry. Hand-built
+    /// tables with no mark have no entry: every namespace is then an
+    /// ordinary module. A session line keeps its own label and is not marked.
+    pub entry_namespace: Option<usize>,
     pub keys: Vec<String>,
     pub meanings: Vec<Meaning>,
     pub dispatch: Vec<Dispatch>,
@@ -120,6 +126,26 @@ pub struct Tables {
 }
 
 impl Tables {
+    /// Whether this namespace is the entry program, by the mark and never by
+    /// the label `main`.
+    ///
+    /// ```
+    /// use fipe_hir::hir::Tables;
+    /// let tables = Tables {
+    ///     namespaces: vec!["main".into(), "main".into()],
+    ///     entry_namespace: Some(0),
+    ///     ..Tables::default()
+    /// };
+    /// assert!(tables.is_entry_namespace(0));
+    /// assert!(!tables.is_entry_namespace(1));
+    /// // Without a mark nothing is the entry.
+    /// assert!(!Tables::default().is_entry_namespace(0));
+    /// ```
+    #[must_use]
+    pub fn is_entry_namespace(&self, index: usize) -> bool {
+        self.entry_namespace == Some(index)
+    }
+
     /// Whether this namespace belongs to a file module. A display name
     /// alone cannot distinguish a file from the entry or a declaration.
     ///

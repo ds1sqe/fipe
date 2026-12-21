@@ -225,13 +225,23 @@ fn located_message(
     let text = if Some(fault.namespace) == tables.prelude_namespace {
         decl::prelude_source()
     } else {
-        // Entry and host names are distinct, as are file names. Files
-        // follow the entry and any supplied host declarations, so only
-        // the last match can be the file when two sources share a name.
+        // The entry comes first, then any supplied host declarations, then
+        // the files. The entry is known by its mark, so a host or file
+        // module may share its name: the first match is the entry, the
+        // last can be the file, and a host declaration is the first match
+        // after the entry row.
         let mut supplied = sources.iter().filter(|(name, _)| name == namespace);
-        if tables.is_file_namespace(fault.namespace) {
+        if tables.is_entry_namespace(fault.namespace) {
+            supplied.next().map_or("", |(_, text)| text)
+        } else if tables.is_file_namespace(fault.namespace) {
             supplied.next_back().map_or("", |(_, text)| text)
         } else {
+            let shares_entry_label = tables
+                .entry_namespace
+                .is_some_and(|entry| tables.namespaces[entry] == *namespace);
+            if shares_entry_label {
+                supplied.next();
+            }
             let first = supplied.next();
             // The std runner omits host declarations. A lone file
             // with the host's name must not stand in for its source.

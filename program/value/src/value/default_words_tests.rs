@@ -99,11 +99,17 @@ fn two_modules_with_one_name_are_told_apart() {
 }
 
 /// Adds a `Point` of the entry (meaning 5), a `Point` of session line 3
-/// (meaning 6) and a `Point` of a file that is named `main` (meaning 7).
+/// (meaning 6), a `Point` of a file that is named `main` (meaning 7) and a
+/// `Point` of a host module that is named `main` (meaning 8).
 fn with_entry_and_line() -> Tables {
     let mut t = tables(vec![]);
-    t.namespaces
-        .extend(["main".into(), "line 3".into(), "main".into()]);
+    t.namespaces.extend([
+        "main".into(),
+        "line 3".into(),
+        "main".into(),
+        "main".into(),
+    ]);
+    t.entry_namespace = Some(3);
     t.modules.push(Module {
         namespace: 5,
         label: "main".into(),
@@ -112,6 +118,7 @@ fn with_entry_and_line() -> Tables {
     t.meanings.push(meaning("Point", 3, vec![]));
     t.meanings.push(meaning("Point", 4, vec![]));
     t.meanings.push(meaning("Point", 5, vec![]));
+    t.meanings.push(meaning("Point", 6, vec![]));
     t
 }
 
@@ -125,6 +132,29 @@ fn a_name_of_the_entry_is_written_with_no_module() {
     assert_eq!(
         words(&function(item(5), item(7)), &t),
         "no default for the type Point -> main.Point"
+    );
+}
+
+#[test]
+fn a_host_module_named_main_is_told_from_the_entry() {
+    let t = with_entry_and_line();
+    assert_eq!(
+        words(&function(item(8), item(5)), &t),
+        "no default for the type main.Point -> Point"
+    );
+    assert_eq!(
+        words(&function(item(5), item(8)), &t),
+        "no default for the type Point -> main.Point"
+    );
+}
+
+#[test]
+fn tables_with_no_mark_have_no_entry() {
+    let mut t = with_entry_and_line();
+    t.entry_namespace = None;
+    assert_eq!(
+        words(&function(item(5), item(2)), &t),
+        "no default for the type main.Point -> fruit.Point"
     );
 }
 

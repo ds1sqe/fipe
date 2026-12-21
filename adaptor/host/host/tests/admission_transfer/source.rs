@@ -39,11 +39,11 @@ fn callable_packet_reconstructs_checked_source_on_another_thread() {
 #[test]
 fn source_carrying_payload_has_exact_boundaries() {
     for (text, payload) in [
-        ("f = n => n + 1\nf", 35_631_797),
-        ("f = u => \"text\"\nf", 35_624_416),
+        ("f = n => n + 1\nf", 35_631_813),
+        ("f = u => \"text\"\nf", 35_624_432),
         (
             "type P: Show { n: Integer }\ng: () -> String = u => (P 1).show\ng",
-            35_627_875,
+            35_627_891,
         ),
     ] {
         let mut source = session();

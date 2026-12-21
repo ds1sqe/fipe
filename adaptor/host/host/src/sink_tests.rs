@@ -57,6 +57,39 @@ fn the_std_host_source_can_be_omitted_beside_a_file_of_the_same_name() {
 }
 
 #[test]
+fn an_entry_a_host_module_and_a_file_all_named_main_find_their_own_text() {
+    let tables = Tables {
+        namespaces: vec!["main".into(), "main".into(), "main".into()],
+        entry_namespace: Some(0),
+        modules: vec![fipe_hir::hir::Module {
+            namespace: 2,
+            label: "main".into(),
+            lines: vec![],
+        }],
+        ..Tables::default()
+    };
+    // The entry comes first, then the host declaration, then the file.
+    let sources: [(String, String); 3] = [
+        ("main".into(), "entry".into()),
+        ("main".into(), "\nhost".into()),
+        ("main".into(), "\n\nfile".into()),
+    ];
+    for (namespace, line) in [(0, 1), (1, 2), (2, 3)] {
+        let at = sources[namespace].1.find(char::is_alphabetic).unwrap();
+        let fault = Fault {
+            namespace,
+            span: Span { start: at, end: at },
+            reason: Reason::Budget,
+        };
+        let shown = located(&fault, &tables, &sources);
+        assert!(
+            shown.starts_with(&format!("fault in main at {line}:1:")),
+            "{namespace}: {shown}"
+        );
+    }
+}
+
+#[test]
 fn a_refusal_uses_the_checked_name_for_lookup_and_shows_it_on_one_line() {
     let stem = "one two\nthree\tfour\rfive";
     let name = format!("{stem}.child");

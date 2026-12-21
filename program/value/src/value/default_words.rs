@@ -98,16 +98,15 @@ fn written(ty: &Type, tables: &Tables) -> String {
 }
 
 /// The module written before a name, as the checker writes the origin
-/// of the name. The entry has no module, and a session line is
-/// `session[N]`. The tables keep no origin, so these two are known by
-/// their labels, as elsewhere in the tools: the entry is `main` outside
-/// every file, a line is `line N`.
+/// of the name. The entry, known by its mark, has no module, and a
+/// session line is `session[N]`. The tables keep no origin for a line, so
+/// it is known by its label `line N`.
 fn module(tables: &Tables, namespace: usize) -> Option<String> {
     let label = tables.namespaces.get(namespace)?;
     if tables.is_file_namespace(namespace) {
         return Some(format!("{label}."));
     }
-    if label == "main" {
+    if tables.is_entry_namespace(namespace) {
         return None;
     }
     let line = label

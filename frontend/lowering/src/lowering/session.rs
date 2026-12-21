@@ -65,6 +65,7 @@ pub struct Mark {
     captured_sources: usize,
     namespaces: usize,
     prelude_namespace: Option<usize>,
+    entry_namespace: Option<usize>,
     keys: usize,
     meanings: usize,
     dispatch: usize,
@@ -136,6 +137,7 @@ impl Index {
             captured_sources: self.store.captured_sources.len(),
             namespaces: tables.namespaces.len(),
             prelude_namespace: tables.prelude_namespace,
+            entry_namespace: tables.entry_namespace,
             keys: tables.keys.len(),
             meanings: tables.meanings.len(),
             dispatch: tables.dispatch.len(),
@@ -371,12 +373,16 @@ impl Store {
         &self,
         label: alloc::string::String,
         prelude: bool,
+        entry: bool,
     ) -> usize {
         let mut tables = self.tables.borrow_mut();
         let index = tables.namespaces.len();
         tables.namespaces.push(label);
         if prelude {
             tables.prelude_namespace = Some(index);
+        }
+        if entry {
+            tables.entry_namespace = Some(index);
         }
         index
     }
@@ -609,6 +615,7 @@ pub fn truncate_tables(tables: &mut hir::Tables, mark: &Mark) {
     }
     tables.namespaces.truncate(mark.namespaces);
     tables.prelude_namespace = mark.prelude_namespace;
+    tables.entry_namespace = mark.entry_namespace;
     tables.keys.truncate(mark.keys);
     tables.meanings.truncate(mark.meanings);
     tables.resource_cache.truncate(mark.meanings);

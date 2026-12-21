@@ -82,6 +82,7 @@ impl Copier {
         let mut snapshot = TableCopy(hir::Tables::default());
         snapshot.0.has_resources = original.has_resources;
         snapshot.0.prelude_namespace = original.prelude_namespace;
+        snapshot.0.entry_namespace = original.entry_namespace;
         self.copy_instantiations(original, &mut snapshot)?;
         for namespace in &original.namespaces {
             self.meter.nodes(1)?;

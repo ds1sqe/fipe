@@ -54,3 +54,47 @@ fn full_original_tables_copy_seeds_same_nominal_context_after_all_reservations()
     drop(fresh);
     drop(TableCopy(copied));
 }
+
+#[test]
+fn the_entry_mark_survives_a_copy() {
+    let mut declarations = crate::decl::Declarations::new();
+    declarations
+        .module("main", "pub type Point\npub make: Point")
+        .unwrap();
+    let module = crate::parse::parse(crate::lex::lex(
+        "use main\ntype Point { a: Integer }\nmain.make",
+    ))
+    .unwrap();
+    let unit = crate::check::check(
+        &module,
+        &declarations,
+        &[],
+        crate::check::Options::default(),
+    )
+    .unwrap();
+    let original = unit.tables();
+    let entry = original.entry_namespace.expect("the entry is marked");
+    assert_eq!(original.namespaces[entry], "main");
+    let copied = Copier {
+        meter: Rc::new(RunMeter::new(ProducerLimits::default())),
+    }
+    .tables(&original)
+    .unwrap();
+    assert_eq!(copied.entry_namespace, Some(entry));
+    // The host module `main` carries the same label and no mark.
+    let host = copied
+        .namespaces
+        .iter()
+        .enumerate()
+        .filter(|(_, label)| *label == "main")
+        .map(|(index, _)| index)
+        .collect::<alloc::vec::Vec<_>>();
+    assert_eq!(host.len(), 2);
+    assert_eq!(
+        host.iter()
+            .filter(|index| copied.is_entry_namespace(**index))
+            .count(),
+        1
+    );
+    drop(TableCopy(copied));
+}

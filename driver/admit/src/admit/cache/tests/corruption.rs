@@ -40,8 +40,8 @@ fn corrupt_stale_and_swapped_entries_check_cold() {
         ("cut header", |bytes, _| bytes.truncate(40), Miss::Header),
         ("magic", |bytes, _| bytes[0] ^= 1, Miss::Header),
         (
-            "format 3",
-            |bytes, _| bytes[8..16].copy_from_slice(&3_u64.to_le_bytes()),
+            "format 4",
+            |bytes, _| bytes[8..16].copy_from_slice(&4_u64.to_le_bytes()),
             Miss::Format,
         ),
         ("format", |bytes, _| bytes[8] ^= 1, Miss::Format),

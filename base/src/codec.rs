@@ -11,9 +11,9 @@ use alloc::{boxed::Box, string::String, vec::Vec};
 /// The entry layout version, header and payload; another is refused.
 ///
 /// ```
-/// assert_eq!(fipe_base::codec::FORMAT, 4);
+/// assert_eq!(fipe_base::codec::FORMAT, 5);
 /// ```
-pub const FORMAT: u64 = 4;
+pub const FORMAT: u64 = 5;
 /// Nested products and trees deeper than this neither encode nor decode, so
 /// the recursive codec cannot exhaust the stack.
 pub const DEPTH: usize = 128;

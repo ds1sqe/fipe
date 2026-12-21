@@ -9,24 +9,25 @@ use crate::embed::Outcome;
 use crate::infer::catalog::CheckedDeclarations;
 use crate::value::Value;
 
+fn roundtrip<T: Product + PartialEq + core::fmt::Debug>(value: T) {
+    let mut meter = transfer::new(TransferLimits::default()).unwrap();
+    let mut export = Export::new(&mut meter);
+    let mut frozen = value.freeze(&mut export).unwrap();
+    assert!(export.finish().unwrap().is_empty());
+    let mut meter = transfer::new(TransferLimits::default()).unwrap();
+    let mut input = Import {
+        meter: &mut meter,
+        locals: Vec::new(),
+        depth: 0,
+        moving: false,
+    };
+    let restored = Owner::new(T::thaw(&mut frozen, &mut input).unwrap());
+    assert_eq!(&value, restored.get());
+    value.release();
+}
+
 #[test]
 fn derived_defaults_and_bound_roots_roundtrip() {
-    fn roundtrip<T: Product + PartialEq + core::fmt::Debug>(value: T) {
-        let mut meter = transfer::new(TransferLimits::default()).unwrap();
-        let mut export = Export::new(&mut meter);
-        let mut frozen = value.freeze(&mut export).unwrap();
-        assert!(export.finish().unwrap().is_empty());
-        let mut meter = transfer::new(TransferLimits::default()).unwrap();
-        let mut input = Import {
-            meter: &mut meter,
-            locals: Vec::new(),
-            depth: 0,
-            moving: false,
-        };
-        let restored = Owner::new(T::thaw(&mut frozen, &mut input).unwrap());
-        assert_eq!(&value, restored.get());
-        value.release();
-    }
     let selected = crate::typed::Selected::Field {
         head: crate::types::Type::Unit,
         index: 3,
@@ -65,6 +66,22 @@ fn derived_defaults_and_bound_roots_roundtrip() {
         body: 2,
         slot: 3,
     });
+}
+
+#[test]
+fn the_entry_mark_roundtrips_in_the_frozen_tables() {
+    for entry in [None, Some(1)] {
+        roundtrip(crate::hir::Tables {
+            namespaces: alloc::vec![
+                String::from("prelude"),
+                String::from("main"),
+                String::from("main"),
+            ],
+            prelude_namespace: Some(0),
+            entry_namespace: entry,
+            ..crate::hir::Tables::default()
+        });
+    }
 }
 
 #[test]

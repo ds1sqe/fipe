@@ -301,3 +301,11 @@ Projection Budget refusal latches the pending Call: normal reply/answer yields
 one original-site Budget terminal before reply fit or resumed effects. No live
 table reread, metadata transport, pointer or witness alone authorizes access
 to a Host entry.
+## Entry identity
+
+`hir::Tables::entry_namespace` marks the namespace of the entry program by
+index, and `Tables::is_entry_namespace` asks it. Checked lowering sets it
+from `Origin::This`. The entry's label is `main` for display, and a host or
+file module may carry the same label: only the mark tells them apart. A
+session line keeps its label `line N` and takes no mark. Raw tables with no
+mark have no entry, and every namespace reads as an ordinary module.

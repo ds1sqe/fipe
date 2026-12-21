@@ -101,8 +101,11 @@ impl Index {
             Origin::Host(name) | Origin::File(name) => name.clone(),
             Origin::Line(line) => alloc::format!("line {}", line + 1),
         };
-        let index =
-            self.store.push_namespace(label, *origin == Origin::Prelude);
+        let index = self.store.push_namespace(
+            label,
+            *origin == Origin::Prelude,
+            *origin == Origin::This,
+        );
         self.namespaces.insert(origin.clone(), index);
         index
     }

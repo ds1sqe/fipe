@@ -208,7 +208,7 @@ impl Debuggee {
                 .line_col(entry.span.start);
             return format!("arm at {line}:{column}");
         }
-        if name == "main" && !tables.is_file_namespace(entry.namespace) {
+        if tables.is_entry_namespace(entry.namespace) {
             String::from("main")
         } else {
             format!("{name} (init)")

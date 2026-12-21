@@ -148,12 +148,16 @@ impl<H> Repl<H> {
         if tables.is_file_namespace(index) {
             return Some((self.path(name), self.shown(name)?));
         }
+        if tables.is_entry_namespace(index) {
+            return None;
+        }
         self.source_of(name)
     }
 
-    /// The prelude or a host declaration. Session lines have no file.
+    /// The prelude or a host declaration. Session lines have no file, and the
+    /// entry has none here: callers ask the mark first.
     fn source_of(&self, namespace: &str) -> Option<(String, &str)> {
-        if namespace == "main" || namespace.starts_with("line ") {
+        if namespace.starts_with("line ") {
             return None;
         }
         if namespace == "prelude" {

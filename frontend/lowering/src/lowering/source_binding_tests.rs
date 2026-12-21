@@ -31,6 +31,41 @@ fn prelude_identity_follows_namespace_fork_rollback_and_withdraw() {
 }
 
 #[test]
+fn entry_mark_follows_namespace_fork_rollback_and_withdraw() {
+    let mut index = Index::default();
+    let host = index.namespace(&Origin::Host(String::from("main")));
+    assert_eq!(index.tables().entry_namespace, None);
+    index.begin();
+    let entry = index.namespace(&Origin::This);
+    assert_ne!(entry, host);
+    assert_eq!(index.tables().namespaces[entry], "main");
+    assert_eq!(index.tables().entry_namespace, Some(entry));
+    assert!(!index.tables().is_entry_namespace(host));
+    let mut fork = index.fork();
+    // A failed line takes the mark back with its namespaces.
+    index.rollback();
+    assert_eq!(index.tables().entry_namespace, None);
+    assert_eq!(fork.tables().entry_namespace, Some(entry));
+    index.begin();
+    assert_eq!(index.namespace(&Origin::This), entry);
+    let journal = index.commit();
+    index.begin();
+    index.namespace(&Origin::Line(0));
+    index.rollback();
+    assert_eq!(index.tables().entry_namespace, Some(entry));
+    index.withdraw(journal);
+    assert_eq!(index.tables().entry_namespace, None);
+    fork.begin();
+    fork.namespace(&Origin::Line(1));
+    fork.rollback();
+    assert_eq!(fork.tables().entry_namespace, Some(entry));
+    // A session line keeps its label and takes no mark.
+    let line = fork.namespace(&Origin::Line(2));
+    assert_eq!(fork.tables().namespaces[line], "line 3");
+    assert!(!fork.tables().is_entry_namespace(line));
+}
+
+#[test]
 fn execution_binders_and_weak_slots_do_not_change_nominal_home() {
     let mut index = Index::default();
     let caller = Origin::Line(3);

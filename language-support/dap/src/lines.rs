@@ -116,12 +116,12 @@ impl Files {
         let name = &tables.namespaces[index];
         let origin = if tables.is_file_namespace(index) {
             Origin::File(name.clone())
+        } else if tables.is_entry_namespace(index) {
+            Origin::This
+        } else if name == "commands" {
+            Origin::Commands
         } else {
-            match name.as_str() {
-                "main" => Origin::This,
-                "commands" => Origin::Commands,
-                _ => Origin::Host(name.clone()),
-            }
+            Origin::Host(name.clone())
         };
         self.origins.get(&origin).copied().or_else(|| {
             // A caller can also supply a source by name alone with push.
@@ -312,3 +312,7 @@ pub fn pipe_of<'a>(
             stage.end - stage.start
         })
 }
+
+#[cfg(test)]
+#[path = "lines_tests.rs"]
+mod tests;

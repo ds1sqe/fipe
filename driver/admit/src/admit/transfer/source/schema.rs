@@ -417,6 +417,7 @@ product_struct!(FrozenHirTables, crate::hir::Tables, {
     has_resources: bool,
     namespaces: Vec<String>,
     prelude_namespace: Option<usize>,
+    entry_namespace: Option<usize>,
     keys: Vec<String>,
     meanings: Vec<crate::hir::Meaning>,
     dispatch: Vec<crate::hir::Dispatch>,
