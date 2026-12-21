@@ -190,12 +190,16 @@ catalogue! {
 
     PAIR_SOURCE: "ART020", "artifact.pair-source", Refused,
         "A source of the interface differs from the owner's.",
-        "Pairing writes the interface again from the owner, with the \
+        "A source record is refused when its revision is 0 or above \
+         the package revision, which the owner never writes. Pairing \
+         then writes the interface again from the owner, with the \
          export paths of the file and the file as the earlier \
          interface, and compares each record. A source differs in its \
-         digest, its declaration text or its revision, or the owner \
-         has a source the file lacks or lacks one it lists. The index \
-         counts the file's sources from zero.",
+         digest or its declaration text, or the owner has a source the \
+         file lacks or lacks one it lists. The index counts the \
+         file's sources from zero. Pairing proves the content and that \
+         the revisions are possible, not the history: with package \
+         revision 3 a source at 1, 2 or 3 pairs.",
         "Write the interface again from the owner's sources and \
          publish it with the package. Check that the file belongs to \
          these sources and not to an earlier or a later edit.";
@@ -214,12 +218,12 @@ catalogue! {
 
     PAIR_EXPORT: "ART022", "artifact.pair-export", Refused,
         "An export of the interface differs from the owner's.",
-        "Sources and members match, but an export path no longer \
-         names a public member of the owner, or names another \
-         member than the file records. A changed public use or a \
-         removed export gives this refusal. The index counts the \
-         file's exports from zero. Exports the owner has beyond the \
-         file do not matter.",
+        "A path of the file no longer names a public member of the \
+         owner, or names another member than the file records. The \
+         paths are checked before any record is compared, so a source \
+         may differ as well. A changed public use or a removed export \
+         gives this refusal. The index counts the file's exports from \
+         zero. Exports the owner has beyond the file do not matter.",
         "Restore the public member or the public use the path names, \
          or write the interface again and publish it with the \
          package.";

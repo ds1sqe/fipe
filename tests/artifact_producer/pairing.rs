@@ -1,7 +1,7 @@
 //! `Prepared::pair_interface`: an interface file pairs with the owner it
 //! was written from, and with no other.
 use super::*;
-use fipe::artifact::PairError;
+use fipe::artifact::{MemberKind, PairError};
 
 const TWICE: &str = "## The library.\n\n## Doubles.\n\
                      pub twice: Integer -> Integer = x => x + x\n";
@@ -223,6 +223,133 @@ fn a_forged_member_name_is_a_member_difference() {
         pair(&owner(TWICE, FACADE), &forged, 1),
         Err(PairError::Member { index: at })
     );
+}
+
+/// Where the name of the member `name` starts in `bytes`, and the
+/// position of the member in the file.
+fn member_name_at(bytes: &[u8], name: &str) -> (usize, usize) {
+    let at = bytes
+        .windows(name.len())
+        .position(|window| window == name.as_bytes())
+        .unwrap();
+    let index = parse_bytes(bytes)
+        .members()
+        .iter()
+        .position(|m| m.name == name)
+        .unwrap();
+    (at, index)
+}
+
+#[test]
+fn a_forged_member_kind_is_a_member_difference() {
+    let bytes = written();
+    // The kind byte stands before the length of the name. Expect `Member`
+    // at the member: a walk that compares names only would pass.
+    let (at, index) = member_name_at(&bytes, "lib.twice");
+    let mut forged = bytes;
+    assert_eq!(forged[at - 5], MemberKind::Value as u8);
+    forged[at - 5] = MemberKind::Method as u8;
+    let forged = seal(forged);
+    assert_eq!(
+        parse_bytes(&forged).members()[index].kind,
+        MemberKind::Method
+    );
+    assert_eq!(
+        pair(&owner(TWICE, FACADE), &forged, 1),
+        Err(PairError::Member { index })
+    );
+}
+
+#[test]
+fn a_forged_member_span_is_a_member_difference() {
+    let bytes = written();
+    // The start of the original span moves by one byte (the reader checks
+    // only that it stays before the end). Expect `Member` at the member:
+    // a walk that leaves the spans out would pass.
+    let (at, index) = member_name_at(&bytes, "lib.twice");
+    let start = at + "lib.twice".len();
+    let mut forged = bytes.clone();
+    forged[start] += 1;
+    let forged = seal(forged);
+    let (old, new) = (parse_bytes(&bytes), parse_bytes(&forged));
+    assert_eq!(
+        new.members()[index].original.start,
+        old.members()[index].original.start + 1
+    );
+    assert_eq!(
+        pair(&owner(TWICE, FACADE), &forged, 1),
+        Err(PairError::Member { index })
+    );
+}
+
+#[test]
+fn a_forged_member_dependency_is_a_member_difference() {
+    let bytes = written();
+    // A member that refers to one other member now refers to a third.
+    // Expect `Member` at it: the name, kind and spans are the owner's.
+    let view = parse_bytes(&bytes);
+    let (index, member) = view
+        .members()
+        .iter()
+        .enumerate()
+        .find(|(_, m)| m.dependencies.len() == 1)
+        .unwrap();
+    let old = member.dependencies[0] as usize;
+    let new = (0..view.members().len())
+        .find(|&at| at != index && at != old)
+        .and_then(|at| u32::try_from(at).ok())
+        .unwrap();
+    let (at, _) = member_name_at(&bytes, member.name);
+    // Four spans of two numbers, then the count, then the first index.
+    let place = at + member.name.len() + 32 + 4;
+    let mut forged = bytes.clone();
+    forged[place..place + 4].copy_from_slice(&new.to_le_bytes());
+    let forged = seal(forged);
+    assert_eq!(parse_bytes(&forged).members()[index].dependencies, [new]);
+    assert_eq!(
+        pair(&owner(TWICE, FACADE), &forged, 1),
+        Err(PairError::Member { index })
+    );
+}
+
+/// Sets the revision of the source `name` of `bytes` and seals them.
+fn with_source_revision(bytes: &[u8], name: &str, revision: u64) -> Vec<u8> {
+    let mut key = u32::try_from(name.len()).unwrap().to_le_bytes().to_vec();
+    key.extend(name.as_bytes());
+    let at =
+        bytes.windows(key.len()).position(|w| w == key).unwrap() + key.len();
+    let mut bytes = bytes.to_vec();
+    bytes[at..at + 8].copy_from_slice(&revision.to_le_bytes());
+    seal(bytes)
+}
+
+#[test]
+fn a_source_revision_above_the_package_revision_is_refused() {
+    let bytes = written();
+    // The writer never gives a source a later revision than its package.
+    // Expect `Source` at `lib`, though every record is the owner's.
+    let forged = with_source_revision(&bytes, "lib", 2);
+    assert_eq!(source(&parse_bytes(&forged), "lib").revision, 2);
+    let at = source_at(&bytes, "lib");
+    assert_eq!(
+        pair(&owner(TWICE, FACADE), &forged, 1),
+        Err(PairError::Source { index: at })
+    );
+}
+
+#[test]
+fn source_revisions_up_to_the_package_revision_pair() {
+    // Pairing proves the content and that the revisions are possible, not
+    // the history: with package revision 3 a source at 1, 2 or 3 pairs.
+    let bytes = with_package_revision(&written(), 3);
+    for revision in [1, 2, 3] {
+        let forged = with_source_revision(&bytes, "lib", revision);
+        assert_eq!(pair(&owner(TWICE, FACADE), &forged, 3), Ok(()));
+    }
+    // The reader takes no source revision of 0, so none reaches pairing.
+    let zero = with_source_revision(&bytes, "lib", 0);
+    let limits = ArtifactLimits::default();
+    assert!(InterfaceArtifact::parse(&zero, limits).is_err());
 }
 
 #[test]

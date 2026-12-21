@@ -311,7 +311,8 @@ impl WriteError {
 /// use fipe_base::artifact::PairError;
 /// let error = PairError::Source { index: 1 };
 /// assert_eq!(error.entry().id, "ART020");
-/// assert_eq!(error.to_string(), "interface source 1 differs from the owner's");
+/// let text = "interface source 1 differs from the owner's";
+/// assert_eq!(error.to_string(), text);
 /// ```
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -348,7 +349,8 @@ impl fmt::Display for PairError {
             ),
             Self::Export { index } => write!(
                 formatter,
-                "interface export {index} differs from the owner's or is missing"
+                "interface export {index} differs from the owner's \
+                 or is missing"
             ),
             Self::Write(error) => error.fmt(formatter),
         }
@@ -361,10 +363,9 @@ impl PairError {
     ///
     /// ```
     /// use fipe_base::artifact::PairError;
-    /// assert_eq!(
-    ///     PairError::Package.diagnostic().to_string(),
-    ///     "error[ART018] artifact.pair-package: interface belongs to another package"
-    /// );
+    /// let line = "error[ART018] artifact.pair-package: \
+    ///             interface belongs to another package";
+    /// assert_eq!(PairError::Package.diagnostic().to_string(), line);
     /// ```
     #[must_use]
     pub fn diagnostic(&self) -> impl fmt::Display + '_ {

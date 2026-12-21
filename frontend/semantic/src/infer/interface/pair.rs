@@ -21,8 +21,9 @@ pub(super) fn compare(
     if let Some(index) = first(artifact.exports(), again.exports()) {
         return Err(PairError::Export { index });
     }
-    // Only the package revision is left, and a revision moves only with a
-    // record.
+    // Not reached: unequal views mean unequal content (the writer returns
+    // the file itself otherwise), so a list above differs. `Revision` is
+    // the nearest answer if it ever is.
     Err(PairError::Revision)
 }
 

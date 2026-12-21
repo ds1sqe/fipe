@@ -149,15 +149,22 @@ impl Prepared {
     /// Checks that `artifact`, the `.fipei` of package `package` at
     /// `revision`, belongs to the sources this owner holds.
     ///
-    /// The package name and the revision are compared first. Then the
-    /// interface is written again with the export paths of `artifact` and
-    /// `artifact` itself as the earlier interface, under `limits` and
-    /// `interface`, and the result is compared with `artifact` record by
-    /// record. Nothing changed in the owner exactly when the two are equal;
-    /// the walk only names the first record that is not. Exports the owner
-    /// has beyond those of `artifact` are allowed. The checker's
-    /// compatibility test is not used: equal digests and equal declaration
-    /// text from this checker are stricter.
+    /// The package name and the revision are compared first. A source
+    /// whose revision is 0 or above the package revision is refused next,
+    /// as `Source` at the first such source: the owner never writes one.
+    /// Then the interface is written again with the export paths of
+    /// `artifact` and `artifact` itself as the earlier interface, under
+    /// `limits` and `interface`, and the result is compared with `artifact`
+    /// record by record. Nothing changed in the owner exactly when the
+    /// two are equal; the walk only names the first record that is not.
+    /// Exports the owner has beyond those of `artifact` are allowed. The
+    /// checker's compatibility test is not used: equal digests and equal
+    /// declaration text from this checker are stricter.
+    ///
+    /// Pairing proves the content and that the revisions are possible, not
+    /// the history: the owner holds no earlier revision, so a file at
+    /// package revision 3 pairs whether an unchanged source first appeared
+    /// at revision 1, 2 or 3.
     ///
     /// # Errors
     ///
@@ -197,7 +204,8 @@ impl Prepared {
     ///     .write_interface("pkg", &["lib.twice"], None, limits, work)
     ///     .unwrap();
     /// let view = InterfaceArtifact::parse(&bytes, limits).unwrap();
-    /// assert_eq!(owner(text).pair_interface(&view, "pkg", 1, limits, work), Ok(()));
+    /// let same = owner(text).pair_interface(&view, "pkg", 1, limits, work);
+    /// assert_eq!(same, Ok(()));
     /// // One character of the source changed: the pair is refused at
     /// // source 1 (source 0 is the prelude, which the file records too).
     /// let edited = owner(&text.replace("x + x", "x * x"));
@@ -220,6 +228,15 @@ impl Prepared {
         if artifact.revision() != revision {
             return Err(PairError::Revision);
         }
+        // The owner writes no source revision above the package revision,
+        // and the lineage copies the file's own, so only this check sees it.
+        let impossible = artifact
+            .sources()
+            .iter()
+            .position(|source| !(1..=revision).contains(&source.revision));
+        if let Some(index) = impossible {
+            return Err(PairError::Source { index });
+        }
         let paths: Vec<&str> = artifact
             .exports()
             .iter()
@@ -228,7 +245,7 @@ impl Prepared {
         let bytes = self
             .write_interface(package, &paths, Some(artifact), limits, interface)
             .map_err(|error| match error {
-                // A path of the artifact: its index counts the artifact's exports.
+                // A path of the artifact: its index is the artifact's own.
                 WriteError::Export { index } => PairError::Export { index },
                 other => PairError::Write(other),
             })?;
