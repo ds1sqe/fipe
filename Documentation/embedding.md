@@ -297,9 +297,13 @@ sources, limits, source/Host collisions, dependency mismatches, syntax and norma
 checking diagnostics; located diagnostics retain the relevant source identity.
 
 A selected source cannot replace a same-name Host namespace. Compose shared
-source/effect facades under an explicit identity contract. This API accepts source
-bytes only. It cannot read `.fipei` interfaces or admit a checked program
-against different offers. The driver still checks authority and liveness.
+source/effect facades under an explicit identity contract. `prepare` and
+`prepare_bound` accept source bytes only. `library::prepare_paired` also takes a
+`library::Pair` (the `.fipei` bytes, the package name and revision, and the
+limits) and returns the `Prepared` only when the file parses and belongs to the
+sources; it gives `Error::Artifact` or `Error::Pair` with the catalogue entry of
+the cause. None of them admits a checked program against different offers. The
+driver still checks authority and liveness.
 
 
 ## Portable slash paths without a filesystem
@@ -518,8 +522,9 @@ conflicting `std` identities. Aliases and reexports preserve the identities of
 network or C ABI is required. Path operations remain lexical and grant no
 confinement or permission.
 
-Registration checks the same parsed source bytes; it accepts no separately
-supplied `.fipei` and makes no stale-interface or authority claim. Selected source
+Registration checks the same parsed source bytes; it reads no `.fipei` (use
+`library::prepare_paired` to load one with the sources) and makes no authority
+claim. Selected source
 bytes, package contents and final linked-image contents are separate properties:
 the package contains all shipped assets even when a consumer selects path only.
 Hosted release-image measurements and bare-target compilation do not establish

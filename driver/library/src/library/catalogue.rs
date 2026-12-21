@@ -34,6 +34,8 @@ impl Error {
                 Some(error) => Some(error.entry()),
                 None => None,
             },
+            Self::Artifact(error) => Some(error.entry()),
+            Self::Pair(error) => Some(error.entry()),
         }
     }
 
@@ -134,6 +136,8 @@ impl Error {
                     .collect::<Vec<_>>()
                     .join("\n");
             }
+            Self::Artifact(error) => format!("{error}"),
+            Self::Pair(error) => format!("{error}"),
             Self::Syntax { name, .. } => {
                 format!("no syntax diagnostics for '{}'", name.escape_debug())
             }

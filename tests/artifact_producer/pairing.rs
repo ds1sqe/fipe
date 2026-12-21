@@ -48,7 +48,7 @@ fn seal(mut bytes: Vec<u8>) -> Vec<u8> {
 }
 
 /// Replaces the first `old` in `bytes` with `new` of the same length.
-fn forge(bytes: &[u8], old: &str, new: &str) -> Vec<u8> {
+fn change(bytes: &[u8], old: &str, new: &str) -> Vec<u8> {
     assert_eq!(old.len(), new.len());
     let at = bytes
         .windows(old.len())
@@ -192,35 +192,35 @@ fn a_swapped_owner_with_the_same_signature_is_a_source_difference() {
 }
 
 #[test]
-fn a_forged_declaration_text_with_the_tail_recomputed_is_refused() {
+fn a_changed_declaration_text_with_the_tail_recomputed_is_refused() {
     let bytes = written();
     // The digest and the length of the text stay, so only the text of
     // `lib` differs. Expect `Source` at `lib`; a pairing that compared
     // digests alone would pass.
-    let forged = forge(&bytes, "## Doubles.", "## Doubled.");
+    let changed = change(&bytes, "## Doubles.", "## Doubled.");
     assert!(
-        InterfaceArtifact::parse(&forged, ArtifactLimits::default()).is_ok()
+        InterfaceArtifact::parse(&changed, ArtifactLimits::default()).is_ok()
     );
     let at = source_at(&bytes, "lib");
     assert_eq!(
-        pair(&owner(TWICE, FACADE), &forged, 1),
+        pair(&owner(TWICE, FACADE), &changed, 1),
         Err(PairError::Source { index: at })
     );
 }
 
 #[test]
-fn a_forged_member_name_is_a_member_difference() {
+fn a_changed_member_name_is_a_member_difference() {
     let bytes = written();
     // Every source is the owner's; the name of the one member of `lib`
     // differs. Expect `Member` at the first member whose name holds it.
-    let forged = forge(&bytes, "lib.twice", "lib.twico");
+    let changed = change(&bytes, "lib.twice", "lib.twico");
     let at = parse_bytes(&bytes)
         .members()
         .iter()
         .position(|m| m.name == "lib.twice")
         .unwrap();
     assert_eq!(
-        pair(&owner(TWICE, FACADE), &forged, 1),
+        pair(&owner(TWICE, FACADE), &changed, 1),
         Err(PairError::Member { index: at })
     );
 }
@@ -241,49 +241,49 @@ fn member_name_at(bytes: &[u8], name: &str) -> (usize, usize) {
 }
 
 #[test]
-fn a_forged_member_kind_is_a_member_difference() {
+fn a_changed_member_kind_is_a_member_difference() {
     let bytes = written();
     // The kind byte stands before the length of the name. Expect `Member`
     // at the member: a walk that compares names only would pass.
     let (at, index) = member_name_at(&bytes, "lib.twice");
-    let mut forged = bytes;
-    assert_eq!(forged[at - 5], MemberKind::Value as u8);
-    forged[at - 5] = MemberKind::Method as u8;
-    let forged = seal(forged);
+    let mut changed = bytes;
+    assert_eq!(changed[at - 5], MemberKind::Value as u8);
+    changed[at - 5] = MemberKind::Method as u8;
+    let changed = seal(changed);
     assert_eq!(
-        parse_bytes(&forged).members()[index].kind,
+        parse_bytes(&changed).members()[index].kind,
         MemberKind::Method
     );
     assert_eq!(
-        pair(&owner(TWICE, FACADE), &forged, 1),
+        pair(&owner(TWICE, FACADE), &changed, 1),
         Err(PairError::Member { index })
     );
 }
 
 #[test]
-fn a_forged_member_span_is_a_member_difference() {
+fn a_changed_member_span_is_a_member_difference() {
     let bytes = written();
     // The start of the original span moves by one byte (the reader checks
     // only that it stays before the end). Expect `Member` at the member:
     // a walk that leaves the spans out would pass.
     let (at, index) = member_name_at(&bytes, "lib.twice");
     let start = at + "lib.twice".len();
-    let mut forged = bytes.clone();
-    forged[start] += 1;
-    let forged = seal(forged);
-    let (old, new) = (parse_bytes(&bytes), parse_bytes(&forged));
+    let mut changed = bytes.clone();
+    changed[start] += 1;
+    let changed = seal(changed);
+    let (old, new) = (parse_bytes(&bytes), parse_bytes(&changed));
     assert_eq!(
         new.members()[index].original.start,
         old.members()[index].original.start + 1
     );
     assert_eq!(
-        pair(&owner(TWICE, FACADE), &forged, 1),
+        pair(&owner(TWICE, FACADE), &changed, 1),
         Err(PairError::Member { index })
     );
 }
 
 #[test]
-fn a_forged_member_dependency_is_a_member_difference() {
+fn a_changed_member_dependency_is_a_member_difference() {
     let bytes = written();
     // A member that refers to one other member now refers to a third.
     // Expect `Member` at it: the name, kind and spans are the owner's.
@@ -302,12 +302,12 @@ fn a_forged_member_dependency_is_a_member_difference() {
     let (at, _) = member_name_at(&bytes, member.name);
     // Four spans of two numbers, then the count, then the first index.
     let place = at + member.name.len() + 32 + 4;
-    let mut forged = bytes.clone();
-    forged[place..place + 4].copy_from_slice(&new.to_le_bytes());
-    let forged = seal(forged);
-    assert_eq!(parse_bytes(&forged).members()[index].dependencies, [new]);
+    let mut changed = bytes.clone();
+    changed[place..place + 4].copy_from_slice(&new.to_le_bytes());
+    let changed = seal(changed);
+    assert_eq!(parse_bytes(&changed).members()[index].dependencies, [new]);
     assert_eq!(
-        pair(&owner(TWICE, FACADE), &forged, 1),
+        pair(&owner(TWICE, FACADE), &changed, 1),
         Err(PairError::Member { index })
     );
 }
@@ -328,11 +328,11 @@ fn a_source_revision_above_the_package_revision_is_refused() {
     let bytes = written();
     // The writer never gives a source a later revision than its package.
     // Expect `Source` at `lib`, though every record is the owner's.
-    let forged = with_source_revision(&bytes, "lib", 2);
-    assert_eq!(source(&parse_bytes(&forged), "lib").revision, 2);
+    let changed = with_source_revision(&bytes, "lib", 2);
+    assert_eq!(source(&parse_bytes(&changed), "lib").revision, 2);
     let at = source_at(&bytes, "lib");
     assert_eq!(
-        pair(&owner(TWICE, FACADE), &forged, 1),
+        pair(&owner(TWICE, FACADE), &changed, 1),
         Err(PairError::Source { index: at })
     );
 }
@@ -343,8 +343,8 @@ fn source_revisions_up_to_the_package_revision_pair() {
     // the history: with package revision 3 a source at 1, 2 or 3 pairs.
     let bytes = with_package_revision(&written(), 3);
     for revision in [1, 2, 3] {
-        let forged = with_source_revision(&bytes, "lib", revision);
-        assert_eq!(pair(&owner(TWICE, FACADE), &forged, 3), Ok(()));
+        let changed = with_source_revision(&bytes, "lib", revision);
+        assert_eq!(pair(&owner(TWICE, FACADE), &changed, 3), Ok(()));
     }
     // The reader takes no source revision of 0, so none reaches pairing.
     let zero = with_source_revision(&bytes, "lib", 0);
@@ -369,11 +369,11 @@ fn a_changed_re_export_alias_is_an_export_difference() {
     let path = b"facade.twice";
     let end =
         bytes.windows(path.len()).position(|w| w == path).unwrap() + path.len();
-    let mut forged = bytes.clone();
-    forged[end..end + 4].copy_from_slice(&other.unwrap().member.to_le_bytes());
-    let forged = seal(forged);
+    let mut changed = bytes.clone();
+    changed[end..end + 4].copy_from_slice(&other.unwrap().member.to_le_bytes());
+    let changed = seal(changed);
     assert_eq!(
-        pair(&owner(TWICE, FACADE), &forged, 1),
+        pair(&owner(TWICE, FACADE), &changed, 1),
         Err(PairError::Export { index: 0 })
     );
 }

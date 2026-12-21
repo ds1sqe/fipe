@@ -18,6 +18,11 @@ pub mod text;
 pub mod time;
 pub mod yaml;
 
+use fipe_base::{
+    artifact::{ArtifactError, ArtifactLimits, InterfaceArtifact, PairError},
+    meter::declarations::Limits as InterfaceLimits,
+};
+
 use crate::{
     ast::{syntax, Module},
     check,
@@ -50,8 +55,9 @@ pub struct Source<'a> {
 /// Prepare the `std` root with [`prepare`]. The independent [`path::SOURCES`]
 /// and [`json::SOURCES`] profiles remain available; do not concatenate them,
 /// because each supplies its own `std` facade. Preparation performs no I/O or
-/// initialization. It checks correspondence using the same parsed sources,
-/// without a separate `.fipei` file.
+/// initialization. [`prepare`] and [`prepare_bound`] take no `.fipei` file;
+/// [`prepare_paired`] loads one with the sources and returns a [`Prepared`]
+/// only when the file belongs to them.
 pub const SOURCES: &[Source<'static>] = &[
     Source {
         name: "std",
@@ -106,6 +112,12 @@ pub enum Error {
         name: String,
         errors: Vec<check::Error>,
     },
+    /// The bytes of a `.fipei` file given to [`prepare_paired`] are not an
+    /// interface artifact within its limits.
+    Artifact(ArtifactError),
+    /// The `.fipei` file given to [`prepare_paired`] does not belong to the
+    /// prepared sources.
+    Pair(PairError),
 }
 
 /// Select, parse and check roots and their complete source dependency closure.
@@ -120,8 +132,7 @@ pub enum Error {
 /// Check source against the supplied declarations without initializing
 /// modules, invoking providers, granting authority or admitting a run
 /// against different offers.
-/// Correspondence is checked from the same parsed bytes. This API accepts
-/// no separate `.fipei` file. Its transport is a separate contract.
+/// This function takes no `.fipei` file; [`prepare_paired`] takes one.
 ///
 /// # Errors
 /// Returns a typed refusal for invalid/duplicate identities, missing or cyclic
@@ -167,6 +178,127 @@ pub fn prepare_bound(
     let prepared =
         parse_sources(sources, &selected, bindings, declarations, &names)?;
     check_facades(&prepared)?;
+    Ok(prepared)
+}
+
+/// A `.fipei` file and what it must be the interface of.
+///
+/// Give it to [`prepare_paired`]. `package` and `revision` are the package
+/// name and revision the caller expects the file to carry; `limits` bounds
+/// reading the bytes and `interface` bounds the work of writing the
+/// interface again from the sources.
+///
+/// ```
+/// use fipe_base::{artifact::ArtifactLimits, meter::declarations::Limits};
+/// use fipe_library::library::Pair;
+/// let pair = Pair {
+///     artifact: b"not a file",
+///     package: "pkg",
+///     revision: 1,
+///     limits: ArtifactLimits::default(),
+///     interface: Limits::default(),
+/// };
+/// assert_eq!((pair.package, pair.revision), ("pkg", 1));
+/// ```
+#[derive(Clone, Copy, Debug)]
+pub struct Pair<'a> {
+    pub artifact: &'a [u8],
+    pub package: &'a str,
+    pub revision: u64,
+    pub limits: ArtifactLimits,
+    pub interface: InterfaceLimits,
+}
+
+/// Prepare as [`prepare_bound`] does, then check that `pair.artifact` is the
+/// `.fipei` file of the result, and return the [`Prepared`] only when it is.
+///
+/// The bytes are read after preparation succeeds, within `pair.limits`; the
+/// pairing follows [`Prepared::pair_interface`], within `pair.interface`.
+/// No caller holds a `Prepared` of a library whose file was refused.
+///
+/// # Errors
+/// The refusals of [`prepare_bound`] first, with the file unread. Then
+/// [`Error::Artifact`] for bytes that are not an interface artifact and
+/// [`Error::Pair`] for a file of another package or revision, or one that
+/// differs from the sources. Each passes on the catalogue entry of its cause.
+///
+/// # Panics
+/// Only if an internal checker invariant is broken.
+///
+/// ```
+/// use fipe_base::{
+///     artifact::{ArtifactLimits, PairError},
+///     meter::declarations::Limits as InterfaceLimits,
+/// };
+/// use fipe_check::check;
+/// use fipe_lex::lex::lex;
+/// use fipe_library::library::{self, path, Limits, Pair};
+/// use fipe_parse::parse::parse;
+/// use fipe_semantic::decl::Declarations;
+///
+/// let declarations = Declarations::new();
+/// let limits = Limits { modules: 2, source_bytes: 16_384 };
+/// let prepared = library::prepare_bound(
+///     path::SOURCES, &["std"], &declarations, limits, &[],
+/// )
+/// .unwrap();
+/// let (artifact_limits, interface) =
+///     (ArtifactLimits::default(), InterfaceLimits::default());
+/// let bytes = prepared
+///     .write_interface(
+///         "paths",
+///         &["std.path.parse"],
+///         None,
+///         artifact_limits,
+///         interface,
+///     )
+///     .unwrap();
+/// let pair = Pair {
+///     artifact: &bytes,
+///     package: "paths",
+///     revision: 1,
+///     limits: artifact_limits,
+///     interface,
+/// };
+/// let paired = library::prepare_paired(
+///     path::SOURCES, &["std"], &declarations, limits, &[], pair,
+/// )
+/// .unwrap();
+/// // The returned `Prepared` checks a script.
+/// let module = parse(lex("use std\nstd.path.parse")).unwrap();
+/// check::check_prepared_at(&module, &paired, check::Options::default(), None)
+///     .unwrap();
+///
+/// // Another revision is refused and no `Prepared` comes back.
+/// let other = Pair { revision: 2, ..pair };
+/// let error = library::prepare_paired(
+///     path::SOURCES, &["std"], &declarations, limits, &[], other,
+/// )
+/// .unwrap_err();
+/// assert_eq!(error, library::Error::Pair(PairError::Revision));
+/// assert_eq!(error.entry().unwrap().id, "ART019");
+/// ```
+pub fn prepare_paired(
+    sources: &[Source<'_>],
+    roots: &[&str],
+    declarations: &Declarations,
+    limits: Limits,
+    bindings: &[Binding<'_>],
+    pair: Pair<'_>,
+) -> Result<Prepared, Error> {
+    let prepared =
+        prepare_bound(sources, roots, declarations, limits, bindings)?;
+    let artifact = InterfaceArtifact::parse(pair.artifact, pair.limits)
+        .map_err(Error::Artifact)?;
+    prepared
+        .pair_interface(
+            &artifact,
+            pair.package,
+            pair.revision,
+            pair.limits,
+            pair.interface,
+        )
+        .map_err(Error::Pair)?;
     Ok(prepared)
 }
 
@@ -448,6 +580,8 @@ mod capture_resources_tests;
 mod check_standalone_tests;
 #[cfg(test)]
 mod infer_files_prepared_cache_tests;
+#[cfg(test)]
+mod paired_tests;
 #[cfg(test)]
 mod resolve_nonowner_gates_tests;
 #[cfg(test)]
