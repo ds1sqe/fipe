@@ -1,7 +1,7 @@
 //! In-place syntax formatting. Paths remain OS strings throughout.
 #![deny(clippy::wildcard_enum_match_arm)]
 
-use crate::output::stderr;
+use crate::{output::stderr, temporary};
 use fipe_base::{
     error::{cli, Entry},
     token::Source,
@@ -279,34 +279,16 @@ fn replace(
     index: usize,
 ) -> Result<(), (&'static Entry, String)> {
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    let mut selected = None;
-    for attempt in 0..32 {
-        let temporary = parent.join(format!(
-            ".fipe-fmt-{}-{index}-{attempt}.tmp",
-            std::process::id()
-        ));
-        match fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temporary)
-        {
-            Ok(file) => {
-                selected = Some((temporary, file));
-                break;
+    let (temporary, mut file) = temporary::create(parent, "fmt", index)
+        .map_err(|failure| match failure {
+            temporary::Failure::Create(error) => {
+                (&cli::FORMAT_CREATE_TEMP, error.to_string())
             }
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-            }
-            Err(error) => {
-                return Err((&cli::FORMAT_CREATE_TEMP, error.to_string()))
-            }
-        }
-    }
-    let (temporary, mut file) = selected.ok_or_else(|| {
-        (
-            &cli::FORMAT_TEMP_NAMES,
-            "cannot create a unique formatting temporary".to_owned(),
-        )
-    })?;
+            temporary::Failure::Names => (
+                &cli::FORMAT_TEMP_NAMES,
+                "cannot create a unique formatting temporary".to_owned(),
+            ),
+        })?;
     let result = (|| {
         file.write_all(formatted.as_bytes())
             .map_err(|error| (&cli::FORMAT_WRITE_TEMP, error.to_string()))?;

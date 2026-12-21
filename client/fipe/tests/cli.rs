@@ -126,6 +126,8 @@ mod entry_names;
 mod formatting;
 #[path = "cli/hosts.rs"]
 mod hosts;
+#[path = "cli/interface.rs"]
+mod interface;
 #[path = "cli/native.rs"]
 mod native;
 #[cfg(unix)]

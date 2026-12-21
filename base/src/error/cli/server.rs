@@ -362,6 +362,95 @@ macro_rules! with_server {
                  answer: answer, .. } = make for a pattern or Point { \
                  answer: answer } for a construction. Then rename the \
                  name after the colon.";
+
+            INTERFACE_OUTPUT: "CLI158", "cli.interface-output", Usage,
+                "The interface command needs an output path.",
+                "Writing an interface file needs -o to name the file. The \
+                 command writes it through a temporary file beside the \
+                 output and then renames it.",
+                "Give -o followed by a path in an existing directory, for \
+                 example -o std.fipei.";
+
+            INTERFACE_PACKAGE: "CLI159", "cli.interface-package", Usage,
+                "The interface command needs a package name.",
+                "An interface file records the package it describes. Both \
+                 the write and the check read the name from --package.",
+                "Give --package followed by the name, for example \
+                 --package std.";
+
+            INTERFACE_EXPORT: "CLI160", "cli.interface-export", Usage,
+                "Writing an interface file needs at least one export.",
+                "The file lists the public names of the library, and the \
+                 command takes each from an --export option. It does not \
+                 list the names of a module by itself.",
+                "Give --export followed by a path such as std.path.parse. \
+                 Repeat the option for each name.";
+
+            INTERFACE_MODE: "CLI161", "cli.interface-mode", Usage,
+                "The options do not belong to one interface command.",
+                "The command either writes a file or, with --check, checks \
+                 one. The -o, --export, --previous and --force options \
+                 belong to the write, and --revision belongs to the check.",
+                "Run the write and the check as two commands, each with \
+                 only its own options.";
+
+            INTERFACE_REVISION: "CLI162", "cli.interface-revision", Usage,
+                "The check needs a revision given as a whole number.",
+                "The check compares the file with one revision of the \
+                 package. --revision takes a decimal number from 0 through \
+                 18446744073709551615, and the check needs it.",
+                "Give --revision followed by the number the file should \
+                 hold, for example --revision 1.";
+
+            INTERFACE_LEGACY: "CLI163", "cli.interface-legacy", Usage,
+                "The legacy profile has no library to describe.",
+                "An interface file describes the sources of a library. The \
+                 legacy profile checks a program against the host \
+                 declarations only and holds none.",
+                "Use --host-profile standard or none, or leave the option \
+                 out; the interface command takes standard by default.";
+
+            INTERFACE_OPERAND: "CLI164", "cli.interface-operand", Usage,
+                "The interface command takes no operand.",
+                "Every input of the command is the value of an option, and \
+                 --check names the file to check. The command does not \
+                 read the sources of a program.",
+                "Give each input after its option, for example --check \
+                 followed by the file.";
+
+            INTERFACE_TEXT: "CLI165", "cli.interface-text", Usage,
+                "The package name or an export path is not Unicode text.",
+                "Both are names inside the file, and the file holds names \
+                 as UTF-8. The command cannot turn other bytes into a name.",
+                "Give the name as UTF-8 text.";
+
+            INTERFACE_EXISTS: "CLI166", "cli.interface-exists", Usage,
+                "The output file exists and was not named to be replaced.",
+                "The command replaces an existing file only when --previous \
+                 names that same file, so that the new revision follows \
+                 it, or when --force is given. It leaves the file as it \
+                 was.",
+                "Write to a new path, give --previous with the existing \
+                 file to write its next revision, or give --force to \
+                 replace it.";
+
+            INTERFACE_READ: "CLI167", "cli.interface-read", Io,
+                "The interface command could not read a file.",
+                "The check reads the file named by --check, and the write \
+                 reads the file named by --previous. The command reads at \
+                 most the size limit of an interface file and a longer \
+                 file is refused as too large.",
+                "Check the path and the system message, then give a \
+                 readable file.";
+
+            INTERFACE_WRITE: "CLI168", "cli.interface-write", Io,
+                "The interface command could not write the output file.",
+                "The command writes the bytes to a new temporary file in \
+                 the directory of the output and renames it to the output. \
+                 A failure leaves the output as it was and removes the \
+                 temporary file.",
+                "Check that the directory exists and takes new files, and \
+                 read the system message.";
         }
     };
 }

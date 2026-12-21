@@ -5,6 +5,8 @@ fipe run FILE [--budget N] [--allow-write DIR]... [-- ARG...]
 fipe check FILE...
 fipe repl [--strict] [--budget N] [--compile-budget N] [--allow-write DIR]...
 fipe build FILE -o EXE [--runtime LIB]
+fipe interface --package NAME --export PATH... -o FILE
+fipe interface --check FILE --package NAME --revision N
 fipe help
 fipe help error [ID|CODE]
 ```
@@ -19,6 +21,26 @@ never ends Faults instead of hanging.
 If `check` reports `error[TYP004] type.mismatch`, run `fipe help error TYP004`
 or `fipe help error type.mismatch` to see why the types must agree and how
 to fix the mismatch. Run `fipe help error` to list the diagnostic families.
+
+## An interface file
+
+`fipe interface` writes a `.fipei` file, the public interface of a library
+paired with its sources, and checks one. It covers the libraries a profile
+holds (`--host-profile standard`, the default, or `none`), not a program's own
+files. A write and a check:
+
+```sh
+fipe interface --package std --export std.path.join --export std.path.parse -o std.fipei
+fipe interface --check std.fipei --package std --revision 1
+fipe interface --check std.fipei --package std --revision 2
+```
+
+The first two print nothing and exit 0. The third prints this line to
+standard error and exits 1:
+
+```text
+std.fipei: error[ART019] artifact.pair-revision: interface revision differs from the one asked for
+```
 
 ## The REPL
 

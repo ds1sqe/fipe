@@ -11,6 +11,8 @@ fipe run FILE --host-profile standard [--budget N] --no-args [--]
 fipe run FILE --host-profile none [--budget N] [--]
 fipe check FILE...
 fipe doc FILE -o DIR [--host-profile legacy|standard|none]
+fipe interface --package NAME --export PATH... [--previous FILE] [--force] [--host-profile standard|none] -o FILE
+fipe interface --check FILE --package NAME --revision N [--host-profile standard|none]
 fipe test FILE [--budget N] [--compile-budget N] [--host none|standard] [--host-profile legacy|standard|none]
 fipe repl [--strict] [--budget N] [--compile-budget N] [--allow-write DIR]...
 fipe repl --host-profile standard [--no-args] [--strict] [--budget N] [--compile-budget N]
@@ -419,6 +421,48 @@ is no hard wall-time guarantee. Parsing, normal run/check, formatting, editor he
 and documentation rendering never execute these fences.
 If the host cannot remove a case directory, `CLI041` identifies the
 directory and the test result stands.
+
+## Write and check an interface file
+
+`fipe interface` writes the `.fipei` file of the library a source profile
+holds, and checks such a file against that library. It covers the libraries
+of the `standard` and `none` profiles, not the files of a program: a
+program's own modules are not a package and have no `.fipei` yet. The
+profile is `standard` unless `--host-profile none` says otherwise, because
+`standard` is the profile whose `std` holds every module (`std.path`,
+`std.codec`, `std.env`, `std.time`); `legacy` has no library and is refused.
+
+```sh
+fipe interface --package std --export std.path.join --export std.path.parse -o std.fipei
+fipe interface --check std.fipei --package std --revision 1
+fipe interface --check std.fipei --package std --revision 2
+```
+
+The write names the package with `--package` and each public name with a
+repeated `--export` (`module.member` or `module.Type.member`; the command
+does not list a module's names itself). It prints nothing and exits 0. The
+file is written to a temporary file in the output's directory and renamed, so
+the output is whole or untouched and no temporary file stays. An existing
+`-o FILE` is replaced only when `--previous` names that same file, which makes
+the new file its next revision (the same exports give the same bytes), or
+when `--force` is given. `--previous FILE` may also name another file to
+continue from, with `-o` naming a new one.
+
+The check reads FILE and asks `fipe_library::prepare_paired` whether it
+belongs to the profile's library at that package and revision. It prints
+nothing and exits 0 when it does. When it does not, it prints the catalogue
+entry of the cause and exits 1; the third command above prints:
+
+```text
+std.fipei: error[ART019] artifact.pair-revision: interface revision differs from the one asked for
+```
+
+A file that is not a `.fipei`, one with a changed byte, one of another
+package, and one written under the other profile each print their own `ART`
+entry (`fipe help error ART019`). Wrong use (a missing `-o`, `--package` or
+`--export`, `--check` with a write option, a `--revision` that is not a
+number, the `legacy` profile, a file that cannot be read or written) is a
+`CLI` entry and exit 2.
 
 ## Generate Markdown API documentation
 

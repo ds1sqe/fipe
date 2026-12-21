@@ -33,6 +33,13 @@
 //! - `fipe doc` and `fipe test` take `--host-profile` (once) to read and
 //!   check the source graph under that profile's library; it does not
 //!   change who answers a documentation test's Host calls (`--host`).
+//! - `fipe interface --package NAME --export PATH... -o FILE` writes the
+//!   `.fipei` file of a library profile (`standard`, the default, or
+//!   `none`) through a temporary file and a rename, and `fipe interface
+//!   --check FILE --package NAME --revision N` checks that a file belongs
+//!   to that library; exit 0 and no output, 1 with the catalogue entry of
+//!   the cause, 2 for wrong use. It covers the libraries a profile holds,
+//!   not the files of a program.
 //! - `fipe help` (`--help`, `-h`) prints this usage.
 //! - `fipe help error [ID|CODE]` lists families or explains one diagnostic.
 //! - `fipe build FILE -o EXE [--runtime LIB] [--llvm]` builds a native
@@ -52,7 +59,9 @@ mod doc;
 mod doctest;
 mod format;
 mod help;
+mod interface;
 mod output;
+mod temporary;
 
 use fipe_admit::admit::Executable;
 use fipe_base::error::{cli, hst, nat, Entry};
@@ -85,6 +94,11 @@ usage: fipe run FILE [--budget N] [--allow-write DIR]... [-- ARG...]
 [--host-profile legacy|standard|none]
        fipe doc FILE -o DIR [--host-profile legacy|standard|none]
        fipe check [--host-profile legacy|standard|none] FILE...
+       fipe interface --package NAME --export PATH... [--previous FILE] \
+[--force] [--host-profile standard|none] -o FILE
+       fipe interface --check FILE --package NAME --revision N \
+[--host-profile standard|none]
+           (the profile defaults to standard; legacy has no library)
        fipe fmt --generate-config
        fipe fmt [--check] [--declarations] [LAYOUT...] FILE...
        fipe repl [--strict] [--budget N] [--compile-budget N] \
@@ -228,6 +242,7 @@ fn main() -> ExitCode {
         Some("doc") => Ok(doc::run(&raw[1..])),
         Some("test") => Ok(doctest::run(&raw[1..])),
         Some("fmt") => Ok(format::run(&raw[1..])),
+        Some("interface") => interface::run(&raw[1..]),
         Some("--version") if raw.len() == 1 => {
             output::stdout(format_args!(
                 "fipe {}\n",

@@ -155,3 +155,14 @@ CLI154 cli.lsp.rename-discard
 CLI155 cli.lsp.rename-path
 CLI156 cli.lsp.rename-import
 CLI157 cli.lsp.rename-shorthand
+CLI158 cli.interface-output
+CLI159 cli.interface-package
+CLI160 cli.interface-export
+CLI161 cli.interface-mode
+CLI162 cli.interface-revision
+CLI163 cli.interface-legacy
+CLI164 cli.interface-operand
+CLI165 cli.interface-text
+CLI166 cli.interface-exists
+CLI167 cli.interface-read
+CLI168 cli.interface-write
