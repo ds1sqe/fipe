@@ -7,6 +7,7 @@ fipe repl [--strict] [--budget N] [--compile-budget N] [--allow-write DIR]...
 fipe build FILE -o EXE [--runtime LIB]
 fipe interface --package NAME --export PATH... -o FILE
 fipe interface --check FILE --package NAME --revision N
+fipe interface --show FILE
 fipe help
 fipe help error [ID|CODE]
 ```
@@ -42,6 +43,11 @@ standard error and exits 1:
 ```text
 std.fipei: error[ART019] artifact.pair-revision: interface revision differs from the one asked for
 ```
+
+`fipe interface --show std.fipei` prints the file as plain text: the package,
+its revision, each source with its digest, and each export with its kind,
+documentation and declaration text, reading nothing but the file
+([CLI reference](../../client/fipe/README.md#show-an-interface-file)).
 
 ## The REPL
 

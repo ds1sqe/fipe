@@ -75,7 +75,8 @@ the ID in `data.id` of each diagnostic
 `fipe interface --package NAME --export PATH... -o FILE` writes the `.fipei`
 interface file of a profile's library, and `fipe interface --check FILE
 --package NAME --revision N` checks one against it. It covers the libraries a
-profile holds, not a program's own files
+profile holds, not a program's own files; `fipe interface --show FILE` prints
+a `.fipei` file as plain text
 ([CLI reference](client/fipe/README.md#write-and-check-an-interface-file)).
 
 In the REPL, submit an entry with a blank line; `:help` lists commands and

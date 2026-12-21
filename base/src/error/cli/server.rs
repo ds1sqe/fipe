@@ -388,11 +388,13 @@ macro_rules! with_server {
 
             INTERFACE_MODE: "CLI161", "cli.interface-mode", Usage,
                 "The options do not belong to one interface command.",
-                "The command either writes a file or, with --check, checks \
-                 one. The -o, --export, --previous and --force options \
-                 belong to the write, and --revision belongs to the check.",
-                "Run the write and the check as two commands, each with \
-                 only its own options.";
+                "The command writes a file, checks one with --check, or \
+                 shows one with --show. The -o, --export, --previous and \
+                 --force options belong to the write, --revision belongs \
+                 to the check, and --show takes no option besides its \
+                 file.",
+                "Run the write, the check and the view as separate \
+                 commands, each with only its own options.";
 
             INTERFACE_REVISION: "CLI162", "cli.interface-revision", Usage,
                 "The check needs a revision given as a whole number.",
@@ -413,10 +415,11 @@ macro_rules! with_server {
 
             INTERFACE_OPERAND: "CLI164", "cli.interface-operand", Usage,
                 "The interface command takes no operand.",
-                "Every input of the command is the value of an option, and \
-                 --check names the file to check. The command does not \
-                 read the sources of a program.",
-                "Give each input after its option, for example --check \
+                "Every input of the command is the value of an option: \
+                 --check names the file to check and --show the file to \
+                 show. The command does not read the sources of a \
+                 program.",
+                "Give each input after its option, for example --show \
                  followed by the file.";
 
             INTERFACE_TEXT: "CLI165", "cli.interface-text", Usage,
@@ -440,10 +443,11 @@ macro_rules! with_server {
 
             INTERFACE_READ: "CLI167", "cli.interface-read", Io,
                 "The interface command could not read a file.",
-                "The check reads the file named by --check, and the write \
-                 reads the file named by --previous. The command reads at \
-                 most the size limit of an interface file and a longer \
-                 file is refused as too large.",
+                "The check reads the file named by --check, the view reads \
+                 the file named by --show, and the write reads the file \
+                 named by --previous. The command reads at most the size \
+                 limit of an interface file and a longer file is refused \
+                 as too large.",
                 "Check the path and the system message, then give a \
                  readable file.";
 

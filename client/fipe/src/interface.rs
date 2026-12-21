@@ -1,10 +1,12 @@
-//! `fipe interface`: write the `.fipei` file of a profile's library, or
-//! check one against it. The command holds no encoder and no comparer;
-//! it calls `Prepared::write_interface` and `library::prepare_paired`.
+//! `fipe interface`: write the `.fipei` file of a profile's library,
+//! check one against it, or show one. The command holds no encoder and
+//! no comparer; it calls `Prepared::write_interface` and
+//! `library::prepare_paired`, and the view in `interface_show`.
 #![deny(clippy::wildcard_enum_match_arm)]
 
 use crate::{
-    doc::arguments, output::stderr, temporary, usage, with_usage, Ran, USAGE,
+    doc::arguments, interface_show, output::stderr, temporary, usage,
+    with_usage, Ran, USAGE,
 };
 use fipe_admit::admit::Limits;
 use fipe_base::{
@@ -27,6 +29,7 @@ use std::{
 #[derive(Default)]
 struct Raw<'a> {
     check: Option<&'a OsStr>,
+    show: Option<&'a OsStr>,
     package: Option<&'a OsStr>,
     exports: Vec<&'a OsStr>,
     previous: Option<&'a OsStr>,
@@ -60,7 +63,10 @@ struct Command<'a> {
 const DEFAULT: SourceProfile = SourceProfile::Standard;
 
 pub fn run(arguments: &[OsString]) -> Ran {
-    let command = parse(arguments)?;
+    let command = match parse(arguments)? {
+        Parsed::Show(file) => return interface_show::show(file),
+        Parsed::Run(command) => command,
+    };
     let Some(prepared) = command.profile.prepared() else {
         return Err(legacy());
     };
@@ -83,7 +89,13 @@ pub fn run(arguments: &[OsString]) -> Ran {
     }
 }
 
-fn parse(arguments: &[OsString]) -> Result<Command<'_>, (u8, String)> {
+/// `--show` reads the file alone; the other modes need a profile.
+enum Parsed<'a> {
+    Show(&'a Path),
+    Run(Command<'a>),
+}
+
+fn parse(arguments: &[OsString]) -> Result<Parsed<'_>, (u8, String)> {
     let mut raw = Raw::default();
     let mut args = arguments.iter();
     while let Some(arg) = args.next() {
@@ -109,6 +121,10 @@ fn parse(arguments: &[OsString]) -> Result<Command<'_>, (u8, String)> {
             "--check" => {
                 once(raw.check.is_some())?;
                 raw.check = Some(filled(value()?, option, None)?);
+            }
+            "--show" => {
+                once(raw.show.is_some())?;
+                raw.show = Some(filled(value()?, option, None)?);
             }
             "--package" => {
                 once(raw.package.is_some())?;
@@ -189,7 +205,24 @@ fn text(value: &OsStr) -> Result<&str, (u8, String)> {
     })
 }
 
-fn command<'a>(raw: &Raw<'a>) -> Result<Command<'a>, (u8, String)> {
+fn command<'a>(raw: &Raw<'a>) -> Result<Parsed<'a>, (u8, String)> {
+    if let Some(file) = raw.show {
+        if raw.check.is_some()
+            || raw.package.is_some()
+            || raw.profile.is_some()
+            || raw.revision.is_some()
+            || raw.output.is_some()
+            || raw.previous.is_some()
+            || raw.force
+            || !raw.exports.is_empty()
+        {
+            return Err(missing(
+                &cli::INTERFACE_MODE,
+                "--show takes no other option",
+            ));
+        }
+        return Ok(Parsed::Show(Path::new(file)));
+    }
     let profile = raw.profile.unwrap_or(DEFAULT);
     let package = || {
         raw.package.map_or_else(
@@ -251,16 +284,19 @@ fn command<'a>(raw: &Raw<'a>) -> Result<Command<'a>, (u8, String)> {
     if matches!(profile, SourceProfile::Legacy) {
         return Err(legacy());
     }
-    Ok(Command {
+    Ok(Parsed::Run(Command {
         package,
         profile,
         mode,
-    })
+    }))
 }
 
 /// A file read at most one byte past the size limit, so that a longer one
 /// reaches the reader and is refused there as too large.
-fn read(path: &Path, limits: ArtifactLimits) -> Result<Vec<u8>, (u8, String)> {
+pub fn read(
+    path: &Path,
+    limits: ArtifactLimits,
+) -> Result<Vec<u8>, (u8, String)> {
     let mut bytes = Vec::new();
     fs::File::open(path)
         .and_then(|file| {
@@ -280,7 +316,7 @@ fn io_failure(entry: &Entry, path: &Path, error: &dyn Display) -> (u8, String) {
 }
 
 /// A refusal of the producer or the pairing: its entry's line, exit 1.
-fn refusal(path: &Path, diagnostic: impl Display) -> u8 {
+pub fn refusal(path: &Path, diagnostic: impl Display) -> u8 {
     stderr(format_args!("{}: {diagnostic}\n", display_path(path)));
     1
 }

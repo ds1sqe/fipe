@@ -29,7 +29,8 @@ guarantees.
   `fipe doc FILE -o DIR` writes checked public API pages to a fresh directory.
 - [Interface files](../client/fipe/README.md#write-and-check-an-interface-file):
   `fipe interface` writes the `.fipei` file of a profile's library and checks
-  one against it; it does not cover a program's own files.
+  one against it, and `--show FILE` prints a `.fipei` file as text; it does
+  not cover a program's own files.
 
 - [Language server](../language-support/lsp/README.md): checking, navigation and editor features;
   use the declarations matching your Host.

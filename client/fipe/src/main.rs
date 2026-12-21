@@ -39,7 +39,11 @@
 //!   --check FILE --package NAME --revision N` checks that a file belongs
 //!   to that library; exit 0 and no output, 1 with the catalogue entry of
 //!   the cause, 2 for wrong use. It covers the libraries a profile holds,
-//!   not the files of a program.
+//!   not the files of a program. `fipe interface --show FILE` prints a
+//!   plain text view of a `.fipei` file (package, revision, sources, each
+//!   export with its kind, documentation and declaration text), reading
+//!   nothing but the file; the layout is this release's, not a promised
+//!   format.
 //! - `fipe help` (`--help`, `-h`) prints this usage.
 //! - `fipe help error [ID|CODE]` lists families or explains one diagnostic.
 //! - `fipe build FILE -o EXE [--runtime LIB] [--llvm]` builds a native
@@ -60,6 +64,7 @@ mod doctest;
 mod format;
 mod help;
 mod interface;
+mod interface_show;
 mod output;
 mod temporary;
 
@@ -100,6 +105,9 @@ usage: fipe run FILE [--budget N] [--allow-write DIR]... [-- ARG...]
 [--host-profile standard|none]
            (this command defaults to standard, unlike run, check and doc,
            which default to legacy: legacy has no library to describe)
+       fipe interface --show FILE
+           (a plain text view; its layout is this release's, not a
+           promised format)
        fipe fmt --generate-config
        fipe fmt [--check] [--declarations] [LAYOUT...] FILE...
        fipe repl [--strict] [--budget N] [--compile-budget N] \

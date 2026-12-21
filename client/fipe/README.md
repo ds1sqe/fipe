@@ -13,6 +13,7 @@ fipe check FILE...
 fipe doc FILE -o DIR [--host-profile legacy|standard|none]
 fipe interface --package NAME --export PATH... [--previous FILE] [--force] [--host-profile standard|none] -o FILE
 fipe interface --check FILE --package NAME --revision N [--host-profile standard|none]
+fipe interface --show FILE
 fipe test FILE [--budget N] [--compile-budget N] [--host none|standard] [--host-profile legacy|standard|none]
 fipe repl [--strict] [--budget N] [--compile-budget N] [--allow-write DIR]...
 fipe repl --host-profile standard [--no-args] [--strict] [--budget N] [--compile-budget N]
@@ -471,7 +472,63 @@ package, and one written under the other profile each print their own `ART`
 entry (`fipe help error ART019`). Wrong use (a missing `-o`, `--package` or
 `--export`, `--check` with a write option, a `--revision` that is not a
 number, the `legacy` profile, a file that cannot be read or written) is a
-`CLI` entry and exit 2.
+`CLI` entry and exit 2. [`--show`](#show-an-interface-file) views a file.
+
+### Show an interface file
+
+`fipe interface --show FILE` prints a plain text view of a `.fipei` file. It
+reads the file and nothing else: no profile, no library and no source, so it
+gives the same text on a machine that has none of them. The view lists, in the
+file's own order, the package and its revision, one line per source, and then
+each export, a blank line apart. For the file written above:
+
+```text
+package std revision 1
+source prelude prelude revision 1 digest 792c177e2a284f9d7d358447908cd4323afd0ac69a947c39bd06d282517a699f
+source file std revision 1 digest b7154d0ef2941c5dfbfca488c1b700062241dfe1ae0a435e4d01362840f80fb5
+source file std.codec revision 1 digest 62bb07b99c146f3a7ce3b07952053f8105eea3370263d4542ecf72e22b2fc4b7
+source file std.codec.json revision 1 digest d0cb08e980f9cbf7bfb8589065b082c959b46bc4162a08e2d90eb921361cd604
+source file std.codec.json.encoder revision 1 digest 4d7fb33e1395af6d0fd6152fb20ad898b104b5139116ad48d02f3c209c7ec3d6
+source file std.codec.json.numbers revision 1 digest 2b12b22a451ffe22bd34e050f35c3047b30aa89e9db9b56257a5de4f93edd4ae
+source file std.codec.json.parser revision 1 digest a732a55c2e690ca3ef242c4ba592b3dc3b0784dfb9102da07d9b4bda8beaea66
+source file std.env revision 1 digest 6e38ad5fc29231675446458927e7f82e8d1f9a63898c5ef47c98a019c48244c6
+source file std.path revision 1 digest 264cc7822ff3419257a09419f483262265cc15fc6b9c27b340e9f628c6ff77f2
+source file std.time revision 1 digest 92b9bfe8ddd43970b75480fe154adab36791ddf6cd6489f13c5806c240e204c8
+source file std_codec_json_scan revision 1 digest b089da4413f6bc5995781cf3bf48c2dc1214db4a48841fb52a799c807fa5bc56
+source file std_codec_json_types revision 1 digest c12f6454951ce1bc00f53719e429d9f19b277047d4cf9484fc1357d72fd8b7f2
+
+export std.path.join
+kind value
+docs
+    ## Append a relative right path, refusing absolute input or oversized output.
+declaration
+    pub join:
+        Path ->                              Path ->                              Result<Path, Error>
+
+export std.path.parse
+kind value
+docs
+    ## Validate text without changing separators, dot components or spelling.
+declaration
+    pub parse:
+        String ->                                                                  Result<Path, Error>
+```
+
+A label is at the start of a line: `package`, `source` (origin, name,
+revision and the digest in lowercase hex), `export` (the public path), `kind`
+(`value`, `type`, `resource-type`, `constructor`, `method` or
+`contract-dependency`), `original` (the member's own name, only when the
+export is an alias of it), `docs` and `declaration`. The documentation and the
+declaration text are printed exactly as stored, each line indented by four
+spaces, so a line of the file never reads as a label; a newline in them stays
+a newline, and any other control character is shown as an escape such as
+`\u{1b}` or `\t`. A value that has no written type shows its whole binding as
+its declaration. The layout is this release's, not a promised format.
+
+Bytes that are not a `.fipei` print the catalogue entry of the cause to
+standard error and exit 1, for example `ART010` for a changed byte. A file that
+cannot be read, and `--show` with any other option, are `CLI167` and `CLI161`
+with exit 2.
 
 ## Generate Markdown API documentation
 

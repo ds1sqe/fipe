@@ -128,6 +128,8 @@ mod formatting;
 mod hosts;
 #[path = "cli/interface.rs"]
 mod interface;
+#[path = "cli/interface_show.rs"]
+mod interface_show;
 #[path = "cli/native.rs"]
 mod native;
 #[cfg(unix)]
