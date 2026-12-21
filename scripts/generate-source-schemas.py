@@ -41,7 +41,8 @@ GROUPS = {
 }
 SCALARS = set("""hir::Frequency hir::Reason mir::ReceiverComparison mir::Operand mir::Length
     typed::known::Failure typed::known::Feed""".split())
-RELEASE = {"mir::Program": "program", "capture::Requirements": "drop"}
+RELEASE = {"mir::Program": "program", "capture::Requirements": "drop",
+           "decl::Namespace": "private"}
 REEXPORT = {file: file.split("/")[0] for file in
             ("documentation/header", "documentation/source", "typed/plan", "hir/lowering")}
 
@@ -50,6 +51,7 @@ PARTS = {"hir": ("hir/tree",)}
 
 # The destination rebuilds these parser and checker outputs as empty fields.
 OMIT = {
+    "decl::Namespace": {"text"},
     "ast::Module": {"comments", "doc", "malformed", "errors"},
     "ast::Arm": {"documentation"},
     "ast::Item": {"doc"}, "ast::Field": {"doc"},

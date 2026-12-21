@@ -68,6 +68,21 @@ fn interface_entries_hit_and_refuse_corruption() {
 }
 
 #[test]
+fn declarations_that_differ_only_in_a_comment_have_different_keys() {
+    let keyed = |text| {
+        let mut declarations = Declarations::new();
+        declarations.module("io", text).unwrap();
+        CheckedDeclarationsKey::new(&declarations, &[], Limits::default())
+            .name()
+    };
+    // The comments have one length, so every span of the later text is
+    // the same and only the kept text tells the two apart.
+    let first = keyed("# aaa\npub f: Integer -> Integer");
+    assert_eq!(first, keyed("# aaa\npub f: Integer -> Integer"));
+    assert_ne!(first, keyed("# bbb\npub f: Integer -> Integer"));
+}
+
+#[test]
 fn bound_scripts_hit_as_prepared_checks_do_and_key_their_library() {
     use crate::library;
     let declarations = Declarations::new();

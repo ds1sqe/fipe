@@ -134,15 +134,66 @@ impl Declarations {
 /// The parsed source's arenas hold every type and default; `types` and
 /// `values` are the names it declares, in separate namespaces, so an
 /// opaque type and its constructor share a name.
-#[derive(Clone, Debug, PartialEq, Eq)]
+///
+/// It also keeps the exact text it was parsed from, empty for a parent
+/// namespace made to hold a submodule and for one restored from a
+/// transfer. The text is not public; it enters `Debug` and `==`, so two
+/// declarations that differ only in a comment are different, even when
+/// the comment keeps every span of the later text where it was.
+///
+/// `Namespace::default()` is empty and unnamed, and holds no text. Named,
+/// it equals the namespace parsed from an empty text.
+///
+/// ```
+/// use fipe_semantic::decl::Namespace;
+///
+/// let mut empty = Namespace::default();
+/// assert!(empty.name.is_empty());
+/// assert!(empty.types.is_empty() && empty.values.is_empty());
+/// empty.name = "x".into();
+/// assert_eq!(empty, Namespace::parse("x", "").unwrap());
+///
+/// let first = Namespace::parse("x", "# aaa\npub f: Integer -> Integer");
+/// let second = Namespace::parse("x", "# bbb\npub f: Integer -> Integer");
+/// assert_ne!(first.unwrap(), second.unwrap());
+/// ```
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Namespace {
     pub name: String,
     pub module: Module,
     pub types: Vec<Declared>,
     pub values: Vec<Declared>,
+    /// The text this namespace was parsed from. It can be `""` while the
+    /// namespace has entries: after a transfer restore, in the checking
+    /// copy, or when built from `Default` plus the public fields. Empty
+    /// text never means "no source".
+    text: String,
 }
 
 impl Namespace {
+    /// A namespace of `module` with nothing collected yet; `text` is what
+    /// it was parsed from, or empty when no text stands behind it.
+    pub(crate) fn uncollected(name: &str, module: Module, text: &str) -> Self {
+        Self {
+            name: String::from(name),
+            module,
+            types: Vec::new(),
+            values: Vec::new(),
+            text: String::from(text),
+        }
+    }
+
+    /// The text this namespace was parsed from, byte for byte.
+    ///
+    /// It can be `""` while the namespace has entries: after a transfer
+    /// restore, in the checking copy, or when built from `Default` plus
+    /// the public fields. Empty text never means "no source".
+    // Nothing outside the tests reads it yet.
+    #[cfg(test)]
+    pub(crate) fn text(&self) -> &str {
+        &self.text
+    }
+
     /// Written signature metadata, including an annotated written-value binding.
     /// Opaque aliases are retained rather than resolved or inferred.
     #[must_use]
@@ -169,12 +220,8 @@ impl Namespace {
             .chain(core::iter::once((self.name.as_str(), &self.module)))
         {
             prepare(name, module)?;
-            let mut namespace = Self {
-                name: String::from(name),
-                module: module.clone(),
-                types: Vec::new(),
-                values: Vec::new(),
-            };
+            // A checking copy rebuilt from the tree; no text stands behind it.
+            let mut namespace = Self::uncollected(name, module.clone(), "");
             for index in 0..namespace.module.entries.len() {
                 let _ = namespace.collect(index);
             }

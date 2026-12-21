@@ -102,12 +102,11 @@ impl Declarations {
         for (at, _) in name.match_indices('.') {
             let parent = &name[..at];
             if self.get_module(parent).is_none() {
-                self.modules.push(Namespace {
-                    name: String::from(parent),
-                    module: Module::default(),
-                    types: Vec::new(),
-                    values: Vec::new(),
-                });
+                self.modules.push(Namespace::uncollected(
+                    parent,
+                    Module::default(),
+                    "",
+                ));
             }
         }
         self.modules.retain(|module| module.name != name);
@@ -151,12 +150,7 @@ impl Namespace {
                 .collect();
             ordered(errors, text)
         })?;
-        let mut namespace = Self {
-            name: String::from(name),
-            module,
-            types: Vec::new(),
-            values: Vec::new(),
-        };
+        let mut namespace = Self::uncollected(name, module, text);
         let mut errors: Vec<Error> = (if name == "prelude" {
             Vec::new()
         } else {
@@ -545,3 +539,7 @@ impl Infer<'_> {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "declare_text_tests.rs"]
+mod text_tests;

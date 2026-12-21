@@ -797,7 +797,8 @@ product_struct!(FrozenDeclNamespace, crate::decl::Namespace, {
     module: crate::ast::Module,
     types: Vec<crate::decl::Declared>,
     values: Vec<crate::decl::Declared>,
-});
+    ; text
+}, private);
 
 product_struct!(FrozenDeclDeclared, crate::decl::Declared, {
     name: String,

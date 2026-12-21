@@ -733,7 +733,7 @@ macro_rules! product_struct {
                 input.product(|input| {
                     if !input.meter.data_only() { input.meter.node()?; }
                     $(let mut $field = Owner::new(<$ty as Product>::thaw(&mut value.$field, input)?);)*
-                    Ok(Self { $($field: $field.take(),)* $($($omitted: Default::default(),)+)? })
+                    Ok(build_product!($release, Self, {$($field: $field.take()),*} $([$($omitted),+])?))
                 })
             }
             fn refs(value: &Self::Owned, visit: &mut dyn FnMut(Option<usize>) -> Result<()>) -> Result<()> {
@@ -744,7 +744,24 @@ macro_rules! product_struct {
     };
 }
 
+// Builds a thawed value. A product whose omitted fields are private to
+// its crate is assembled from its default and the retained fields.
+macro_rules! build_product {
+    (private, $original:ty, {$($field:ident: $value:expr),*} $([$($omitted:ident),+])?) => {{
+        let mut built = <$original as Default>::default();
+        $(built.$field = $value;)*
+        built
+    }};
+    ($release:ident, $original:ty, {$($field:ident: $value:expr),*} $([$($omitted:ident),+])?) => {
+        Self { $($field: $value,)* $($($omitted: Default::default(),)+)? }
+    };
+}
+
 macro_rules! release_product {
+    (private, $value:expr, {$($field:ident,)*} $([$($omitted:ident),+])?) => {
+        let Self { $($field,)* .. } = $value;
+        $($field.release();)*
+    };
     (fields, $value:expr, {$($field:ident,)*} $([$($omitted:ident),+])?) => {
         let Self { $($field,)* $($($omitted: _,)+)? } = $value;
         $($field.release();)*

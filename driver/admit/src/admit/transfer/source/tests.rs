@@ -1,4 +1,5 @@
 mod import_limits;
+mod namespace_text;
 mod packet_validation;
 mod roundtrip;
 mod schema;
