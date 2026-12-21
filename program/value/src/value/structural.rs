@@ -422,6 +422,7 @@ pub fn default_leaf(
 /// # Errors
 /// `Message` for a type with no intrinsic default or an array whose
 /// length has not been resolved to a number.
+#[deny(clippy::wildcard_enum_match_arm)]
 pub fn default(
     ty: &hir::Type,
     tables: &hir::Tables,
@@ -468,9 +469,8 @@ pub fn default(
             let index = *index;
             let meaning = &tables.meanings[index];
             let [constructor] = meaning.constructors.as_slice() else {
-                return Err(Reason::Message(alloc::format!(
-                    "{} has no default",
-                    meaning.label
+                return Err(Reason::Message(super::default_words::no_default(
+                    ty, tables,
                 )));
             };
             let fields = constructor
@@ -488,9 +488,16 @@ pub fn default(
                 fields,
             })))
         }
-        other => {
-            Err(Reason::Message(alloc::format!("no default for {other:?}")))
-        }
+        hir::Type::Parameter(_)
+        | hir::Type::Session(_)
+        | hir::Type::Number(_)
+        | hir::Type::Function { .. }
+        | hir::Type::Packed(_)
+        | hir::Type::All(_)
+        | hir::Type::Not(_)
+        | hir::Type::Sum(_) => Err(Reason::Message(
+            super::default_words::no_default(ty, tables),
+        )),
     }
 }
 

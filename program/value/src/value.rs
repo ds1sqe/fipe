@@ -12,6 +12,7 @@ mod codec;
 pub mod copy;
 #[doc(hidden)]
 pub mod current;
+mod default_words;
 mod fault_description;
 pub mod float;
 pub mod resource;
