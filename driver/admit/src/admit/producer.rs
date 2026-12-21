@@ -197,14 +197,14 @@ impl Producer {
         if let Some(prepared) = prepared {
             charge_prepared(prepared, &meter)?;
         }
-        crate::infer::interface::preflight_declarations(
+        crate::infer::declarations::preflight_declarations(
             declarations,
             declaration_limits,
             Rc::clone(&meter),
         )
         .map_err(|error| prepare_error(error, &meter))?;
         let canonical = crate::decl::Declarations::new();
-        let intrinsics = crate::infer::interface::check_context_bounded(
+        let intrinsics = crate::infer::declarations::check_context_bounded(
             &canonical,
             SourceContext::raw(&[]),
             declaration_limits,
@@ -408,8 +408,8 @@ mod erased_witness_tests;
 mod nominal_role_tests;
 
 #[cfg(test)]
-#[path = "producer_remembered_interface_tests.rs"]
-mod remembered_interface_tests;
+#[path = "producer_remembered_declarations_tests.rs"]
+mod remembered_declarations_tests;
 
 #[cfg(test)]
 #[path = "producer_query_charge_tests.rs"]

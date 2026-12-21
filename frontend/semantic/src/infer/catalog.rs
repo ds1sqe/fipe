@@ -10,7 +10,7 @@ pub struct CheckedDeclarations {
     #[doc(hidden)]
     pub members: Rc<crate::typed::contract::Contracts>,
     #[doc(hidden)]
-    pub projections: Rc<Vec<crate::infer::interface::Projection>>,
+    pub projections: Rc<Vec<crate::infer::declarations::Projection>>,
     #[doc(hidden)]
     pub checked: Rc<Vec<crate::typed::DeclaredExpression>>,
 }
@@ -26,7 +26,7 @@ impl CheckedDeclarations {
         files: &[(String, ast::Module)],
         limits: Limits,
     ) -> Result<Self, Error> {
-        crate::infer::interface::check(declarations, files, limits)
+        crate::infer::declarations::check(declarations, files, limits)
     }
     #[must_use]
     pub fn members(&self) -> &[Rc<SourceContract>] {
@@ -70,7 +70,7 @@ impl CheckedDeclarations {
         required_members: &[usize],
         limits: Limits,
     ) -> Result<(), Error> {
-        crate::infer::interface::compatible(
+        crate::infer::declarations::compatible(
             self,
             required,
             required_members,
@@ -89,7 +89,7 @@ impl CheckedDeclarations {
 pub struct CheckedDeclaration {
     selector: usize,
     /// A one-member catalog of this member's projection, compared with
-    /// `infer::interface::corresponding`, the checker's own comparison.
+    /// `infer::declarations::corresponding`, the checker's own comparison.
     #[doc(hidden)]
     pub contract: CheckedDeclarations,
 }

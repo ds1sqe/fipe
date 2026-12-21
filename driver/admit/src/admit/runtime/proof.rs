@@ -386,7 +386,7 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
     ) -> Result<(usize, bool), RunError> {
         let invalid = || RunError::InvalidContract { at };
         let target = offers.checked_declarations();
-        let selector = crate::infer::interface::corresponding(
+        let selector = crate::infer::declarations::corresponding(
             target,
             &catalog.checked_declarations,
             required,

@@ -240,7 +240,7 @@ impl CompileContext {
             return Ok(checked_declarations);
         }
         let checked_declarations =
-            crate::infer::interface::check_context_bounded(
+            crate::infer::declarations::check_context_bounded(
                 declarations,
                 sources,
                 self.limits,
@@ -354,7 +354,7 @@ impl CompileContext {
             checked_declarations,
             declaration,
         )?;
-        match crate::infer::interface::corresponding(
+        match crate::infer::declarations::corresponding(
             &self.owner.intrinsics,
             checked_declarations,
             selected,
@@ -401,7 +401,7 @@ impl Preparation for CompileContext {
             {
                 continue;
             }
-            crate::infer::interface::compatible_builtin_type(
+            crate::infer::declarations::compatible_builtin_type(
                 declarations,
                 sources,
                 &checked_declarations,

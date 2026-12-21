@@ -209,7 +209,7 @@ impl<'handler, H, R> Offers<'handler, H, R> {
             }
             // The same complete source comparison dispatch uses to map a
             // required member to its offer selector.
-            match crate::infer::interface::corresponding(
+            match crate::infer::declarations::corresponding(
                 &checked_declarations,
                 &offer.member.contract,
                 0,

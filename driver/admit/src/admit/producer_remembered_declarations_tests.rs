@@ -86,7 +86,7 @@ fn step(
     }
 }
 #[test]
-fn prepared_session_reuses_then_rebuilds_its_interface() {
+fn prepared_session_reuses_then_rebuilds_its_declarations() {
     use crate::library::{self, Binding, Source};
     let mut declarations = crate::decl::Declarations::new();
     declarations
@@ -147,7 +147,7 @@ fn prepared_session_reuses_then_rebuilds_its_interface() {
 fn rebuilt(session: &CheckedSession) -> String {
     format!(
         "{:?}",
-        crate::infer::interface::check_context_bounded(
+        crate::infer::declarations::check_context_bounded(
             session.source.admission_declarations(),
             SourceContext::raw(session.source.admission_files()),
             Limits::default(),
@@ -167,7 +167,7 @@ fn at_most(
 }
 
 #[test]
-fn remembered_interface_and_comparisons_match_rebuilding_every_step() {
+fn remembered_declarations_and_comparisons_match_rebuilding_every_step() {
     let mut warm = session(ProducerLimits::default());
     let mut cold = session(ProducerLimits::default());
     let mut previous = None;
@@ -193,7 +193,7 @@ fn remembered_interface_and_comparisons_match_rebuilding_every_step() {
             rebuilt_report.executable().is_some()
         );
         assert_eq!(warm.source.source(), cold.source.source());
-        let interface = remembered(&warm).unwrap();
+        let remembered_declarations = remembered(&warm).unwrap();
         // A cold executable keeps the declarations its step just checked.
         // For other steps, check them again here for comparison.
         if let (Some(hot), Some(rebuilt_executable)) =
@@ -201,7 +201,7 @@ fn remembered_interface_and_comparisons_match_rebuilding_every_step() {
         {
             assert!(Rc::ptr_eq(
                 &hot.0.catalog.checked_declarations,
-                &interface
+                &remembered_declarations
             ));
             assert_eq!(
                 format!("{:?}", hot.0.catalog.checked_declarations),
@@ -224,19 +224,25 @@ fn remembered_interface_and_comparisons_match_rebuilding_every_step() {
                 rebuilt_executable.preparation_charges()
             ));
         } else {
-            assert_eq!(format!("{interface:?}"), rebuilt(&warm));
+            assert_eq!(format!("{remembered_declarations:?}"), rebuilt(&warm));
         }
         match index {
             0 => assert!(previous.is_none()),
             // The file reply changed the file set: that step must miss.
             4 => {
-                assert!(!Rc::ptr_eq(previous.as_ref().unwrap(), &interface));
+                assert!(!Rc::ptr_eq(
+                    previous.as_ref().unwrap(),
+                    &remembered_declarations
+                ));
             }
             _ => {
-                assert!(Rc::ptr_eq(previous.as_ref().unwrap(), &interface));
+                assert!(Rc::ptr_eq(
+                    previous.as_ref().unwrap(),
+                    &remembered_declarations
+                ));
             }
         }
-        previous = Some(interface);
+        previous = Some(remembered_declarations);
     }
     comparisons_match_fresh_ones(&warm);
 }
@@ -248,7 +254,7 @@ fn comparisons_match_fresh_ones(warm: &CheckedSession) {
     assert!(!declarations.is_empty());
     let intrinsics = &warm.owner.intrinsics;
     for label in &builtins {
-        crate::infer::interface::compatible_builtin_type(
+        crate::infer::declarations::compatible_builtin_type(
             warm.source.admission_declarations(),
             SourceContext::raw(warm.source.admission_files()),
             &checked_declarations,
@@ -328,7 +334,7 @@ fn any_change_to_the_key_misses() {
 }
 
 #[test]
-fn first_line_at_the_interface_limit_is_refused_as_before() {
+fn first_line_at_the_declaration_limit_is_refused_as_before() {
     let charged = step(&mut session(ProducerLimits::default()), "x = 1", false)
         .unwrap()
         .executable()
@@ -622,14 +628,14 @@ fn repeated_comparisons_in_one_attempt_are_each_charged() {
 /// against. Plant false Prelude verdicts for other declarations and
 /// verify that the line is still admitted.
 #[test]
-fn verdicts_against_another_interface_are_ignored() {
+fn verdicts_against_other_declarations_are_ignored() {
     let mut session = session(ProducerLimits::default());
     let declarations = session.source.admission_declarations().clone();
     let count =
         crate::lowering::declaration_names(&declarations.prelude.module)
             .count();
     let other = Rc::new(
-        crate::infer::interface::check_context_bounded(
+        crate::infer::declarations::check_context_bounded(
             &declarations,
             SourceContext::raw(&[]),
             Limits::default(),
@@ -659,7 +665,7 @@ fn verdicts_against_another_interface_are_ignored() {
 
 /// Only comparisons against this attempt's checked declarations are staged.
 #[test]
-fn only_comparisons_against_the_own_interface_are_staged() {
+fn only_comparisons_against_the_own_declarations_are_staged() {
     let session = session(ProducerLimits::default());
     let context = CompileContext::new(
         Rc::clone(&session.owner),
@@ -710,7 +716,7 @@ fn a_withdrawal_refused_after_its_rebuild_keeps_the_entry() {
         .unwrap()
         .unwrap();
     assert!(preview.files.is_empty());
-    crate::infer::interface::check_context_bounded(
+    crate::infer::declarations::check_context_bounded(
         session.source.admission_declarations(),
         SourceContext::raw(&preview.files),
         session.declaration_limits,

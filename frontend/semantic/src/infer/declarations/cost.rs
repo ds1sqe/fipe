@@ -1,4 +1,4 @@
-//! The interface meter's prices: what a type, origin, identity, literal, atom
+//! The declaration meter's prices: what a type, origin, identity, literal, atom
 //! or obligation counts for, and the charges for arenas and metadata.
 use super::{
     invalid,

@@ -227,7 +227,7 @@ registry!(
     Requirements: crate::capture::Requirements,
     CheckedDeclarations: crate::infer::catalog::CheckedDeclarations,
     Contracts: crate::typed::contract::Contracts,
-    Projections: Vec<crate::infer::interface::Projection>,
+    Projections: Vec<crate::infer::declarations::Projection>,
     Checked: Vec<crate::typed::DeclaredExpression>,
     Tables: core::cell::RefCell<crate::hir::Tables>,
     Catalog: crate::admit::producer::Catalog,

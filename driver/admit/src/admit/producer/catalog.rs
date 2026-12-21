@@ -254,7 +254,7 @@ impl Catalog {
             .copied()
             .flatten()
             .ok_or_else(invalid)?;
-        crate::infer::interface::corresponding(
+        crate::infer::declarations::corresponding(
             target,
             &self.checked_declarations,
             required,

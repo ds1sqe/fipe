@@ -2,7 +2,7 @@ use super::*;
 use crate::hir::origin::Origin;
 
 #[test]
-fn private_context_includes_original_prelude_public_interface_excludes_it() {
+fn private_context_includes_original_prelude_public_declarations_exclude_it() {
     let declarations = Declarations::new();
     let public = check(&declarations, &[], Limits::default()).unwrap();
     assert!(public

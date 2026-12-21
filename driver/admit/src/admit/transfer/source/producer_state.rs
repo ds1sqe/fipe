@@ -38,7 +38,7 @@ impl Product for crate::typed::contract::Contracts {
 
 product_struct!(FrozenCheckedDeclarations, CheckedDeclarations, {
     members: Rc<crate::typed::contract::Contracts>,
-    projections: Rc<Vec<crate::infer::interface::Projection>>,
+    projections: Rc<Vec<crate::infer::declarations::Projection>>,
     checked: Rc<Vec<crate::typed::DeclaredExpression>>,
 }, drop);
 

@@ -18,6 +18,8 @@ mod claims;
 mod containers;
 mod contracts;
 mod conversions;
+#[doc(hidden)]
+pub mod declarations;
 mod declare;
 mod dispatch;
 mod documentation;
@@ -30,8 +32,6 @@ mod freeze;
 mod groups;
 mod hidden;
 mod index;
-#[doc(hidden)]
-pub mod interface;
 mod items;
 mod lexical;
 mod lower;

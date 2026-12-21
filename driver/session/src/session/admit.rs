@@ -103,7 +103,7 @@ impl Session {
         if let Some(pending) = &self.pending {
             loaded.extend_from_slice(&pending.loaded);
         }
-        let files = crate::infer::interface::copy_files_without(
+        let files = crate::infer::declarations::copy_files_without(
             &self.files,
             &loaded,
             limits,

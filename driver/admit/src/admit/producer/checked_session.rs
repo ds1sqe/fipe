@@ -542,7 +542,7 @@ impl CheckedSession {
         let checked_declarations = match recalled {
             Some(checked_declarations) => checked_declarations,
             None => Rc::new(
-                crate::infer::interface::check_context_bounded(
+                crate::infer::declarations::check_context_bounded(
                     self.source.admission_declarations(),
                     SourceContext::new(
                         &preview.files,

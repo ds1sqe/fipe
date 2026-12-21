@@ -1,4 +1,4 @@
-//! Refusing malformed declarations and files on the interface meter before the
+//! Refusing malformed declarations and files on the declaration meter before the
 //! checker indexes them, and the file set a withdrawal keeps.
 use super::{
     cost::{charge_metadata, charge_module},

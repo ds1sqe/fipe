@@ -217,7 +217,7 @@ macro_rules! owner_copy {
 }
 owner_copy!(crate::typed::binding::Head);
 
-impl Product for crate::infer::interface::Projection {
+impl Product for crate::infer::declarations::Projection {
     type Owned = Owner<Self>;
     fn freeze(&self, out: &mut Export<'_>) -> Result<Self::Owned> {
         Ok(Owner::new(if out.caching() {

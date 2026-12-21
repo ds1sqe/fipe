@@ -1,4 +1,18 @@
 //! Queries use original declarations and disposable inference/cache state.
+//!
+//! ```
+//! use fipe_base::meter::declarations::{Bound, Error, Limits};
+//! use fipe_semantic::{decl::Declarations, infer::declarations::check};
+//! let mut declarations = Declarations::new();
+//! declarations.module("host", "pub f: (value: Integer) -> Integer").unwrap();
+//! let checked = check(&declarations, &[], Limits::default()).unwrap();
+//! assert_eq!(checked.members().len(), 1);
+//! let small = Limits { modules: 0, ..Limits::default() };
+//! assert_eq!(
+//!     check(&declarations, &[], small).unwrap_err(),
+//!     Error::LimitExceeded { bound: Bound::Modules },
+//! );
+//! ```
 mod check;
 mod code;
 mod compatible;
@@ -44,7 +58,7 @@ use projector::Projector;
 use written::{binding_named, code_scope};
 
 #[cfg(test)]
-#[path = "interface_transfer_projection_tests.rs"]
+#[path = "declarations_transfer_projection_tests.rs"]
 mod transfer_projection_tests;
 
 const fn invalid(module: usize, site: Span) -> Error {
@@ -52,21 +66,21 @@ const fn invalid(module: usize, site: Span) -> Error {
 }
 
 #[cfg(test)]
-#[path = "interface_interface_projection_tests.rs"]
-mod interface_projection_tests;
+#[path = "declarations_projection_tests.rs"]
+mod projection_tests;
 
 #[cfg(test)]
-#[path = "interface_name_preflight_tests.rs"]
+#[path = "declarations_name_preflight_tests.rs"]
 mod name_preflight_tests;
 
 #[cfg(test)]
-#[path = "interface_intrinsic_catalog_tests.rs"]
+#[path = "declarations_intrinsic_catalog_tests.rs"]
 mod intrinsic_catalog_tests;
 
 #[cfg(test)]
-#[path = "interface_probe_memo_tests.rs"]
+#[path = "declarations_probe_memo_tests.rs"]
 mod probe_memo_tests;
 
 #[cfg(test)]
-#[path = "interface_resolution_memo_tests.rs"]
+#[path = "declarations_resolution_memo_tests.rs"]
 mod resolution_memo_tests;

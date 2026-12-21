@@ -37,15 +37,15 @@ fn refuses(a: &str, b: &str, name: &str) {
     ));
 }
 
-#[path = "interface_correspondence/budgets.rs"]
+#[path = "declaration_correspondence/budgets.rs"]
 mod budgets;
-#[path = "interface_correspondence/catalog.rs"]
+#[path = "declaration_correspondence/catalog.rs"]
 mod catalog;
-#[path = "interface_correspondence/coherence.rs"]
+#[path = "declaration_correspondence/coherence.rs"]
 mod coherence;
-#[path = "interface_correspondence/defaults.rs"]
+#[path = "declaration_correspondence/defaults.rs"]
 mod defaults;
-#[path = "interface_correspondence/helpers.rs"]
+#[path = "declaration_correspondence/helpers.rs"]
 mod helpers;
-#[path = "interface_correspondence/public.rs"]
+#[path = "declaration_correspondence/public.rs"]
 mod public;
