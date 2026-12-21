@@ -72,7 +72,7 @@ fn provided_files_participate_in_default_helper_contracts() {
         .unwrap();
     assert!(matches!(
         changed.compatible(&a, &[index(&a, "f")], Limits::default()),
-        Err(Error::IncompatibleInterface { .. })
+        Err(Error::IncompatibleDeclaration { .. })
     ));
 }
 #[test]

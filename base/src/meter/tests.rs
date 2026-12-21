@@ -133,7 +133,7 @@ fn declaration_cases() -> [(Error, &'static Entry); 5] {
             &adm::MISSING_DECLARATION,
         ),
         (
-            Error::IncompatibleInterface { required: 1 },
+            Error::IncompatibleDeclaration { required: 1 },
             &adm::INCOMPATIBLE_DECLARATION,
         ),
         (Error::InvalidMember { required: 1 }, &adm::INVALID_MEMBER),
@@ -165,8 +165,8 @@ fn run_cases() -> [(RunError, &'static Entry); 24] {
             &adm::MISSING_MEMBER,
         ),
         (
-            RunError::IncompatibleInterface { required: 1, at },
-            &adm::INCOMPATIBLE_INTERFACE,
+            RunError::IncompatibleDeclaration { required: 1, at },
+            &adm::INCOMPATIBLE_HOST_DECLARATION,
         ),
         (
             RunError::MissingIntrinsic { declaration: 1, at },
@@ -181,13 +181,10 @@ fn run_cases() -> [(RunError, &'static Entry); 24] {
             &adm::UNSUPPORTED_TRANSPORT,
         ),
         (RunError::Incomplete { at }, &adm::INCOMPLETE),
+        (RunError::InvalidOffer { selector: 1 }, &adm::INVALID_OFFER),
         (
-            RunError::InvalidProfile { selector: 1 },
-            &adm::INVALID_PROFILE,
-        ),
-        (
-            RunError::DuplicateEntry { selector: 1 },
-            &adm::DUPLICATE_ENTRY,
+            RunError::DuplicateOffer { selector: 1 },
+            &adm::DUPLICATE_OFFER,
         ),
         (RunError::InvalidCall, &adm::INVALID_CALL),
         (RunError::AlreadyDispatched, &adm::ALREADY_DISPATCHED),

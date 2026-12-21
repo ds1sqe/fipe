@@ -109,7 +109,7 @@ pub enum RunError {
         required: usize,
         at: Locator,
     },
-    IncompatibleInterface {
+    IncompatibleDeclaration {
         required: usize,
         at: Locator,
     },
@@ -130,10 +130,10 @@ pub enum RunError {
     Incomplete {
         at: Locator,
     },
-    InvalidProfile {
+    InvalidOffer {
         selector: usize,
     },
-    DuplicateEntry {
+    DuplicateOffer {
         selector: usize,
     },
     InvalidCall,
@@ -183,13 +183,15 @@ impl RunError {
             Self::InvalidInputReference { .. } => &adm::INVALID_INPUT_REFERENCE,
             Self::ValueProof { .. } => &adm::VALUE_PROOF,
             Self::MissingMember { .. } => &adm::MISSING_MEMBER,
-            Self::IncompatibleInterface { .. } => &adm::INCOMPATIBLE_INTERFACE,
+            Self::IncompatibleDeclaration { .. } => {
+                &adm::INCOMPATIBLE_HOST_DECLARATION
+            }
             Self::MissingIntrinsic { .. } => &adm::MISSING_INTRINSIC,
             Self::IncompatibleIntrinsic { .. } => &adm::INCOMPATIBLE_INTRINSIC,
             Self::UnsupportedTransport { .. } => &adm::UNSUPPORTED_TRANSPORT,
             Self::Incomplete { .. } => &adm::INCOMPLETE,
-            Self::InvalidProfile { .. } => &adm::INVALID_PROFILE,
-            Self::DuplicateEntry { .. } => &adm::DUPLICATE_ENTRY,
+            Self::InvalidOffer { .. } => &adm::INVALID_OFFER,
+            Self::DuplicateOffer { .. } => &adm::DUPLICATE_OFFER,
             Self::InvalidCall => &adm::INVALID_CALL,
             Self::AlreadyDispatched => &adm::ALREADY_DISPATCHED,
             Self::InvalidReply => &adm::INVALID_REPLY,
@@ -307,7 +309,7 @@ impl fmt::Display for RunError {
             Self::MissingMember { required, .. } => write!(
                 f, "the host does not implement required member {required}"
             ),
-            Self::IncompatibleInterface { required, .. } => write!(
+            Self::IncompatibleDeclaration { required, .. } => write!(
                 f, "no single host declaration of required member {required} fits"
             ),
             Self::MissingIntrinsic { declaration, .. } => write!(
@@ -323,12 +325,12 @@ impl fmt::Display for RunError {
             Self::Incomplete { .. } => f.write_str(
                 "admission cannot follow every call this code may make",
             ),
-            Self::InvalidProfile { selector } => write!(
+            Self::InvalidOffer { selector } => write!(
                 f,
                 "the offer for selector {selector} does not match the \
                  host declarations"
             ),
-            Self::DuplicateEntry { selector } => write!(
+            Self::DuplicateOffer { selector } => write!(
                 f,
                 "more than one handler was offered for selector {selector}"
             ),

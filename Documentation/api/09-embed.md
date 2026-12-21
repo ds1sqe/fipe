@@ -505,7 +505,7 @@ CheckedMachine::reply(&mut self, &CallId, Reply, RunLimits)
 
 Build each `Offer` from a `CheckedDeclaration` selected from
 `CheckedDeclarations`. It records the full declared contract, including
-refinements. `Offers::new` returns `InvalidProfile` if the offer's selector
+refinements. `Offers::new` returns `InvalidOffer` if the offer's selector
 does not identify the same member with the same contract in those checked
 declarations. This keeps each handler tied to its declaration.
 

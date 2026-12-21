@@ -33,7 +33,7 @@ fn refuses(a: &str, b: &str, name: &str) {
     let b = checked_declarations(b);
     assert!(matches!(
         b.compatible(&a, &[index(&a, name)], Limits::default()),
-        Err(Error::IncompatibleInterface { .. } | Error::MissingMember { .. })
+        Err(Error::IncompatibleDeclaration { .. } | Error::MissingMember { .. })
     ));
 }
 

@@ -150,7 +150,7 @@ fn incompatible_paused_replacement_keeps_pc_frames_and_profile() {
                 RunLimits::default(),
             );
             assert!(
-                matches!(changed, Err(RunError::IncompatibleInterface { required, .. }) if required == read),
+                matches!(changed, Err(RunError::IncompatibleDeclaration { required, .. }) if required == read),
                 "{changed:?}"
             );
             assert_eq!(state(&owner), before);

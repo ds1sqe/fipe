@@ -28,13 +28,13 @@ pub(super) const fn reply_error(error: RunError) -> RunError {
         | RunError::InputArity { .. }
         | RunError::ValueProof { .. }
         | RunError::MissingMember { .. }
-        | RunError::IncompatibleInterface { .. }
+        | RunError::IncompatibleDeclaration { .. }
         | RunError::MissingIntrinsic { .. }
         | RunError::IncompatibleIntrinsic { .. }
         | RunError::UnsupportedTransport { .. }
         | RunError::Incomplete { .. }
-        | RunError::InvalidProfile { .. }
-        | RunError::DuplicateEntry { .. }
+        | RunError::InvalidOffer { .. }
+        | RunError::DuplicateOffer { .. }
         | RunError::InvalidCall
         | RunError::AlreadyDispatched
         | RunError::InvalidReply

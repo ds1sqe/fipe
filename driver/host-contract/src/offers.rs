@@ -179,10 +179,10 @@ impl<'handler, H, R> Offers<'handler, H, R> {
     ///
     /// # Errors
     ///
-    /// `InvalidProfile` if a selector fails to identify the same external
+    /// `InvalidOffer` if a selector fails to identify the same external
     /// declaration of a host or `commands` module, including its ranges and
     /// `where` refinements. Two offers with the same selector give
-    /// `DuplicateEntry`. Exceeding `limits` gives a limit error.
+    /// `DuplicateOffer`. Exceeding `limits` gives a limit error.
     pub fn new(
         checked_declarations: CheckedDeclarations,
         offer_rows: Vec<Offer<'handler, H, R>>,
@@ -194,7 +194,7 @@ impl<'handler, H, R> Offers<'handler, H, R> {
         for (position, offer) in offer_rows.iter().enumerate() {
             meter.members(1)?;
             let selector = offer.selector();
-            let invalid = || RunError::InvalidProfile { selector };
+            let invalid = || RunError::InvalidOffer { selector };
             let member = checked_declarations
                 .members()
                 .get(selector)
@@ -225,7 +225,7 @@ impl<'handler, H, R> Offers<'handler, H, R> {
                 Ok(_)
                 | Err(
                     Error::MissingMember { .. }
-                    | Error::IncompatibleInterface { .. }
+                    | Error::IncompatibleDeclaration { .. }
                     | Error::InvalidContract { .. }
                     | Error::InvalidMember { .. }
                     | Error::LimitExceeded { .. },
@@ -238,7 +238,7 @@ impl<'handler, H, R> Offers<'handler, H, R> {
             for prior in &offer_rows[..position] {
                 meter.work(1)?;
                 if prior.selector() == selector {
-                    return Err(RunError::DuplicateEntry { selector });
+                    return Err(RunError::DuplicateOffer { selector });
                 }
             }
         }

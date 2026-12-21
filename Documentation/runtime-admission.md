@@ -73,8 +73,8 @@ or from equal ones. Before any run, `Offers::new` checks that each offer
 matches the member and contract at its selector. It uses the same source
 comparison that dispatch uses to find the selector for a call. Reordering
 members, changing a module, arity or scalar type, or even changing a
-refinement from `Integer` to `U8` can cause `InvalidProfile`. Listing a
-selector twice gives `DuplicateEntry`.
+refinement from `Integer` to `U8` can cause `InvalidOffer`. Listing a
+selector twice gives `DuplicateOffer`.
 
 `fuel` sets the ordinary VM fuel budget. Admission work has a separate
 meter (see [Limits](#limits)).
@@ -115,7 +115,7 @@ run while part of its graph is unchecked. The gate checks, in this order:
    with the source contract and checks that the transport can carry the call. Every
    intrinsic call in the traced code, and every intrinsic a witness selects, is
    checked against the session's intrinsic catalog.
-   Otherwise `MissingMember`, `IncompatibleInterface`, `UnsupportedTransport`,
+   Otherwise `MissingMember`, `IncompatibleDeclaration`, `UnsupportedTransport`,
    `MissingIntrinsic` or `IncompatibleIntrinsic`. Then the trace itself must be
    complete: every call the run can enter has known targets, including, for an
    input entry, main's result applied to the input. A callable that arrives in
@@ -812,7 +812,7 @@ the session paid for the declarations at creation and the files on receipt.
 just as dispatch does. This costs much more than the node, edge and member
 for the offer itself. A single offer for `good: Small -> U8`, with
 `Small: Integer where self < 10`, needs about 1,700 nodes and 20,000 work.
-Too small a limit gives `LimitExceeded`, never `InvalidProfile`.
+Too small a limit gives `LimitExceeded`, never `InvalidOffer`.
 
 These are logical quotas. They do not bound CPU time, heap, stack depth or
 latency.
@@ -859,10 +859,10 @@ each shape.
 | `MissingProducer`, `StaleContext`, `InvalidReference`, `InvalidContract` | The code or the machine's state does not authenticate. |
 | `InputArity { spots }`, `InputMismatch`, `InvalidInputReference` | The supplied input is refused. |
 | `ValueProof { at }` | Admission cannot validate an internal value, type or provenance proof; this does not identify a bad launch input. The original locator is retained, including when it has no source location. |
-| `MissingMember`, `IncompatibleInterface`, `UnsupportedTransport` | A reached Host member is absent, its contract differs, or its transport cannot carry the call. |
+| `MissingMember`, `IncompatibleDeclaration`, `UnsupportedTransport` | A reached Host member is absent, its contract differs, or its transport cannot carry the call. |
 | `MissingIntrinsic`, `IncompatibleIntrinsic` | A reached intrinsic is absent from, or differs from, the session's catalog. |
 | `Incomplete { at }` | The run reaches a walk the graph does not model, so not every reached call is proved. |
-| `InvalidProfile { selector }`, `DuplicateEntry { selector }` | `Offers::new` requires an external host declaration with the same member and contract at the offer's selector. Each selector may occur only once. |
+| `InvalidOffer { selector }`, `DuplicateOffer { selector }` | `Offers::new` requires an external host declaration with the same member and contract at the offer's selector. Each selector may occur only once. |
 | `InvalidCall`, `AlreadyDispatched`, `InvalidReply` | A step, dispatch or reply does not match the current call. |
 | `InvalidWithdrawal`, `RunPaused` | The withdrawal ticket is never valid here, or is valid only after the run ends and any queued terminal result is consumed. |
 | `LimitExceeded { bound, at }` | A logical limit was reached. |

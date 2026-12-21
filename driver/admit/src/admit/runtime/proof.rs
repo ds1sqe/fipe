@@ -152,13 +152,13 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
             | RunError::InputArity { .. }
             | RunError::ValueProof { .. }
             | RunError::MissingMember { .. }
-            | RunError::IncompatibleInterface { .. }
+            | RunError::IncompatibleDeclaration { .. }
             | RunError::MissingIntrinsic { .. }
             | RunError::IncompatibleIntrinsic { .. }
             | RunError::UnsupportedTransport { .. }
             | RunError::Incomplete { .. }
-            | RunError::InvalidProfile { .. }
-            | RunError::DuplicateEntry { .. }
+            | RunError::InvalidOffer { .. }
+            | RunError::DuplicateOffer { .. }
             | RunError::InvalidCall
             | RunError::AlreadyDispatched
             | RunError::InvalidReply
@@ -406,8 +406,8 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
                 super::Error::MissingMember { .. } => {
                     RunError::MissingMember { required, at }
                 }
-                super::Error::IncompatibleInterface { .. } => {
-                    RunError::IncompatibleInterface { required, at }
+                super::Error::IncompatibleDeclaration { .. } => {
+                    RunError::IncompatibleDeclaration { required, at }
                 }
                 super::Error::InvalidContract { .. }
                 | super::Error::InvalidMember { .. }

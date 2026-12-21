@@ -39,13 +39,13 @@ pub(super) const fn refusal(error: &RunError) -> Refusal {
         | RunError::InvalidContract { .. }
         | RunError::InvalidReference { .. }
         | RunError::ValueProof { .. }
-        | RunError::IncompatibleInterface { .. }
+        | RunError::IncompatibleDeclaration { .. }
         | RunError::MissingIntrinsic { .. }
         | RunError::IncompatibleIntrinsic { .. }
         | RunError::UnsupportedTransport { .. }
         | RunError::Incomplete { .. }
-        | RunError::InvalidProfile { .. }
-        | RunError::DuplicateEntry { .. }
+        | RunError::InvalidOffer { .. }
+        | RunError::DuplicateOffer { .. }
         | RunError::InvalidReply
         | RunError::InvalidWithdrawal
         | RunError::RunPaused

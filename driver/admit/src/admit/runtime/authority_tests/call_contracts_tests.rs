@@ -200,7 +200,7 @@ fn actual_call_contracts_select_the_bound_profile_and_concrete_transport() {
         .unwrap();
     assert!(matches!(
         CheckedMachine::prove_calls(&owner.offers, &prepared, &trace, &meter()),
-        Err(RunError::IncompatibleInterface { .. })
+        Err(RunError::IncompatibleDeclaration { .. })
     ));
     drop(trace);
     assert!(owner.machine.program().is_none());

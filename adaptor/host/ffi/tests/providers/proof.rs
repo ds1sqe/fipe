@@ -523,7 +523,7 @@ fn bound_entries_refuse_a_profile_from_another_interface() {
         assert!(target.declaration(selector).is_some(), "{member}");
         match Offers::new(target, offer_rows, OfferLimits::default()) {
             Err(error) => {
-                assert_eq!(error, RunError::InvalidProfile { selector });
+                assert_eq!(error, RunError::InvalidOffer { selector });
             }
             Ok(_) => panic!("{member} must be refused"),
         }
@@ -607,7 +607,7 @@ fn refinement_mismatch_is_refused_before_any_run() {
         let refused =
             Offers::new(header.clone(), offer_rows, OfferLimits::default());
         assert!(
-            matches!(refused, Err(RunError::InvalidProfile { selector: s }) if s == selector),
+            matches!(refused, Err(RunError::InvalidOffer { selector: s }) if s == selector),
             "{refined}"
         );
 

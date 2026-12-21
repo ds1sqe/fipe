@@ -172,7 +172,7 @@ fn destination_profile_refusal_returns_callable_packet_without_effects() {
     assert!(
         matches!(
             error,
-            TransferError::Run(RunError::IncompatibleInterface { .. })
+            TransferError::Run(RunError::IncompatibleDeclaration { .. })
         ),
         "{error:?}"
     );

@@ -364,7 +364,7 @@ impl CompileContext {
             Ok(_) => Ok(true),
             Err(
                 super::Error::MissingMember { .. }
-                | super::Error::IncompatibleInterface { .. },
+                | super::Error::IncompatibleDeclaration { .. },
             ) => Ok(false),
             Err(
                 error @ (super::Error::InvalidContract { .. }

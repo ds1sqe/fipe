@@ -73,7 +73,7 @@ fn matching_projection(
     }
     if matched.is_none() || ambiguous {
         return Err(if has_identity {
-            Error::IncompatibleInterface { required: index }
+            Error::IncompatibleDeclaration { required: index }
         } else {
             Error::MissingMember { required: index }
         });

@@ -89,7 +89,7 @@ fn retained_walk_rows_prove_destination_members_before_effects() {
         for (signature, bound) in [("pub echo: Integer -> Integer", false), ("pub echo: String -> String", true)] {
             let Err(failure) = CheckedMachine::import(packet, counting_offers(signature, bound, Rc::clone(&destination_calls)), None, TransferLimits::default()) else { panic!("row requirements: {body}") };
             let (returned, error) = failure.into_parts();
-            assert!(matches!(error, TransferError::Run(RunError::MissingMember { .. } | RunError::IncompatibleInterface { .. })), "{body}: {error:?}");
+            assert!(matches!(error, TransferError::Run(RunError::MissingMember { .. } | RunError::IncompatibleDeclaration { .. })), "{body}: {error:?}");
             assert_eq!(returned.charges(), charges);
             assert_eq!(destination_calls.get(), 0);
             packet = returned;

@@ -274,7 +274,7 @@ impl Catalog {
                 super::Error::MissingMember { .. } => {
                     RunError::MissingIntrinsic { declaration, at }
                 }
-                super::Error::IncompatibleInterface { .. } => {
+                super::Error::IncompatibleDeclaration { .. } => {
                     RunError::IncompatibleIntrinsic { declaration, at }
                 }
                 super::Error::InvalidContract { .. }

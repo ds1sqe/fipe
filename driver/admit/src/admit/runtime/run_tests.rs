@@ -253,7 +253,7 @@ fn contract_change_matrix_refuses_before_callbacks() {
         for _ in 0..2 {
             let refused = owner.run(&code, RunLimits::default());
             assert!(
-                matches!(refused, Err(RunError::IncompatibleInterface { required: r, .. }) if r == required),
+                matches!(refused, Err(RunError::IncompatibleDeclaration { required: r, .. }) if r == required),
                 "{kind}: {refused:?}"
             );
             assert_eq!(format!("{:?}", owner.machine), before, "{kind}");

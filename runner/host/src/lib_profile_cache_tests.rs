@@ -113,7 +113,7 @@ fn an_interface_that_does_not_bind_is_checked_again_cold() {
         if checked_declarations.members().len() == members {
             Host::offers(checked_declarations)
         } else {
-            Err(RunError::InvalidProfile { selector: 0 })
+            Err(RunError::InvalidOffer { selector: 0 })
         }
     };
     let rebuilt = std::cell::Cell::new(0);

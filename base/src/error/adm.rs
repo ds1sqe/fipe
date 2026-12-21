@@ -122,7 +122,7 @@ catalogue! {
          embedding Fipe, check the full module path and register an Offer \
          for the matching checked declaration.";
 
-    INCOMPATIBLE_INTERFACE: "ADM015", "admission.incompatible-interface", Refused,
+    INCOMPATIBLE_HOST_DECLARATION: "ADM015", "admission.incompatible-interface", Refused,
         "The host member does not uniquely match the required contract.",
         "The name is present, but admission needs exactly one matching \
          declaration with the required availability. Types, ranges and \
@@ -171,7 +171,7 @@ catalogue! {
          implementation of B, and call showB (B 1) directly at that site. \
          If no equivalent rewrite is clear, report the example.";
 
-    INVALID_PROFILE: "ADM020", "admission.invalid-profile", Usage,
+    INVALID_OFFER: "ADM020", "admission.invalid-profile", Usage,
         "An offer does not identify the expected host declaration.",
         "Offers::new checks the selector and full contract against its \
          checked declarations. A selector from another set can refer to \
@@ -180,7 +180,7 @@ catalogue! {
          the checked declarations passed to Offers::new. Build the offer \
          with that member, including its original ranges and refinements.";
 
-    DUPLICATE_ENTRY: "ADM021", "admission.duplicate-entry", Usage,
+    DUPLICATE_OFFER: "ADM021", "admission.duplicate-entry", Usage,
         "Two offers use the same selector.",
         "Offers::new accepts at most one handler per checked declaration. \
          Changing the transport or handler does not change the selector.",

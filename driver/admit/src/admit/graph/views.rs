@@ -485,13 +485,13 @@ fn closure_error(error: RunError, body: usize) -> RunError {
         | RunError::InvalidInputReference { .. }
         | RunError::ValueProof { .. }
         | RunError::MissingMember { .. }
-        | RunError::IncompatibleInterface { .. }
+        | RunError::IncompatibleDeclaration { .. }
         | RunError::MissingIntrinsic { .. }
         | RunError::IncompatibleIntrinsic { .. }
         | RunError::UnsupportedTransport { .. }
         | RunError::Incomplete { .. }
-        | RunError::InvalidProfile { .. }
-        | RunError::DuplicateEntry { .. }
+        | RunError::InvalidOffer { .. }
+        | RunError::DuplicateOffer { .. }
         | RunError::InvalidCall
         | RunError::AlreadyDispatched
         | RunError::InvalidReply

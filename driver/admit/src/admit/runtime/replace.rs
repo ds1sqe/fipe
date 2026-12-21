@@ -25,7 +25,7 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
     ///
     /// # Errors
     /// The graph refusals of `begin` (`MissingMember`,
-    /// `IncompatibleInterface`, `UnsupportedTransport`, `Incomplete`,
+    /// `IncompatibleDeclaration`, `UnsupportedTransport`, `Incomplete`,
     /// `LimitExceeded`, ...). Refusal preserves the machine, the owed
     /// call, the offers, the epoch and the run's handler selections.
     pub fn replace_offers(

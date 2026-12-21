@@ -38,7 +38,7 @@ pub enum Bound {
 pub enum Error {
     InvalidContract { module: usize, site: Span },
     MissingMember { required: usize },
-    IncompatibleInterface { required: usize },
+    IncompatibleDeclaration { required: usize },
     InvalidMember { required: usize },
     LimitExceeded { bound: Bound },
 }
@@ -72,7 +72,7 @@ impl Error {
         match self {
             Self::InvalidContract { .. } => &adm::INVALID_DECLARATION,
             Self::MissingMember { .. } => &adm::MISSING_DECLARATION,
-            Self::IncompatibleInterface { .. } => {
+            Self::IncompatibleDeclaration { .. } => {
                 &adm::INCOMPATIBLE_DECLARATION
             }
             Self::InvalidMember { .. } => &adm::INVALID_MEMBER,
@@ -109,7 +109,7 @@ impl fmt::Display for Error {
                 "the target declarations do not include required member \
                  {required}"
             ),
-            Self::IncompatibleInterface { required } => write!(
+            Self::IncompatibleDeclaration { required } => write!(
                 f,
                 "required member {required} has no unique compatible \
                  declaration in the target"

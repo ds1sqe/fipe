@@ -112,14 +112,14 @@ fn profile_new_refuses_a_duplicate_entry() {
     let at = good.selector();
     assert_eq!(
         build(&[good.clone(), good.clone()]),
-        (Err(RunError::DuplicateEntry { selector: at }), 0, 1)
+        (Err(RunError::DuplicateOffer { selector: at }), 0, 1)
     );
     // Offers are checked in order. The foreign second offer fails before
     // the third can duplicate the first.
     let foreign = declaration(&checked("other", HOST), "good");
     assert_eq!(
         build(&[good.clone(), foreign, good]),
-        (Err(RunError::InvalidProfile { selector: at }), 0, 1)
+        (Err(RunError::InvalidOffer { selector: at }), 0, 1)
     );
 }
 
@@ -137,7 +137,7 @@ fn refused_over(module: &str, source: &str, headers: &[(&str, &str)]) {
         );
         assert_eq!(
             build_over(target, std::slice::from_ref(&member)),
-            (Err(RunError::InvalidProfile { selector }), 0, 1),
+            (Err(RunError::InvalidOffer { selector }), 0, 1),
             "{module}: {header}"
         );
     }
@@ -226,7 +226,7 @@ fn profile_new_charges_the_contract_comparison_to_its_limits() {
     let defaults = OfferLimits::default();
     let accepted = (Ok(()), 0, 1);
     // The least sufficient budget for one bound, every smaller budget
-    // checked to be that limit's error, never `InvalidProfile`. A coarse
+    // checked to be that limit's error, never `InvalidOffer`. A coarse
     // stride keeps the sweep cheap; the boundary is then found exactly.
     let least = |bound, limits: &dyn Fn(u64) -> OfferLimits| {
         let refused = refused(bound);

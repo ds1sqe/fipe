@@ -38,7 +38,7 @@ Each offer records its member's full contract, including ranges and `where`
 refinements. Before any run, `Offers::new` checks the member and contract
 at the offer's selector against the checked declarations. Reordering
 members, changing a module, arity or scalar tag, or even narrowing `Integer`
-to `U8` can cause `RunError::InvalidProfile` before any callback. As an
+to `U8` can cause `RunError::InvalidOffer` before any callback. As an
 additional safeguard, each handler checks the label, module and scalar tags
 before calling C. A mismatch gives `Error::Mismatch`, though the checks in
 `Offers::new` make this unreachable.
