@@ -65,6 +65,37 @@ fn an_entry_is_held_until_a_blank_line_or_a_command() {
 }
 
 #[test]
+fn a_command_after_any_leading_blank_ends_the_entry() {
+    let alone = written(test_feed(&mut Repl::new(), b":t 42\n"));
+    let after_entry = written(test_feed(&mut Repl::new(), b"x = 1\n:t 42\n"));
+    assert!(after_entry.contains("42: Integer"), "{after_entry}");
+    for lead in [" ", "\t", "\u{a0}", "\u{3000}", " \t\u{a0}\u{3000}"] {
+        let input = format!("x = 1\n{lead}:t 42\n");
+        let text = written(test_feed(&mut Repl::new(), input.as_bytes()));
+        assert_eq!(text, after_entry, "{lead:?}");
+        let input = format!("{lead}:t 42\n");
+        let text = written(test_feed(&mut Repl::new(), input.as_bytes()));
+        assert_eq!(text, alone, "{lead:?}");
+    }
+}
+
+#[test]
+fn a_line_with_a_leading_blank_and_no_command_continues_the_entry() {
+    for lead in [" ", "\t", "\u{a0}", "\u{3000}"] {
+        let input = format!("z = 1\n{lead}+ 2\n:t\n");
+        let text = written(test_feed(&mut Repl::new(), input.as_bytes()));
+        assert!(
+            text.ends_with("z: Integer\nexact 3\nknown at compile\nfipe> "),
+            "{lead:?}: {text}"
+        );
+        // The second line is part of the entry, so a fault names line 2.
+        let input = format!("z = 1\n{lead}x\n\n");
+        let text = written(test_feed(&mut Repl::new(), input.as_bytes()));
+        assert!(text.contains("2:2: error[RES003]"), "{lead:?}: {text}");
+    }
+}
+
+#[test]
 fn a_leading_operator_continues_a_line_given_with_it() {
     let text = written(test_feed(&mut Repl::new(), b"z = 1\n  + 2\n:t\n"));
     assert_eq!(text, "z: Integer\nexact 3\nknown at compile\nfipe> ");

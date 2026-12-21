@@ -14,6 +14,7 @@ fn mapping_rejects_missing_origins_invalid_spans_and_the_real_entry_barrier() {
         owner: None,
         file: graph.entry().0,
         text,
+        fence_start: example.span.start,
         code_start: example.code_span.start,
         code: example.code,
     };
@@ -85,6 +86,7 @@ fn context_requests_keep_each_cause_distinct_from_check_diagnostics() {
         owner: None,
         file: graph.entry().0,
         text,
+        fence_start: example.span.start,
         code_start: example.code_span.start,
         code: example.code,
     };

@@ -338,3 +338,77 @@ fn the_crates_suggestions_become_quick_fixes() {
     );
     assert_eq!(found[1].2, [(2, 2, 2, 3, String::from("|:"))]);
 }
+
+/// The diagnostics as a client sends them back: the words of each
+/// message replaced by `message`, and `code` or `data` dropped.
+fn sent_back(
+    diagnostics: &[Value],
+    message: &str,
+    keep_code: bool,
+    keep_id: bool,
+) -> Vec<Value> {
+    diagnostics
+        .iter()
+        .cloned()
+        .map(|mut diagnostic| {
+            diagnostic["message"] = json!(message);
+            if !keep_code {
+                diagnostic.as_object_mut().unwrap().remove("code");
+            }
+            if !keep_id {
+                diagnostic.as_object_mut().unwrap().remove("data");
+            }
+            diagnostic
+        })
+        .collect()
+}
+
+#[test]
+fn quick_fixes_follow_the_entry_a_diagnostic_names_not_its_words() {
+    scratch(
+        "shapes.fipe",
+        "pub twice: Integer -> Integer = n => n * 2\n",
+    );
+    let imports = "use fs\nx = wrap 10 \"a\"\ny = twice 2\n";
+    let outcome = "use text\nm: Maybe<String> = Just \"a\"\nm | text.trim\n";
+    for (name, text, range, titles) in [
+        (
+            "keys-missing.fipe",
+            imports,
+            ((1, 0), (2, 20)),
+            vec!["Import `text.wrap`", "Import `shapes.twice`"],
+        ),
+        (
+            "keys-outcome.fipe",
+            outcome,
+            ((2, 0), (2, 13)),
+            vec!["Pipe the good side with `||`", "Pipe the payload with `|:`"],
+        ),
+    ] {
+        let path = scratch(name, text);
+        let uri = uri(&path);
+        let opened = open(&uri, text);
+        let published =
+            published(&exchange(std::slice::from_ref(&opened)), &uri);
+        for (keep_code, keep_id, offered) in [
+            (true, true, true),
+            (true, false, true),
+            (false, true, true),
+            (false, false, false),
+        ] {
+            let sent =
+                sent_back(&published, "no such words", keep_code, keep_id);
+            let replies =
+                exchange(&[opened.clone(), code_action(1, &uri, range, &sent)]);
+            let found = actions(&replies, 1, &uri);
+            let found: Vec<&str> =
+                found.iter().map(|(title, ..)| title.as_str()).collect();
+            let expected = if offered { titles.clone() } else { Vec::new() };
+            assert_eq!(found, expected, "{name} code {keep_code} id {keep_id}");
+        }
+        // The words alone, with neither `code` nor `data`, name no entry.
+        let sent = sent_back(&published, "unknown name", false, false);
+        let replies = exchange(&[opened, code_action(1, &uri, range, &sent)]);
+        assert!(actions(&replies, 1, &uri).is_empty(), "{name}");
+    }
+}

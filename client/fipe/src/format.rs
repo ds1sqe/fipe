@@ -11,6 +11,7 @@ use fipe_host::{display_path, format::options_with_entry};
 use fipe_native::display_argument;
 use fipe_semantic::decl::visible;
 use std::{
+    borrow::Cow,
     ffi::{OsStr, OsString},
     fs,
     io::Write,
@@ -96,7 +97,7 @@ pub fn run(arguments: &[OsString]) -> u8 {
             Err((entry, error)) => {
                 stderr(format_args!(
                     "{}: {}: {}\n",
-                    display_path(path),
+                    place(path),
                     entry.label(),
                     visible(&error)
                 ));
@@ -157,6 +158,15 @@ fn setting(
         })
 }
 
+/// The path as printed before a refusal; an empty path shows as `""`.
+fn place(path: &Path) -> Cow<'_, str> {
+    if path.as_os_str().is_empty() {
+        Cow::Borrowed("\"\"")
+    } else {
+        display_path(path)
+    }
+}
+
 fn settings(
     path: &Path,
     overrides: &[(&str, &str)],
@@ -165,7 +175,7 @@ fn settings(
         options_with_entry(path).map_err(|(entry, name, reason)| {
             format!(
                 "{}: {}: {}",
-                display_path(name.as_deref().unwrap_or(path)),
+                place(name.as_deref().unwrap_or(path)),
                 entry.label(),
                 visible(&reason)
             )
@@ -227,7 +237,7 @@ fn one(
         match format_with_diagnostics(&original, formatting, declarations) {
             Ok(formatted) => formatted,
             Err(errors) => {
-                let path = display_path(path);
+                let path = place(path);
                 let source = Source::new(&original);
                 for (entry, span, reason) in errors {
                     let site = span.map_or_else(String::new, |span| {
@@ -249,7 +259,7 @@ fn one(
     if check {
         stderr(format_args!(
             "{}: {}: formatting differs\n",
-            display_path(path),
+            place(path),
             cli::FORMAT_DIFF.label()
         ));
         return Ok(1);

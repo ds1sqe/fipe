@@ -7,7 +7,7 @@
 use std::path::Path;
 
 use fipe_ast::ast::{self, Entry, ExprKind, ItemKind, PatternKind};
-use fipe_base::token;
+use fipe_base::{error, token};
 use fipe_lex::lex::lex;
 use fipe_parse::parse::parse_partial;
 
@@ -24,25 +24,53 @@ pub struct Action {
 
 /// The actions for `start..end` of the document at `path`.
 ///
-/// `diagnostics` are the ones the client sent (their spans and
-/// messages); `check` analyses a candidate text and counts its
-/// diagnostics, for the actions offered only when the result checks.
+/// `diagnostics` are the ones the client sent (their spans and the
+/// catalogue entries they name); `check` analyses a candidate text and
+/// counts its diagnostics, for the actions offered only when the result
+/// checks.
+///
+/// ```
+/// use fipe_lsp::{actions::code::actions, analysis::Analysis, loader::Host};
+/// let mut host = Host::default();
+/// let source = "pub trim: String -> String";
+/// host.sources.push(("text".into(), "text.fipe".into(), source.into()));
+/// host.declarations.module("text", source).unwrap();
+/// let text = "trim \"a\"";
+/// let analyse = |text: &str| Analysis::new(text, None, &host, &|_| None);
+/// let analysis = analyse(text);
+/// let found = actions(
+///     &analysis,
+///     &host,
+///     None,
+///     (0, 4),
+///     &analysis.entries(),
+///     &|source| analyse(source).diagnostics.len(),
+/// );
+/// assert_eq!(found.len(), 1);
+/// assert_eq!(found[0].title, "Import `text.trim`");
+/// // A diagnostic sent back without its entry gives no action.
+/// let none = actions(&analysis, &host, None, (0, 4), &[((0, 4), None)], &|_| 0);
+/// assert!(none.is_empty());
+/// ```
 #[must_use]
 pub fn actions(
     analysis: &Analysis,
     host: &Host,
     path: Option<&Path>,
     (start, end): (usize, usize),
-    diagnostics: &[((usize, usize), String)],
+    diagnostics: &[((usize, usize), Option<&error::Entry>)],
     check: &dyn Fn(&str) -> usize,
 ) -> Vec<Action> {
     let mut actions = Vec::new();
     let overlaps = |(from, to): (usize, usize)| from <= end && start <= to;
-    for (span, message) in diagnostics {
+    for (span, entry) in diagnostics {
         if !overlaps(*span) {
             continue;
         }
-        if message.starts_with("unknown name") {
+        let Some(entry) = *entry else { continue };
+        if *entry == error::res::UNKNOWN_NAME
+            || *entry == error::res::UNKNOWN_NAME_IN
+        {
             let name = analysis.text.get(span.0..span.1).unwrap_or_default();
             for module in exporters(analysis, host, path, name) {
                 let action = use_action(analysis, &module, name);
@@ -55,7 +83,7 @@ pub fn actions(
                 }
             }
         }
-        if message.contains("cannot enter a text place") {
+        if *entry == error::typ::OUTCOME_TEXT {
             if let Some(at) = pipe_before(&analysis.text, *span) {
                 for (operator, what) in
                     [("||", "the good side"), ("|:", "the payload")]

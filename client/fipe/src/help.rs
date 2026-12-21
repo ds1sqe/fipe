@@ -35,13 +35,19 @@ pub fn run(args: &[OsString]) -> Ran {
 }
 
 fn list_families() {
-    stdout(format_args!("Prefix  Segment  Entries\n"));
+    let segment_of = |family: &[&error::Entry]| {
+        family[0].code.split_once('.').expect("dotted code").0
+    };
+    let width = error::families()
+        .iter()
+        .map(|family| segment_of(family).len())
+        .fold("Segment".len(), usize::max);
+    stdout(format_args!("Prefix  {:<width$}  Entries\n", "Segment"));
     for family in error::families() {
-        let first = family[0];
-        let prefix = &first.id[..3];
-        let (segment, _) = first.code.split_once('.').expect("dotted code");
+        let prefix = &family[0].id[..3];
+        let segment = segment_of(family);
         stdout(format_args!(
-            "{prefix:<6}  {segment:<7}  {:>7}\n",
+            "{prefix:<6}  {segment:<width$}  {:>7}\n",
             family.len()
         ));
     }

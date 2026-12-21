@@ -138,6 +138,7 @@ pub fn run(args: &[OsString]) -> u8 {
                     owner,
                     file,
                     text: &block.text,
+                    fence_start: example.span.start,
                     code_start: example.code_span.start,
                     code: example.code,
                 };
@@ -213,6 +214,7 @@ struct Case<'a> {
     owner: Option<&'a str>,
     file: &'a File,
     text: &'a Text,
+    fence_start: usize,
     code_start: usize,
     code: &'a str,
 }
@@ -424,7 +426,8 @@ impl Case<'_> {
         })?;
         let final_span = final_expression(&fragment).ok_or_else(|| {
             format!(
-                "{}: test needs a final expression (empty or setup only)",
+                "{}: {}: test needs a final expression (empty or setup only)",
+                self.doc_site(self.fence_start, false),
                 cli::TEST_EXPRESSION.label()
             )
         })?;

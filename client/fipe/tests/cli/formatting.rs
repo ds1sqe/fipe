@@ -174,6 +174,24 @@ fn fmt_unsupported_option_keeps_quotes_and_escaped_control_characters() {
 }
 
 #[test]
+fn fmt_shows_an_empty_path_before_its_refusal() {
+    for arguments in [&[""][..], &["--check", ""][..]] {
+        let output = fmt_command(
+            &arguments
+                .iter()
+                .map(std::ffi::OsStr::new)
+                .collect::<Vec<_>>(),
+        );
+        assert_eq!(output.status.code(), Some(2));
+        assert!(output.stdout.is_empty());
+        assert_eq!(
+            output.stderr,
+            b"fipe fmt: \"\": error[CLI052] cli.format-directory: cannot make an empty path absolute\n"
+        );
+    }
+}
+
+#[test]
 fn fmt_layout_option_errors_escape_control_characters() {
     let output = fmt_command(&[std::ffi::OsStr::new("--bad\n\t=value")]);
     assert_eq!(output.status.code(), Some(2));

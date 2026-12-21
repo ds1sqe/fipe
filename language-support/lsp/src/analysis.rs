@@ -138,6 +138,31 @@ impl Analysis {
         analysis
     }
 
+    /// The catalogue entry of each published diagnostic, by byte span:
+    /// what a client sends back in a code action request.
+    ///
+    /// ```
+    /// use fipe_base::error::res;
+    /// use fipe_lsp::{analysis::Analysis, loader::Host};
+    /// let analysis = Analysis::new("missing", None, &Host::default(), &|_| None);
+    /// let entries = analysis.entries();
+    /// assert_eq!(entries.len(), analysis.diagnostics.len());
+    /// assert_eq!(entries[0].1, Some(&res::UNKNOWN_NAME));
+    /// ```
+    #[must_use]
+    pub fn entries(&self) -> Vec<((usize, usize), Option<&'static Entry>)> {
+        self.rendered
+            .iter()
+            .map(|rendered| {
+                let entry = match rendered.primary {
+                    Primary::Shared(index) => self.common[index].entry,
+                    Primary::Local(entry) => entry,
+                };
+                (rendered.span, Some(entry))
+            })
+            .collect()
+    }
+
     #[deny(clippy::wildcard_enum_match_arm)]
     fn check(
         &mut self,

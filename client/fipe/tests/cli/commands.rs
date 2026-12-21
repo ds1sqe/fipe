@@ -201,7 +201,10 @@ fn help_error_lists_families_and_counts() {
     assert_eq!(code, 0);
     assert!(stderr.is_empty());
     let mut lines = text.lines();
-    assert_eq!(lines.next(), Some("Prefix  Segment  Entries"));
+    let header = lines.next().unwrap();
+    assert!(header
+        .split_whitespace()
+        .eq(["Prefix", "Segment", "Entries"]));
     for row in [
         "LEX lex 4",
         "SYN syntax 15",
@@ -226,6 +229,18 @@ fn help_error_lists_families_and_counts() {
     }
     assert!(lines.next().unwrap().contains("fipe help error ID"));
     assert_eq!(lines.next(), None);
+}
+
+#[test]
+fn help_error_counts_stand_in_one_column() {
+    let dir = scratch("help-columns");
+    let (text, _, _) = shown(&fipe(&dir, &["help", "error"], b""));
+    let rows: Vec<&str> = text.lines().take(18).collect();
+    // The segment column is as wide as the longest segment, `admission`.
+    assert_eq!(rows[0], "Prefix  Segment    Entries");
+    assert_eq!(rows[5], "CHK     check           11");
+    assert_eq!(rows[9], "ADM     admission       36");
+    assert!(rows.iter().all(|row| row.len() == rows[0].len()), "{text}");
 }
 
 #[test]

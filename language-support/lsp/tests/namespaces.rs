@@ -213,7 +213,7 @@ fn import_quick_fixes_follow_the_whole_multiline_group() {
         &host,
         None,
         (start, start + 3),
-        &analysis.diagnostics,
+        &analysis.entries(),
         &|source| analyse(source).diagnostics.len(),
     );
     let action = actions
@@ -329,7 +329,7 @@ fn companion_files_offer_imports_and_reexport_quick_fixes() {
         &host,
         Some(&path),
         (0, 5),
-        &analysis.diagnostics,
+        &analysis.entries(),
         &|text| analyse(text).diagnostics.len(),
     );
     assert!(actions
@@ -520,7 +520,7 @@ fn import_quick_fixes_preserve_headers_and_documentation_ownership() {
                     &host,
                     None,
                     (start, start + 6),
-                    &analysis.diagnostics,
+                    &analysis.entries(),
                     &|source| analyse(source).diagnostics.len(),
                 );
                 let action = actions

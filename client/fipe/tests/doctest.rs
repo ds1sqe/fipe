@@ -51,6 +51,29 @@ fn assert_run(f: &Fixture, args: &[&str], status: i32, text: &str) -> Output {
     assert!(out(&output).contains(text), "{}", out(&output));
     output
 }
+
+#[test]
+fn a_test_without_a_final_expression_names_the_place_of_its_fence() {
+    let f = Fixture::new();
+    for name in ["setup.fipe", "a é b.fipe"] {
+        let mut source = doc("True");
+        source.push_str(&doc("x = 1"));
+        source.push_str(&doc(""));
+        f.file(name, &source);
+        let output = f.run(&["test", name]);
+        assert_eq!(output.status.code(), Some(1), "{}", out(&output));
+        let tail = ": error[CLI036] cli.test-expression: test needs a final expression (empty or setup only)\n";
+        let text = String::from_utf8_lossy(&output.stderr).into_owned();
+        for line in [4, 7] {
+            let place = format!("{name}:{line}:4");
+            assert!(
+                text.contains(&format!("FAIL {place}\n{place}{tail}")),
+                "{text}"
+            );
+        }
+    }
+}
+
 #[test]
 fn exact_selection_outcomes_continue_and_normal_commands_do_not_execute() {
     let f = Fixture::new();

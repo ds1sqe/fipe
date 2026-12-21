@@ -57,8 +57,34 @@ fn option_errors_keep_the_argument_and_usage() {
 fn a_missing_host_file_has_a_read_error_then_a_host_error() {
     assert_eq!(
         run(&["--host", "missing é\nhost"], 0),
-        "missing é\\nhost/commands.fipe: error[REP016] repl.file-read: cannot read file as UTF-8 text\n\
+        "missing é\\nhost/commands.fipe: error[REP016] repl.file-read: cannot read file\n\
          missing é\\nhost/commands.fipe: error[REP015] repl.host-file: host file not found or unreadable\n\
          fipe> \n"
     );
+}
+
+#[test]
+fn a_file_that_is_absent_or_not_text_has_one_true_read_detail() {
+    use std::io::Write;
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("load");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("bytes.fipe"), [0xff, 0xfe]).unwrap();
+    for name in ["nothere", "bytes"] {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_fipe-repl"))
+            .current_dir(&dir)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        writeln!(child.stdin.take().unwrap(), ":load {name}").unwrap();
+        let result = child.wait_with_output().unwrap();
+        let text = String::from_utf8(result.stdout).unwrap();
+        assert!(
+            text.contains(&format!(
+                "{name}.fipe: error[REP016] repl.file-read: cannot read file\n"
+            )),
+            "{text}"
+        );
+        assert!(!text.contains("UTF-8"), "{text}");
+    }
 }

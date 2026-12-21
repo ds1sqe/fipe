@@ -291,7 +291,7 @@ impl<H> Repl<H> {
             if !self.entry.is_empty()
                 && self.continuation.quote.is_none()
                 && self.continuation.depth <= 0
-                && self.input[..end].trim_ascii_start().starts_with(b":")
+                && command_entry(&String::from_utf8_lossy(&self.input[..end]))
             {
                 // A command submits the entry before it and stands alone.
                 self.submit(out);

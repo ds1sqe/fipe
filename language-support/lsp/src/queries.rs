@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use fipe_base::error::cli;
+use fipe_base::error::{self, cli};
 use lsp_types::{
     CodeActionParams, Diagnostic, DiagnosticSeverity, Hover, HoverContents,
     InlayHintParams, Location, MarkupContent, MarkupKind,
@@ -365,7 +365,7 @@ impl Server {
             position::offset(text, params.range.start, self.encoding),
             position::offset(text, params.range.end, self.encoding),
         );
-        let diagnostics: Vec<((usize, usize), String)> = params
+        let diagnostics: Vec<_> = params
             .context
             .diagnostics
             .iter()
@@ -383,7 +383,7 @@ impl Server {
                             self.encoding,
                         ),
                     ),
-                    diagnostic.message.clone(),
+                    sent_entry(diagnostic),
                 )
             })
             .collect();
@@ -666,4 +666,19 @@ impl Server {
             "newText": formatted,
         }]))
     }
+}
+
+/// The catalogue entry a client sent back with a diagnostic: the id of
+/// its `data`, else its `code`. None for a diagnostic without either.
+fn sent_entry(diagnostic: &Diagnostic) -> Option<&'static error::Entry> {
+    let id = diagnostic
+        .data
+        .as_ref()
+        .and_then(|data| data["id"].as_str());
+    let code = match &diagnostic.code {
+        Some(lsp_types::NumberOrString::String(code)) => Some(code.as_str()),
+        Some(lsp_types::NumberOrString::Number(_)) | None => None,
+    };
+    id.and_then(error::find)
+        .or_else(|| code.and_then(error::find))
 }

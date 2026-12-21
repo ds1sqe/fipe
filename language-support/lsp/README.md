@@ -220,7 +220,7 @@ editor interface support.
 | document symbols | the top-level bindings (functions by their scheme), signature-only declarations and types with their fields and constructors, hierarchical |
 | workspace symbols | the same symbols of every open document and the file modules beside them, matched by the query's characters in order, ignoring case |
 | inlay hints | an unannotated binding's scheme after its name (`: Integer`); `initializationOptions.inlayHints = false` turns them off |
-| code actions | on "unknown name", `Import \`m.name\`` for each host module or sibling file exporting it, inserted after the last `use`; on an unannotated binding, `Annotate \`name: scheme\``, offered only when the document checks with it; `fipe-semantic`'s suggestions as quick fixes: double the parentheses where both call readings bind, and `\|\|` or `\|:` where an outcome enters a text place |
+| code actions | on an unknown name (RES003, RES004), `Import \`m.name\`` for each host module or sibling file exporting it, inserted after the last `use`; on an unannotated binding, `Annotate \`name: scheme\``, offered only when the document checks with it; `fipe-semantic`'s suggestions as quick fixes: double the parentheses where both call readings bind, and `\|\|` or `\|:` where an outcome enters a text place (TYP008); a request names its diagnostics by `data.id` or `code`, and one with neither gets no such fix |
 
 Positions are UTF-8 when the client offers it, UTF-16 otherwise.
 

@@ -305,7 +305,7 @@ fn act<H>(
                 let text = platform::read_file(&path);
                 if text.is_none() {
                     let message = format!(
-                        "{}: {}: cannot read file as UTF-8 text\n",
+                        "{}: {}: cannot read file\n",
                         visible(&path),
                         rep::FILE_READ.label()
                     );
