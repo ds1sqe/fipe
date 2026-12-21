@@ -121,7 +121,9 @@ impl Collector<'_, '_> {
             )
         };
         let reached = match (&local, site) {
-            (Local::Value(_), Some(site)) if inferred => {
+            (Local::Value(_) | Local::Method { .. }, Some(site))
+                if inferred =>
+            {
                 self.reach.reached(Subject::Inferred {
                     origin: &origin,
                     site,

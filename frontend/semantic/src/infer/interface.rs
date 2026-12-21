@@ -38,10 +38,10 @@ impl Prepared {
     /// it too and an unchanged source keeps its own. The output is charged
     /// against `limits` before it grows, so
     /// [`InterfaceArtifact::parse`] accepts it with the same `limits`,
-    /// and two writes of one input are byte-equal. A value with no written
-    /// type is recorded with its whole binding as its declaration and with
-    /// the members its body calls among its dependencies, because its body
-    /// is what fixes its type. `interface` bounds the
+    /// and two writes of one input are byte-equal. A binding or impl
+    /// member with no written type is recorded with its whole text as its
+    /// declaration and with the members its body calls among its
+    /// dependencies, because its body is what fixes its type. `interface` bounds the
     /// work of checking the declarations and walking each contract.
     ///
     /// # Errors

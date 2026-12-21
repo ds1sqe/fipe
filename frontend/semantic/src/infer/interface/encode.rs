@@ -29,6 +29,13 @@ impl Sink {
         self.out.extend_from_slice(bytes);
         Ok(())
     }
+    /// A sink for one record, which may not grow past what is left here.
+    const fn record(&self) -> Self {
+        Self {
+            out: Vec::new(),
+            limit: self.limit.saturating_sub(self.out.len()),
+        }
+    }
     fn u32(&mut self, value: usize) -> Result<(), WriteError> {
         let value = u32::try_from(value).map_err(|_| WriteError::Limit)?;
         self.put(&value.to_le_bytes())
@@ -116,10 +123,7 @@ pub(super) fn encode(
     sink.put(&model.revision.to_le_bytes())?;
     sink.u32(model.sources.len())?;
     for source in &model.sources {
-        let mut record = Sink {
-            out: Vec::new(),
-            limit: sink.limit - sink.out.len(),
-        };
+        let mut record = sink.record();
         record.put(&[source.origin])?;
         record.text(&source.name)?;
         record.put(&source.revision.to_le_bytes())?;
@@ -129,10 +133,7 @@ pub(super) fn encode(
     }
     sink.u32(model.members.len())?;
     for member in &model.members {
-        let mut record = Sink {
-            out: Vec::new(),
-            limit: sink.limit - sink.out.len(),
-        };
+        let mut record = sink.record();
         record.put(&member.source.to_le_bytes())?;
         record.put(&[member.kind])?;
         record.text(&member.name)?;
@@ -147,10 +148,7 @@ pub(super) fn encode(
     }
     sink.u32(model.exports.len())?;
     for export in &model.exports {
-        let mut record = Sink {
-            out: Vec::new(),
-            limit: sink.limit - sink.out.len(),
-        };
+        let mut record = sink.record();
         record.text(&export.path)?;
         record.put(&export.member.to_le_bytes())?;
         frame(&mut sink, &record.out)?;

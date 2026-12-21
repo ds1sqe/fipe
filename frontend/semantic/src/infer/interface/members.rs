@@ -373,7 +373,13 @@ fn declared_method(
     };
     let signature =
         annotation.map_or(member.span, |ty| module.types[ty.0].span);
-    let written = text.get(span.start..signature.end)?;
+    // Without a written type the whole member stays, as for a binding.
+    let declared_end = if annotation.is_some() {
+        signature.end
+    } else {
+        span.end
+    };
+    let written = text.get(span.start..declared_end)?;
     let prefix = format!("impl {target_text}{claim_text} {{ ");
     let start = prefix.len() + signature.start.checked_sub(span.start)?;
     let end = start + signature.end - signature.start;
@@ -385,7 +391,7 @@ fn declared_method(
         site: Some(member.span),
         docs: docs(text, doc.as_ref()),
         declaration: format!("{prefix}{written} }}"),
-        inferred: false,
+        inferred: annotation.is_none(),
         signature: start..end,
     })
 }

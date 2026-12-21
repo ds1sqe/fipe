@@ -17,6 +17,9 @@ use fipe::{
 use fipe_base::codec::sha256;
 use std::{mem::size_of_val, rc::Rc};
 
+#[path = "artifact_producer/inferred.rs"]
+mod inferred;
+
 /// Lowers one ceiling of a reader's limits by one.
 type Less = fn(&mut ArtifactLimits);
 
@@ -798,69 +801,6 @@ fn a_type_wins_over_a_value_of_one_name() {
     let at = view.exports()[0].member as usize;
     assert_eq!(view.members()[at].kind, MemberKind::Type);
     assert_eq!(view.members()[at].name, "proof.ops.Rd");
-}
-
-// Values with no written type
-
-const INFERRED_A: &str = "pub fn_a: Integer -> Integer = x => x\n";
-const INFERRED_B: &str = "use a\npub inferred = a.fn_a 3\n";
-
-fn inferred(b: &str) -> Prepared {
-    library(
-        &Declarations::new(),
-        &[("a", INFERRED_A, &[]), ("b", b, &["a"])],
-    )
-}
-
-#[test]
-fn a_value_with_no_written_type_keeps_its_body_and_what_it_calls() {
-    let bytes = write(&inferred(INFERRED_B), &["b.inferred"], None).unwrap();
-    let view = parse_bytes(&bytes);
-    let value = member(&view, "b.inferred");
-    let text = source(&view, "b").declarations;
-    let slice =
-        |r: &std::ops::Range<u32>| &text[r.start as usize..r.end as usize];
-    assert_eq!(slice(&value.declaration), "pub inferred = a.fn_a 3");
-    assert_eq!(slice(&value.signature), "inferred");
-    let names: Vec<_> = value
-        .dependencies
-        .iter()
-        .map(|&at| view.members()[at as usize].name)
-        .collect();
-    assert!(names.contains(&"a.fn_a"), "{names:?}");
-}
-
-#[test]
-fn an_edit_of_a_body_with_no_written_type_changes_its_source_and_record() {
-    let before = write(&inferred(INFERRED_B), &["b.inferred"], None).unwrap();
-    let edited = "use a\npub inferred = a.fn_a 4\n";
-    let after = write(&inferred(edited), &["b.inferred"], None).unwrap();
-    let (old, new) = (parse_bytes(&before), parse_bytes(&after));
-    assert_ne!(source(&old, "b").digest, source(&new, "b").digest);
-    assert_ne!(
-        source(&old, "b").declarations,
-        source(&new, "b").declarations
-    );
-    let next = write(&inferred(edited), &["b.inferred"], Some(&old)).unwrap();
-    assert_eq!(source(&parse_bytes(&next), "b").revision, 2);
-    assert_eq!(source(&parse_bytes(&next), "a").revision, 1);
-}
-
-#[test]
-fn a_plain_value_with_no_written_type_is_recorded_with_its_body() {
-    let prepared = library(
-        &Declarations::new(),
-        &[("lib", "## The module.\n\n## Five.\npub plain = 5\n", &[])],
-    );
-    let bytes = write(&prepared, &["lib.plain"], None).unwrap();
-    let view = parse_bytes(&bytes);
-    let value = member(&view, "lib.plain");
-    let text = source(&view, "lib").declarations;
-    let slice =
-        |r: &std::ops::Range<u32>| &text[r.start as usize..r.end as usize];
-    assert_eq!(slice(&value.declaration), "pub plain = 5");
-    assert_eq!(slice(&value.signature), "plain");
-    assert_eq!(slice(&value.docs), "## Five.");
 }
 
 // Ceilings
