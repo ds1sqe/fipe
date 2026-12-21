@@ -185,20 +185,39 @@ pub fn prepare_bound(
 ///
 /// Give it to [`prepare_paired`]. `package` and `revision` are the package
 /// name and revision the caller expects the file to carry; `limits` bounds
-/// reading the bytes and `interface` bounds the work of writing the
-/// interface again from the sources.
+/// reading the bytes and writing the interface again, and `interface`
+/// bounds the work of checking the declarations when it is written again.
+/// The example of [`prepare_paired`] shows a whole load.
 ///
 /// ```
 /// use fipe_base::{artifact::ArtifactLimits, meter::declarations::Limits};
-/// use fipe_library::library::Pair;
+/// use fipe_library::library::{self, path, Error, Limits as Bounds, Pair};
+/// use fipe_semantic::decl::Declarations;
+///
+/// let declarations = Declarations::new();
+/// let bounds = Bounds { modules: 2, source_bytes: 16_384 };
+/// let (limits, interface) = (ArtifactLimits::default(), Limits::default());
+/// let bytes = library::prepare_bound(
+///     path::SOURCES, &["std"], &declarations, bounds, &[],
+/// )
+/// .unwrap()
+/// .write_interface("paths", &["std.path.parse"], None, limits, interface)
+/// .unwrap();
+/// // A ceiling of one byte less than the file reads none of it.
+/// let tight = ArtifactLimits { bytes: bytes.len() - 1, ..limits };
 /// let pair = Pair {
-///     artifact: b"not a file",
-///     package: "pkg",
+///     artifact: &bytes,
+///     package: "paths",
 ///     revision: 1,
-///     limits: ArtifactLimits::default(),
-///     interface: Limits::default(),
+///     limits: tight,
+///     interface,
 /// };
-/// assert_eq!((pair.package, pair.revision), ("pkg", 1));
+/// let error = library::prepare_paired(
+///     path::SOURCES, &["std"], &declarations, bounds, &[], pair,
+/// )
+/// .unwrap_err();
+/// assert!(matches!(error, Error::Artifact(_)));
+/// assert_eq!(error.entry().unwrap().id, "ART011");
 /// ```
 #[derive(Clone, Copy, Debug)]
 pub struct Pair<'a> {
@@ -215,6 +234,24 @@ pub struct Pair<'a> {
 /// The bytes are read after preparation succeeds, within `pair.limits`; the
 /// pairing follows [`Prepared::pair_interface`], within `pair.interface`.
 /// No caller holds a `Prepared` of a library whose file was refused.
+///
+/// `roots` must select exactly the closure the file was written for. A
+/// selection with a module more than the file records is refused as
+/// `PairError::Source` (the file has no source for it); a selection with a
+/// module fewer is refused as `PairError::Source` or, when an export of the
+/// missing module comes first, as `PairError::Export`. A source that is
+/// given and not selected is ignored.
+///
+/// A limit met while the interface is written again (`pair.limits` or
+/// `pair.interface`) comes back as `Error::Pair(PairError::Write(cause))`
+/// with the entry of that cause (`ART017` for the size of the output,
+/// `ADM032` for the work of checking declarations), not as a difference.
+///
+/// The file records no host declarations, so a pair does not prove which
+/// declarations it was written under. It proves the package name and
+/// revision, the exact text of every selected source, and that the
+/// recorded members and exports are what these sources and the given
+/// `declarations` and `bindings` write.
 ///
 /// # Errors
 /// The refusals of [`prepare_bound`] first, with the file unread. Then

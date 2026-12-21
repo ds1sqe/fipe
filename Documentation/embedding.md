@@ -524,11 +524,11 @@ confinement or permission.
 
 Registration checks the same parsed source bytes; it reads no `.fipei` (use
 `library::prepare_paired` to load one with the sources) and makes no authority
-claim. Selected source
-bytes, package contents and final linked-image contents are separate properties:
-the package contains all shipped assets even when a consumer selects path only.
-Hosted release-image measurements and bare-target compilation do not establish
-an allocator ceiling, hardware execution or production throughput.
+claim. Selected source bytes, package contents and final linked-image contents
+are separate properties: the package contains all shipped assets even when a
+consumer selects path only. Hosted release-image measurements and bare-target
+compilation do not establish an allocator ceiling, hardware execution or
+production throughput.
 
 ### Portable CSV, YAML and combined codec profiles
 
