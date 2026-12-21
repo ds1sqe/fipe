@@ -98,7 +98,8 @@ usage: fipe run FILE [--budget N] [--allow-write DIR]... [-- ARG...]
 [--force] [--host-profile standard|none] -o FILE
        fipe interface --check FILE --package NAME --revision N \
 [--host-profile standard|none]
-           (the profile defaults to standard; legacy has no library)
+           (this command defaults to standard, unlike run, check and doc,
+           which default to legacy: legacy has no library to describe)
        fipe fmt --generate-config
        fipe fmt [--check] [--declarations] [LAYOUT...] FILE...
        fipe repl [--strict] [--budget N] [--compile-budget N] \

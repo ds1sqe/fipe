@@ -18,7 +18,7 @@ use fipe_semantic::decl::visible;
 use std::{
     ffi::{OsStr, OsString},
     fmt::Display,
-    fs,
+    fs, io,
     io::{Read, Write},
     path::Path,
 };
@@ -61,10 +61,9 @@ const DEFAULT: SourceProfile = SourceProfile::Standard;
 
 pub fn run(arguments: &[OsString]) -> Ran {
     let command = parse(arguments)?;
-    let prepared = command
-        .profile
-        .prepared()
-        .expect("a profile other than legacy holds a library");
+    let Some(prepared) = command.profile.prepared() else {
+        return Err(legacy());
+    };
     match command.mode {
         Mode::Write {
             exports,
@@ -109,20 +108,22 @@ fn parse(arguments: &[OsString]) -> Result<Command<'_>, (u8, String)> {
         match option {
             "--check" => {
                 once(raw.check.is_some())?;
-                raw.check = Some(value()?);
+                raw.check = Some(filled(value()?, option, None)?);
             }
             "--package" => {
                 once(raw.package.is_some())?;
-                raw.package = Some(value()?);
+                let entry = Some(&cli::INTERFACE_PACKAGE);
+                raw.package = Some(filled(value()?, option, entry)?);
             }
             "--export" => raw.exports.push(value()?),
             "--previous" => {
                 once(raw.previous.is_some())?;
-                raw.previous = Some(value()?);
+                raw.previous = Some(filled(value()?, option, None)?);
             }
             "-o" => {
                 once(raw.output.is_some())?;
-                raw.output = Some(value()?);
+                let entry = Some(&cli::INTERFACE_OUTPUT);
+                raw.output = Some(filled(value()?, option, entry)?);
             }
             "--revision" => {
                 once(raw.revision.is_some())?;
@@ -142,6 +143,23 @@ fn parse(arguments: &[OsString]) -> Result<Command<'_>, (u8, String)> {
     command(&raw)
 }
 
+/// An option value that is not empty. An empty one is the missing-value
+/// entry, or `entry` when the option has its own.
+fn filled<'a>(
+    value: &'a OsStr,
+    option: &str,
+    entry: Option<&Entry>,
+) -> Result<&'a OsStr, (u8, String)> {
+    if !value.is_empty() {
+        return Ok(value);
+    }
+    let detail = format!("{option} takes a value, and the one given is empty");
+    Err(usage(with_usage(
+        entry.unwrap_or(&cli::MISSING_VALUE),
+        detail,
+    )))
+}
+
 /// A message from the shared argument helpers, with the usage.
 fn plain(message: &str) -> (u8, String) {
     usage(format!("{message}\n{USAGE}"))
@@ -152,6 +170,10 @@ fn refused(entry: &Entry, what: &str, arg: &OsStr) -> (u8, String) {
         entry,
         format_args!("{what} {}", display_path(Path::new(arg))),
     ))
+}
+
+fn legacy() -> (u8, String) {
+    missing(&cli::INTERFACE_LEGACY, "the legacy profile has no library")
 }
 
 fn missing(entry: &Entry, what: &str) -> (u8, String) {
@@ -186,9 +208,11 @@ fn command<'a>(raw: &Raw<'a>) -> Result<Command<'a>, (u8, String)> {
                 "--check takes no -o, --export, --previous or --force",
             ));
         }
+        // Decimal digits only: `str::parse` also takes a leading `+`.
         let revision = raw
             .revision
             .and_then(OsStr::to_str)
+            .filter(|text| text.bytes().all(|byte| byte.is_ascii_digit()))
             .and_then(|revision| revision.parse().ok());
         let Some(revision) = revision else {
             return Err(missing(
@@ -225,10 +249,7 @@ fn command<'a>(raw: &Raw<'a>) -> Result<Command<'a>, (u8, String)> {
         (package, mode)
     };
     if matches!(profile, SourceProfile::Legacy) {
-        return Err(missing(
-            &cli::INTERFACE_LEGACY,
-            "the legacy profile has no library",
-        ));
+        return Err(legacy());
     }
     Ok(Command {
         package,
@@ -272,21 +293,25 @@ fn write(
     output: &Path,
 ) -> Ran {
     // An existing output is replaced only when `--previous` names it.
-    let exists = fs::symlink_metadata(output).is_ok();
     let same = previous.is_some_and(|previous| {
         matches!(
             (fs::canonicalize(previous), fs::canonicalize(output)),
             (Ok(a), Ok(b)) if a == b
         )
     });
-    if exists && !force && !same {
-        return Err(usage(format!(
-            "fipe interface: {}: {}: the file exists; give --previous {} or \
-             --force to replace it",
-            display_path(output),
-            cli::INTERFACE_EXISTS.label(),
-            display_path(output)
-        )));
+    let replacing = force || same;
+    if let Ok(found) = fs::symlink_metadata(output) {
+        // No option replaces a directory; rename would refuse it too.
+        if found.is_dir() {
+            return Err(io_failure(
+                &cli::INTERFACE_WRITE,
+                output,
+                &"the path is a directory",
+            ));
+        }
+        if !replacing {
+            return Err(exists(output));
+        }
     }
     let limits = ArtifactLimits::default();
     let earlier = previous.map(|path| read(path, limits)).transpose()?;
@@ -310,13 +335,28 @@ fn write(
         Ok(bytes) => bytes,
         Err(error) => return Ok(refusal(output, error.diagnostic())),
     };
-    replace(output, &bytes)?;
+    replace(output, &bytes, replacing)?;
     Ok(0)
 }
 
-/// Write `bytes` to a temporary file beside `output`, then rename it, so
-/// that the output is whole or untouched and no temporary file stays.
-fn replace(output: &Path, bytes: &[u8]) -> Result<(), (u8, String)> {
+fn exists(output: &Path) -> (u8, String) {
+    usage(format!(
+        "fipe interface: {}: {}: the file exists; give --previous {} or \
+         --force to replace it",
+        display_path(output),
+        cli::INTERFACE_EXISTS.label(),
+        display_path(output)
+    ))
+}
+
+/// Write `bytes` to a temporary file beside `output`, then put it in
+/// place with [`place`], so that the output is whole or untouched and no
+/// temporary file stays.
+fn replace(
+    output: &Path,
+    bytes: &[u8],
+    replacing: bool,
+) -> Result<(), (u8, String)> {
     let fail =
         |error: &dyn Display| io_failure(&cli::INTERFACE_WRITE, output, error);
     let parent = output
@@ -330,16 +370,42 @@ fn replace(output: &Path, bytes: &[u8]) -> Result<(), (u8, String)> {
                 fail(&"all temporary names in the directory are in use")
             }
         })?;
-    let result = file
-        .write_all(bytes)
-        .and_then(|()| file.sync_all())
-        .and_then(|()| {
-            drop(file);
-            fs::rename(&temporary, output)
-        });
-    result.map_err(|error| {
-        let _ = fs::remove_file(&temporary);
-        fail(&error)
+    let written = file.write_all(bytes).and_then(|()| file.sync_all());
+    drop(file);
+    match written {
+        Ok(()) => place(&temporary, output, replacing),
+        Err(error) => {
+            let _ = fs::remove_file(&temporary);
+            Err(fail(&error))
+        }
+    }
+}
+
+/// Put the finished `temporary` file at `output` and leave no temporary
+/// file, whatever happens. When `replacing`, the rename replaces an
+/// existing output. Otherwise the output is linked to the file, which
+/// fails if the output exists: another writer's file made after the early
+/// check stays whole, and this one gets the exists entry. A file system
+/// that refuses links gives the write entry; there is no fallback to a
+/// rename.
+fn place(
+    temporary: &Path,
+    output: &Path,
+    replacing: bool,
+) -> Result<(), (u8, String)> {
+    let placed = if replacing {
+        fs::rename(temporary, output)
+    } else {
+        fs::hard_link(temporary, output)
+    };
+    // After a rename the temporary name is gone and this fails harmlessly.
+    let _ = fs::remove_file(temporary);
+    placed.map_err(|error| {
+        if !replacing && error.kind() == io::ErrorKind::AlreadyExists {
+            exists(output)
+        } else {
+            io_failure(&cli::INTERFACE_WRITE, output, &error)
+        }
     })
 }
 
@@ -393,3 +459,7 @@ fn check(
         Err(error) => Ok(refusal(file, error.diagnostic(&sources, &[]))),
     }
 }
+
+#[cfg(test)]
+#[path = "interface_tests.rs"]
+mod tests;

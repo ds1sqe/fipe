@@ -428,9 +428,11 @@ directory and the test result stands.
 holds, and checks such a file against that library. It covers the libraries
 of the `standard` and `none` profiles, not the files of a program: a
 program's own modules are not a package and have no `.fipei` yet. The
-profile is `standard` unless `--host-profile none` says otherwise, because
-`standard` is the profile whose `std` holds every module (`std.path`,
-`std.codec`, `std.env`, `std.time`); `legacy` has no library and is refused.
+profile is `standard` unless `--host-profile none` says otherwise. This is
+unlike `fipe run`, `check` and `doc`, which default to `legacy`: `legacy` has
+no library, so a default of `legacy` would only ever be refused, and `standard`
+is the profile whose `std` holds every module (`std.path`, `std.codec`,
+`std.env`, `std.time`). `legacy` is refused.
 
 ```sh
 fipe interface --package std --export std.path.join --export std.path.parse -o std.fipei
@@ -446,7 +448,14 @@ the output is whole or untouched and no temporary file stays. An existing
 `-o FILE` is replaced only when `--previous` names that same file, which makes
 the new file its next revision (the same exports give the same bytes), or
 when `--force` is given. `--previous FILE` may also name another file to
-continue from, with `-o` naming a new one.
+continue from, with `-o` naming a new one. When neither allows a replacement,
+the finished temporary file is linked to the output, which fails if the
+output exists, so two writers of one new path cannot replace each other: one
+succeeds and the other gets `CLI166`. A directory at the output path is never
+replaced (`CLI168`). An output that is a symbolic link is replaced by a
+regular file and the link's target keeps its bytes; the new file has the
+default mode of a new file (0666 less the umask, usually 644), not the old
+file's mode.
 
 The check reads FILE and asks `fipe_library::prepare_paired` whether it
 belongs to the profile's library at that package and revision. It prints

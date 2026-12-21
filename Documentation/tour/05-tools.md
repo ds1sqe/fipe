@@ -26,8 +26,9 @@ to fix the mismatch. Run `fipe help error` to list the diagnostic families.
 
 `fipe interface` writes a `.fipei` file, the public interface of a library
 paired with its sources, and checks one. It covers the libraries a profile
-holds (`--host-profile standard`, the default, or `none`), not a program's own
-files. A write and a check:
+holds (`--host-profile standard`, or `none`), not a program's own files.
+Unlike `run`, `check` and `doc`, this command defaults to `standard`, because
+`legacy` has no library to describe. A write and a check:
 
 ```sh
 fipe interface --package std --export std.path.join --export std.path.parse -o std.fipei

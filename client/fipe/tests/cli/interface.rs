@@ -219,18 +219,6 @@ fn a_refusal_of_the_producer_prints_its_entry_and_leaves_nothing() {
     let line = "out.fipei: error[ART015] artifact.lineage: earlier interface belongs to another package";
     refused(&dir, &args.concat(), line, 1);
     assert_eq!(names(&dir), before);
-    let empty = [
-        "--package",
-        "",
-        "--export",
-        "std.path.join",
-        "-o",
-        "out.fipei",
-    ];
-    let line =
-        "out.fipei: error[ART012] artifact.package: invalid interface package";
-    refused(&dir, &empty, line, 1);
-    assert_eq!(names(&dir), before);
 }
 
 #[test]
@@ -407,8 +395,171 @@ fn the_usage_lists_the_command_and_the_default_profile() {
     for line in [
         "       fipe interface --package NAME --export PATH... [--previous FILE] [--force] [--host-profile standard|none] -o FILE",
         "       fipe interface --check FILE --package NAME --revision N [--host-profile standard|none]",
-        "           (the profile defaults to standard; legacy has no library)",
+        "           (this command defaults to standard, unlike run, check and doc,",
+        "           which default to legacy: legacy has no library to describe)",
     ] {
         assert!(usage.lines().any(|shown| shown == line), "{line}");
     }
+}
+
+#[test]
+fn an_empty_value_is_never_printed_as_an_empty_path() {
+    let dir = scratch("interface-empty-values");
+    let join = ["--export", "std.path.join"];
+    let cases: [(Vec<&str>, &str); 4] = [
+        (
+            [&["--package", "std", "-o", ""][..], &join].concat(),
+            "error[CLI158] cli.interface-output: -o takes a value, and the one given is empty",
+        ),
+        (
+            [&["--package", "", "-o", "x.fipei"][..], &join].concat(),
+            "error[CLI159] cli.interface-package: --package takes a value, and the one given is empty",
+        ),
+        (
+            vec!["--check", "", "--package", "std", "--revision", "1"],
+            "error[CLI005] cli.missing-value: --check takes a value, and the one given is empty",
+        ),
+        (
+            [&["--package", "std", "-o", "x.fipei", "--previous", ""][..], &join].concat(),
+            "error[CLI005] cli.missing-value: --previous takes a value, and the one given is empty",
+        ),
+    ];
+    for (args, line) in cases {
+        refused(&dir, &args, line, 2);
+    }
+}
+
+#[test]
+fn a_revision_takes_decimal_digits_only() {
+    let dir = scratch("interface-revision-digits");
+    write_standard(&dir, "std.fipei");
+    for revision in ["+1", "-1", "1 ", "0x1", ""] {
+        let args = ["--check", "std.fipei", "--package", "std"];
+        refused(
+            &dir,
+            &[&args[..], &["--revision", revision]].concat(),
+            "error[CLI162] cli.interface-revision: --check needs --revision N, a whole number",
+            2,
+        );
+    }
+    let args = [
+        "--check",
+        "std.fipei",
+        "--package",
+        "std",
+        "--revision",
+        "01",
+    ];
+    assert_eq!(interface(&dir, &args), (String::new(), String::new(), 0));
+}
+
+#[test]
+fn a_directory_output_is_the_write_entry_with_or_without_force() {
+    let dir = scratch("interface-directory-output");
+    fs::create_dir(dir.join("sub")).unwrap();
+    let line = "fipe interface: sub: error[CLI168] cli.interface-write: the path is a directory";
+    let mut args = vec!["--package", "std", "-o", "sub"];
+    args.extend(EXPORTS);
+    refused(&dir, &args, line, 2);
+    args.push("--force");
+    refused(&dir, &args, line, 2);
+    assert_eq!(names(&dir), ["sub"]);
+}
+
+#[test]
+fn the_output_is_replaced_by_a_new_file_not_written_in_place() {
+    let dir = scratch("interface-not-in-place");
+    write_standard(&dir, "out.fipei");
+    let old = fs::read(dir.join("out.fipei")).unwrap();
+    fs::hard_link(dir.join("out.fipei"), dir.join("other.fipei")).unwrap();
+    // One more export gives other bytes; --force replaces the output.
+    let mut args = vec!["--package", "std", "-o", "out.fipei", "--force"];
+    args.extend(EXPORTS);
+    args.extend(["--export", "std.path.normalize"]);
+    assert_eq!(interface(&dir, &args), (String::new(), String::new(), 0));
+    assert_ne!(fs::read(dir.join("out.fipei")).unwrap(), old);
+    // The second name still holds the old file.
+    assert_eq!(fs::read(dir.join("other.fipei")).unwrap(), old);
+    assert_eq!(names(&dir), ["other.fipei", "out.fipei"]);
+}
+
+#[test]
+fn previous_names_the_output_by_file_not_by_spelling() {
+    let dir = scratch("interface-previous-spelling");
+    write_standard(&dir, "out.fipei");
+    fs::create_dir(dir.join("sub")).unwrap();
+    let mut spellings = vec!["./out.fipei", "sub/../out.fipei"];
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("out.fipei", dir.join("link.fipei"))
+            .unwrap();
+        spellings.push("link.fipei");
+    }
+    for spelling in spellings {
+        let mut args = vec!["--package", "std", "-o", "out.fipei"];
+        args.extend(["--previous", spelling]);
+        args.extend(EXPORTS);
+        assert_eq!(
+            interface(&dir, &args),
+            (String::new(), String::new(), 0),
+            "{spelling}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symbolic_link_output_is_replaced_by_a_regular_file() {
+    let dir = scratch("interface-link-output");
+    write_standard(&dir, "out.fipei");
+    let old = fs::read(dir.join("out.fipei")).unwrap();
+    std::os::unix::fs::symlink("out.fipei", dir.join("link.fipei")).unwrap();
+    let mut args = vec!["--package", "std", "-o", "link.fipei", "--force"];
+    args.extend(EXPORTS);
+    args.extend(["--export", "std.path.normalize"]);
+    assert_eq!(interface(&dir, &args), (String::new(), String::new(), 0));
+    assert!(!fs::symlink_metadata(dir.join("link.fipei"))
+        .unwrap()
+        .file_type()
+        .is_symlink());
+    assert_eq!(fs::read(dir.join("out.fipei")).unwrap(), old);
+}
+
+#[test]
+fn several_writers_of_one_new_path_leave_one_whole_file() {
+    let dir = scratch("interface-concurrent");
+    let mut children = Vec::new();
+    for _ in 0..8 {
+        let mut args = vec!["interface", "--package", "std", "-o"];
+        args.push("shared.fipei");
+        args.extend(EXPORTS);
+        children.push(
+            Command::new(env!("CARGO_BIN_EXE_fipe"))
+                .args(args)
+                .current_dir(&dir)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap(),
+        );
+    }
+    let results: Vec<_> = children
+        .into_iter()
+        .map(|child| shown(&child.wait_with_output().unwrap()))
+        .collect();
+    let wrote = results.iter().filter(|r| r.2 == 0).count();
+    assert_eq!(wrote, 1, "{results:?}");
+    for (out, err, code) in results.iter().filter(|r| r.2 != 0) {
+        assert_eq!(*code, 2, "{err}");
+        assert!(out.is_empty());
+        assert!(
+            err.starts_with(
+                "fipe interface: shared.fipei: error[CLI166] cli.interface-exists"
+            ),
+            "{err}"
+        );
+    }
+    let bytes = fs::read(dir.join("shared.fipei")).unwrap();
+    InterfaceArtifact::parse(&bytes, ArtifactLimits::default()).unwrap();
+    assert_eq!(names(&dir), ["shared.fipei"]);
 }

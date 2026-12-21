@@ -49,7 +49,9 @@ server::with_server! {
         "The --host-profile and --no-args options can each appear at most \
          once. The doc command also takes -o only once, even if both \
          occurrences name the same directory. The fmt command takes \
-         --check and --declarations at most once each.",
+         --check and --declarations at most once each. The interface \
+         command takes each of --check, --package, --previous, -o, \
+         --revision, --force and --host-profile at most once.",
         "Keep one copy of the reported option with its intended value if it \
          takes one. Check options added by a calling script too.";
 
@@ -58,7 +60,9 @@ server::with_server! {
         "The --host-profile option selects the sources available when \
          checking the program. Its value must match a name exactly.",
         "Choose legacy for the default host declarations, standard for the \
-         portable library or none for its pure subset.";
+         portable library or none for its pure subset. The interface \
+         command describes a library, so it takes standard or none and \
+         refuses legacy with its own entry.";
 
     MISSING_SOURCE: "CLI009", "cli.missing-source", Usage,
         "The command needs a source file.",

@@ -397,8 +397,9 @@ macro_rules! with_server {
             INTERFACE_REVISION: "CLI162", "cli.interface-revision", Usage,
                 "The check needs a revision given as a whole number.",
                 "The check compares the file with one revision of the \
-                 package. --revision takes a decimal number from 0 through \
-                 18446744073709551615, and the check needs it.",
+                 package. --revision takes decimal digits only, from 0 \
+                 through 18446744073709551615, with no sign, and the check \
+                 needs it.",
                 "Give --revision followed by the number the file should \
                  hold, for example --revision 1.";
 
@@ -426,13 +427,16 @@ macro_rules! with_server {
 
             INTERFACE_EXISTS: "CLI166", "cli.interface-exists", Usage,
                 "The output file exists and was not named to be replaced.",
-                "The command replaces an existing file only when --previous \
-                 names that same file, so that the new revision follows \
-                 it, or when --force is given. It leaves the file as it \
-                 was.",
+                "The command replaces an existing file or link only when \
+                 --previous names that same file, so that the new revision \
+                 follows it, or when --force is given. It leaves the file \
+                 as it was. A second command that writes the same new path \
+                 at the same time gets this entry too.",
                 "Write to a new path, give --previous with the existing \
                  file to write its next revision, or give --force to \
-                 replace it.";
+                 replace it. A directory at the output path is never \
+                 replaced: it raises the write entry, so choose another \
+                 path.";
 
             INTERFACE_READ: "CLI167", "cli.interface-read", Io,
                 "The interface command could not read a file.",
@@ -446,9 +450,12 @@ macro_rules! with_server {
             INTERFACE_WRITE: "CLI168", "cli.interface-write", Io,
                 "The interface command could not write the output file.",
                 "The command writes the bytes to a new temporary file in \
-                 the directory of the output and renames it to the output. \
-                 A failure leaves the output as it was and removes the \
-                 temporary file.",
+                 the directory of the output and renames it to the output; \
+                 when the output is new it links the temporary file to the \
+                 output instead, so that a file made meanwhile is not \
+                 replaced. A failure leaves the output as it was and \
+                 removes the temporary file. A directory at the output \
+                 path, or a file system that refuses links, also stops it.",
                 "Check that the directory exists and takes new files, and \
                  read the system message.";
         }
