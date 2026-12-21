@@ -53,8 +53,23 @@ fipe repl
 ```
 
 `check` reports diagnostics without running the script. `run` prints `12`.
-For an explanation and a suggested fix, pass a diagnostic ID to
-`fipe help error`, for example `fipe help error TYP004`.
+
+Every error the tools print has a catalogue ID and a dotted code. For a
+file `type.fipe` that holds `x: Integer = True`, `fipe check type.fipe`
+prints this line to standard error and exits 1:
+
+```text
+type.fipe:1:14: error[TYP004] type.mismatch: expected Integer, found Bool
+```
+
+The line reads `path:line:column: error[ID] code: detail`. Pass the ID or
+the code to `fipe help error` for the kind, why and fix, for example
+`fipe help error TYP004` or `fipe help error type.mismatch`. Without a key
+it lists the 17 families. The language server sends the same code and puts
+the ID in `data.id` of each diagnostic
+([editor servers](language-support/lsp/README.md)). The
+[CLI reference](client/fipe/README.md#explain-a-diagnostic) has the details.
+
 In the REPL, submit an entry with a blank line; `:help` lists commands and
 `:help map` shows a function's documentation and type.
 
