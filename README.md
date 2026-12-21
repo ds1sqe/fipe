@@ -54,9 +54,11 @@ fipe repl
 
 `check` reports diagnostics without running the script. `run` prints `12`.
 
-Every error the tools print has a catalogue ID and a dotted code. For a
-file `type.fipe` that holds `x: Integer = True`, `fipe check type.fipe`
-prints this line to standard error and exits 1:
+Every error the tools print has a catalogue ID and a dotted code, except
+a script's own `Err` value: `fipe run` prints its text without an ID and
+exits 1, so `Err "boom"` prints `boom`. For a file `type.fipe` that
+holds `x: Integer = True`, `fipe check type.fipe` prints this line to
+standard error and exits 1:
 
 ```text
 type.fipe:1:14: error[TYP004] type.mismatch: expected Integer, found Bool

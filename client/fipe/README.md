@@ -149,9 +149,10 @@ fipe -h
 `--version` prints `fipe <package-version>` and exits successfully.
 Version accepts no extra operands. Invalid usage exits 2.
 `help`, `--help` and `-h` print usage and exit 0. They ignore trailing
-arguments except for the `help error` forms below. These commands take no
-protocol input and run before a session starts. Nested command options do
-not become global discovery options.
+arguments except for the `help error` forms below, and `help error` takes
+one key at most: `fipe help error TYP004 extra` prints the usage text and
+exits 0. These commands take no protocol input and run before a session
+starts. Nested command options do not become global discovery options.
 
 ## Command output
 
