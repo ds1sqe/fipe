@@ -10,7 +10,7 @@ use super::{
 use crate::{
     decl::Declarations,
     infer::catalog::CheckedDeclarations,
-    meter::interface::{Error, InterfaceMeter, Limits},
+    meter::declarations::{DeclarationMeter, Error, Limits},
     resolve::{sources::SourceContext, Origin},
     token::Span,
     types::Type,
@@ -23,7 +23,7 @@ pub fn compatible(
     selected: &[usize],
     limits: Limits,
 ) -> Result<(), Error> {
-    let mut meter = InterfaceMeter::new(limits);
+    let mut meter = DeclarationMeter::new(limits);
     let mut modules = BTreeSet::new();
     for &index in selected {
         meter.work(1)?;
@@ -46,7 +46,7 @@ fn matching_projection(
     target: &CheckedDeclarations,
     required: &Projection,
     index: usize,
-    meter: &mut InterfaceMeter,
+    meter: &mut DeclarationMeter,
 ) -> Result<usize, Error> {
     let mut matched = None;
     let mut ambiguous = false;
@@ -89,7 +89,7 @@ pub fn corresponding(
     limits: Limits,
     run: Rc<crate::meter::RunMeter>,
 ) -> Result<usize, Error> {
-    let mut meter = InterfaceMeter::with_run(limits, run);
+    let mut meter = DeclarationMeter::with_run(limits, run);
     meter.work(1)?;
     let required = required
         .projections
@@ -108,7 +108,7 @@ fn project_builtin_type(
     context: SourceContext<'_>,
     checked_declarations: &CheckedDeclarations,
     label: &str,
-    meter: &mut InterfaceMeter,
+    meter: &mut DeclarationMeter,
 ) -> Result<Vec<Atom>, Error> {
     meter.work(checked_declarations.checked.len() as u64)?;
     let mut probes = Probes::default();
@@ -135,7 +135,7 @@ pub fn compatible_builtin_type(
     canonical_declarations: &Declarations,
     canonical: &CheckedDeclarations,
     label: &str,
-    meter: &mut InterfaceMeter,
+    meter: &mut DeclarationMeter,
 ) -> Result<(), Error> {
     meter.members(1)?;
     let original =
@@ -157,7 +157,7 @@ pub fn compatible_builtin_type(
 fn equivalent(
     a: &[Atom],
     b: &[Atom],
-    meter: &mut InterfaceMeter,
+    meter: &mut DeclarationMeter,
 ) -> Result<bool, Error> {
     meter.nodes(a.len().max(b.len()))?;
     if a.len() != b.len() {
@@ -189,7 +189,7 @@ fn same_elements<T: PartialEq>(
     a: &[T],
     b: &[T],
     cost: fn(&T) -> u64,
-    meter: &mut InterfaceMeter,
+    meter: &mut DeclarationMeter,
 ) -> Result<bool, Error> {
     if a.len() != b.len() {
         return Ok(false);

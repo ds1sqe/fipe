@@ -6,8 +6,8 @@ use fipe_value::value::Value;
 mod e2a {
     use super::Value;
     use fipe_admit::admit::{
-        CheckedMachine, Executable, Limits as InterfaceLimits, ProducerLimits,
-        RunLimits,
+        CheckedMachine, Executable, Limits as DeclarationLimits,
+        ProducerLimits, RunLimits,
     };
     use fipe_check::check;
     use fipe_embed::embed::{Outcome, Reply, Request};
@@ -72,7 +72,7 @@ mod e2a {
             vec![],
             &prepared(),
             check::Options::default(),
-            InterfaceLimits::default(),
+            DeclarationLimits::default(),
             ProducerLimits::default(),
         )
         .unwrap();
@@ -84,7 +84,7 @@ mod e2a {
         let checked_declarations = CheckedDeclarations::check(
             &declarations(),
             &[],
-            InterfaceLimits::default(),
+            DeclarationLimits::default(),
         )
         .unwrap();
         let offers = Rc::new(Host::offers(checked_declarations).unwrap());

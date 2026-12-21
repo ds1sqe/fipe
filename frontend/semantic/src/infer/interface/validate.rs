@@ -6,13 +6,13 @@ use crate::{
         self, Entry, ExprId, ExprKind, ItemKind, PatternId, PatternKind,
         TypeId, TypeKind,
     },
-    meter::interface::{Error, InterfaceMeter},
+    meter::declarations::{DeclarationMeter, Error},
 };
 
 pub(super) fn validate(
     module: &ast::Module,
     index: usize,
-    meter: &mut InterfaceMeter,
+    meter: &mut DeclarationMeter,
 ) -> Result<(), Error> {
     meter.nodes(
         module.expressions.len()
@@ -84,7 +84,7 @@ impl ModuleIds<'_> {
     fn expression_ids(
         &self,
         expression: &ast::Expr,
-        meter: &mut InterfaceMeter,
+        meter: &mut DeclarationMeter,
     ) -> Result<(), Error> {
         match &expression.kind {
             ExprKind::Group(ids)
@@ -178,7 +178,7 @@ impl ModuleIds<'_> {
     fn pattern_ids(
         &self,
         pattern: &ast::Pattern,
-        meter: &mut InterfaceMeter,
+        meter: &mut DeclarationMeter,
     ) -> Result<(), Error> {
         match &pattern.kind {
             PatternKind::Constructor { payload, .. }
@@ -211,7 +211,7 @@ impl ModuleIds<'_> {
     fn type_ids(
         &self,
         ty: &ast::Type,
-        meter: &mut InterfaceMeter,
+        meter: &mut DeclarationMeter,
     ) -> Result<(), Error> {
         match &ty.kind {
             TypeKind::Named { arguments, .. }
@@ -268,7 +268,7 @@ impl ModuleIds<'_> {
     fn entry_ids(
         &self,
         entry: &Entry,
-        meter: &mut InterfaceMeter,
+        meter: &mut DeclarationMeter,
     ) -> Result<(), Error> {
         match entry {
             Entry::Line(id) => self.expr(*id)?,
@@ -319,7 +319,7 @@ impl ModuleIds<'_> {
         base: Option<TypeId>,
         members: Option<&[ast::Member]>,
         limits: &[ast::Limit],
-        meter: &mut InterfaceMeter,
+        meter: &mut DeclarationMeter,
     ) -> Result<(), Error> {
         meter.work(parameters.len() as u64)?;
         for p in parameters {
@@ -362,7 +362,7 @@ impl ModuleIds<'_> {
         target: TypeId,
         claim: Option<TypeId>,
         members: &[ast::ImplMember],
-        meter: &mut InterfaceMeter,
+        meter: &mut DeclarationMeter,
     ) -> Result<(), Error> {
         self.ty(target)?;
         if let Some(id) = claim {
@@ -394,7 +394,7 @@ impl ModuleIds<'_> {
     fn arm_ids(
         &self,
         arm: &ast::Arm,
-        meter: &mut InterfaceMeter,
+        meter: &mut DeclarationMeter,
     ) -> Result<(), Error> {
         meter.work(arm.patterns.len() as u64)?;
         for id in &arm.patterns {

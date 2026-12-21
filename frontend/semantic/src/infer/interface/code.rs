@@ -10,7 +10,7 @@ use super::{
 use crate::{
     ast::{self, Entry, ItemKind},
     infer::{count, last, Infer},
-    meter::interface::Error,
+    meter::declarations::Error,
     resolve::{self, Origin},
     token::Span,
     typed::{self, contract::SourceExpression, files::FileCache},

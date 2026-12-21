@@ -8,7 +8,7 @@ use super::{
 use crate::{
     ast,
     decl::{Declarations, Namespace},
-    meter::interface::{Bound, Error, InterfaceMeter, Limits},
+    meter::declarations::{Bound, DeclarationMeter, Error, Limits},
     resolve::Origin,
 };
 use alloc::{collections::BTreeSet, rc::Rc, string::String, vec::Vec};
@@ -23,7 +23,7 @@ pub fn preflight_declarations(
     preflight_context(
         declarations,
         &[],
-        &mut InterfaceMeter::with_run(limits, run),
+        &mut DeclarationMeter::with_run(limits, run),
     )
     .map(|_| ())
 }
@@ -36,7 +36,7 @@ pub fn copy_files_without(
     limits: Limits,
     run: Rc<crate::meter::RunMeter>,
 ) -> Result<Vec<(String, ast::Module)>, Error> {
-    let mut meter = InterfaceMeter::with_run(limits, run);
+    let mut meter = DeclarationMeter::with_run(limits, run);
     let mut copied = Vec::new();
     for (index, (stem, module)) in files.iter().enumerate() {
         let mut removed = false;
@@ -67,7 +67,7 @@ type DeclaredContext = (usize, (Declarations, Origin));
 pub(super) fn preflight_context(
     declarations: &Declarations,
     files: &[(String, ast::Module)],
-    meter: &mut InterfaceMeter,
+    meter: &mut DeclarationMeter,
 ) -> Result<Vec<DeclaredContext>, Error> {
     meter.modules(
         declarations.modules.len()
@@ -114,7 +114,7 @@ pub(super) fn preflight_context(
 /// the scan is charged before it is read.
 fn check_namespace_rules(
     declarations: &Declarations,
-    meter: &mut InterfaceMeter,
+    meter: &mut DeclarationMeter,
 ) -> Result<(), Error> {
     for (index, namespace) in core::iter::once(&declarations.prelude)
         .chain(declarations.commands.iter())
@@ -146,7 +146,7 @@ fn check_namespace_rules(
 /// unique and free of conflicts.
 fn check_module_names(
     declarations: &Declarations,
-    meter: &mut InterfaceMeter,
+    meter: &mut DeclarationMeter,
 ) -> Result<(), Error> {
     if declarations.prelude.name != "prelude"
         || declarations
@@ -197,7 +197,7 @@ fn declared_context(
     declarations: &Declarations,
     index: usize,
     namespace: &Namespace,
-    meter: &mut InterfaceMeter,
+    meter: &mut DeclarationMeter,
 ) -> Result<(Declarations, Origin), Error> {
     let mut others = Vec::new();
     if index != 0 {
@@ -244,7 +244,7 @@ fn declared_context(
 fn check_files(
     declarations: &Declarations,
     files: &[(String, ast::Module)],
-    meter: &mut InterfaceMeter,
+    meter: &mut DeclarationMeter,
 ) -> Result<(), Error> {
     let mut stems = BTreeSet::new();
     let first_file = 1

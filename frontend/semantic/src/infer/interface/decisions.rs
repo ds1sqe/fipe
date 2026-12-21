@@ -8,7 +8,7 @@ use crate::{
     ast::{self, Entry, ItemKind},
     infer::count,
     limits::meanings::{canonical_body_type, meaning, walked_members},
-    meter::interface::{Bound, Error},
+    meter::declarations::{Bound, Error},
     resolve::Origin,
     token::Span,
     typed::{

@@ -15,7 +15,7 @@ pub mod abi;
 mod values;
 
 use fipe_base::error::{nat, Entry, Kind};
-use fipe_base::meter::interface;
+use fipe_base::meter::declarations;
 use fipe_embed::embed::Request;
 use fipe_hir::hir::{Tables, Type};
 use fipe_host_contract::offers::{self, HostCall, Transport};
@@ -45,10 +45,10 @@ use std::{ffi::c_void, fmt, marker::PhantomData, rc::Rc};
 /// Binding can return the original declaration check or comparison.
 ///
 /// ```
-/// use fipe_base::meter::interface;
+/// use fipe_base::meter::declarations;
 /// use fipe_ffi::Error;
-/// let missing = interface::Error::MissingMember { required: 4 };
-/// let invalid = interface::Error::InvalidContract {
+/// let missing = declarations::Error::MissingMember { required: 4 };
+/// let invalid = declarations::Error::InvalidContract {
 ///     module: 0, site: Default::default(),
 /// };
 /// for (error, id) in [
@@ -128,14 +128,14 @@ pub enum Error {
     RegisteredModule(String),
     FileRequest(String),
     /// Checking the provider's own declarations during binding.
-    Check(interface::Error),
+    Check(declarations::Error),
     RepeatedMember(String),
     MemberSelection {
         module: String,
         member: String,
     },
     /// Comparing a selected declaration with the provider's own.
-    Compatibility(interface::Error),
+    Compatibility(declarations::Error),
     /// A handler built by [`Provider::bind`] received a call with a
     /// different module, label or scalar tags. The handler refuses it
     /// before invoking the native callback. This guards against a
@@ -698,7 +698,7 @@ impl<'a> Provider<'a> {
     /// member by its index in the host declarations.
     ///
     /// ```
-    /// use fipe_base::meter::interface;
+    /// use fipe_base::meter::declarations;
     /// use fipe_ffi::Error;
     /// use fipe_host_contract::CheckedDeclarations;
     /// use fipe_semantic::decl::Declarations;
@@ -731,14 +731,14 @@ impl<'a> Provider<'a> {
     /// let mut declarations = Declarations::new();
     /// declarations.module("demo", "pub pong: ()").unwrap();
     /// let checked = CheckedDeclarations::check(
-    ///     &declarations, &[], interface::Limits::default(),
+    ///     &declarations, &[], declarations::Limits::default(),
     /// ).unwrap();
     ///
     /// let result = provider.bind::<()>(&checked, &["pong"]);
     /// let Err(Error::Compatibility(cause)) = result else {
     ///     panic!("expected a missing member");
     /// };
-    /// assert_eq!(cause, interface::Error::MissingMember { required: 0 });
+    /// assert_eq!(cause, declarations::Error::MissingMember { required: 0 });
     /// assert_eq!(cause.entry().id, "ADM029");
     /// ```
     ///
@@ -754,9 +754,12 @@ impl<'a> Provider<'a> {
     ) -> Result<Vec<Offer<'p, H>>, Error> {
         let mut own = Declarations::new();
         self.register(&mut own)?;
-        let own =
-            CheckedDeclarations::check(&own, &[], interface::Limits::default())
-                .map_err(Error::Check)?;
+        let own = CheckedDeclarations::check(
+            &own,
+            &[],
+            declarations::Limits::default(),
+        )
+        .map_err(Error::Check)?;
         for (index, name) in members.iter().enumerate() {
             if members[..index].contains(name) {
                 return Err(Error::RepeatedMember((*name).to_owned()));
@@ -793,7 +796,7 @@ impl<'a> Provider<'a> {
                 own.compatible(
                     checked_declarations,
                     &[selector],
-                    interface::Limits::default(),
+                    declarations::Limits::default(),
                 )
                 .map_err(Error::Compatibility)?;
                 let tags = scalar_scheme(

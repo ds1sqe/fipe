@@ -317,7 +317,7 @@ fn terminal_context_errors_undo_the_file_graph_and_preserve_old_tickets() {
         let context = CompileContext::new(
             Rc::clone(&session.owner),
             Rc::new(RunMeter::new(session.limits)),
-            session.interface_limits,
+            session.declaration_limits,
         );
         context.failed(error.clone());
         let result = session.source.admission_reply(
@@ -373,7 +373,7 @@ fn producer_refusal_restores_prepared_sharing_and_earlier_owned_files() {
         let context = CompileContext::new(
             Rc::clone(&session.owner),
             Rc::new(RunMeter::new(session.limits)),
-            session.interface_limits,
+            session.declaration_limits,
         );
         context.failed(PrepareError::LimitExceeded {
             bound: RunBound::Nodes,
@@ -478,7 +478,7 @@ fn failed_file_attempt_keeps_stored_values_and_later_written_members() {
     let context = CompileContext::new(
         Rc::clone(&session.owner),
         Rc::new(RunMeter::new(session.limits)),
-        session.interface_limits,
+        session.declaration_limits,
     );
     context.failed(PrepareError::LimitExceeded {
         bound: RunBound::Nodes,

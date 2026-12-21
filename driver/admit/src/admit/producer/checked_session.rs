@@ -116,7 +116,7 @@ impl CheckedReport {
 pub struct CheckedSession {
     pub(super) source: Session,
     pub(super) owner: Rc<Producer>,
-    pub(super) interface_limits: super::Limits,
+    pub(super) declaration_limits: super::Limits,
     pub(super) limits: super::ProducerLimits,
     pending_source: Option<String>,
     pub(super) previous_last: Option<session::Last>,
@@ -149,16 +149,16 @@ impl CheckedSession {
     pub fn new(
         declarations: crate::decl::Declarations,
         options: check::Options,
-        interface_limits: super::Limits,
+        declaration_limits: super::Limits,
         limits: super::ProducerLimits,
     ) -> Result<Self, super::PrepareError> {
         let owner =
-            Producer::new(&declarations, None, interface_limits, limits)?;
+            Producer::new(&declarations, None, declaration_limits, limits)?;
         Ok(Self::from_source(
             Session::new(declarations),
             owner,
             options,
-            interface_limits,
+            declaration_limits,
             limits,
         ))
     }
@@ -172,20 +172,20 @@ impl CheckedSession {
     pub fn with_prepared(
         prepared: crate::library::Prepared,
         options: check::Options,
-        interface_limits: super::Limits,
+        declaration_limits: super::Limits,
         limits: super::ProducerLimits,
     ) -> Result<Self, super::PrepareError> {
         let owner = Producer::new(
             prepared.declarations(),
             Some(&prepared),
-            interface_limits,
+            declaration_limits,
             limits,
         )?;
         Ok(Self::from_source(
             Session::with_prepared(prepared),
             owner,
             options,
-            interface_limits,
+            declaration_limits,
             limits,
         ))
     }
@@ -194,7 +194,7 @@ impl CheckedSession {
         mut source: Session,
         owner: Rc<Producer>,
         options: check::Options,
-        interface_limits: super::Limits,
+        declaration_limits: super::Limits,
         limits: super::ProducerLimits,
     ) -> Self {
         source.strict(options.strict);
@@ -202,7 +202,7 @@ impl CheckedSession {
         Self {
             source,
             owner,
-            interface_limits,
+            declaration_limits,
             limits,
             pending_source: None,
             previous_last: None,
@@ -233,7 +233,7 @@ impl CheckedSession {
         let context = CompileContext::new(
             Rc::clone(&self.owner),
             meter,
-            self.interface_limits,
+            self.declaration_limits,
         );
         let outcome = self.source.admission_line(text, &context);
         self.finish(outcome, &context)
@@ -279,7 +279,7 @@ impl CheckedSession {
         let context = CompileContext::new(
             Rc::clone(&self.owner),
             meter,
-            self.interface_limits,
+            self.declaration_limits,
         );
         if let Some((text, mut scratch)) = self.query.take_if(|_| query) {
             let outcome = scratch.admission_reply(reply, &context);
@@ -406,7 +406,7 @@ impl CheckedSession {
         let context = CompileContext::new(
             Rc::clone(&self.owner),
             meter,
-            self.interface_limits,
+            self.declaration_limits,
         );
         let outcome = scratch.admission_query(text, &context);
         self.finish_query(String::from(text), scratch, outcome, &context)
@@ -527,7 +527,7 @@ impl CheckedSession {
         let Some(mut preview) = self.source.admission_withdraw_preview(
             accepted.original,
             self.previous_last.as_ref(),
-            self.interface_limits,
+            self.declaration_limits,
             &meter,
         )?
         else {
@@ -536,7 +536,7 @@ impl CheckedSession {
         let recalled = self.owner.recall(
             self.source.admission_declarations(),
             &preview.files,
-            self.interface_limits,
+            self.declaration_limits,
         );
         let built = recalled.is_none();
         let checked_declarations = match recalled {
@@ -548,7 +548,7 @@ impl CheckedSession {
                         &preview.files,
                         self.source.admission_sources().prepared,
                     ),
-                    self.interface_limits,
+                    self.declaration_limits,
                     Rc::clone(&meter),
                 )
                 .map_err(|error| prepare_error(error, &meter))?,
@@ -599,7 +599,7 @@ impl CheckedSession {
             *self.owner.remembered.borrow_mut() = Some(Remembered {
                 declarations: self.source.admission_declarations().clone(),
                 files: preview.files,
-                limits: self.interface_limits,
+                limits: self.declaration_limits,
                 checked_declarations,
                 compared: Compared::default(),
             });

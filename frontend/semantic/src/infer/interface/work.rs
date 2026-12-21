@@ -8,7 +8,7 @@ use crate::{
     ast,
     infer::Infer,
     limits::meanings::{meaning, walked_members},
-    meter::interface::Error,
+    meter::declarations::Error,
     resolve::Origin,
     token::Span,
     typed::{

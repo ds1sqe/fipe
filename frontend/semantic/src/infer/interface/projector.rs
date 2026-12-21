@@ -11,7 +11,7 @@ use crate::hir::Derived;
 use crate::{
     ast,
     decl::Declarations,
-    meter::interface::{Error, InterfaceMeter},
+    meter::declarations::{DeclarationMeter, Error},
     resolve::{sources::SourceContext, Origin},
     token::Span,
     typed::{self, contract::SourceContract},
@@ -41,7 +41,7 @@ pub(super) struct Projector<'a> {
     pub(super) walked: Vec<(Type, Derived)>,
     pub(super) bindings: Vec<(Type, Type)>,
     pub(super) builtins: Vec<(Span, Type)>,
-    pub(super) meter: &'a mut InterfaceMeter,
+    pub(super) meter: &'a mut DeclarationMeter,
     pub(super) atoms: Vec<Atom>,
     pub(super) dependencies: Vec<(Origin, Span)>,
     pub(super) modules: BTreeSet<Origin>,
@@ -57,7 +57,7 @@ impl<'a> Projector<'a> {
         context: SourceContext<'a>,
         sources: &'a [Rc<SourceContract>],
         checked: &'a [typed::DeclaredExpression],
-        meter: &'a mut InterfaceMeter,
+        meter: &'a mut DeclarationMeter,
         probes: &'a mut Probes,
     ) -> Self {
         Self {

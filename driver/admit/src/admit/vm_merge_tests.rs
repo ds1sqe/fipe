@@ -1,5 +1,6 @@
 use crate::meter::{
-    interface::Limits, ProducerLimits, RunBound, RunError, RunLimits, RunMeter,
+    declarations::Limits, ProducerLimits, RunBound, RunError, RunLimits,
+    RunMeter,
 };
 use crate::vm::merge::{merge_with_map, prepare};
 use alloc::rc::Rc;

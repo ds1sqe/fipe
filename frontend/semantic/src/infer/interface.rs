@@ -24,12 +24,12 @@ pub use projection::Projection;
 use crate::{
     ast::{self, ExprId, ExprKind, PatternKind, TypeKind},
     decl::Declarations,
-    meter::interface::{InterfaceMeter, Limits},
+    meter::declarations::{DeclarationMeter, Limits},
     resolve::{sources::SourceContext, Resolved, Target},
     typed::contract::{SourceContract, SourceExpression},
     types::Type,
 };
-use crate::{meter::interface::Error, token::Span};
+use crate::{meter::declarations::Error, token::Span};
 #[cfg(test)]
 use alloc::{rc::Rc, string::String, vec, vec::Vec};
 #[cfg(test)]

@@ -4,13 +4,13 @@ use super::{
     check::file_bindings, invalid, projection::nominal, projector::Projector,
 };
 #[cfg(test)]
-use crate::meter::interface::Limits;
+use crate::meter::declarations::Limits;
 use crate::{
     ast,
     decl::Declarations,
     infer::{prelude, Infer, Slot},
     limits::meanings::meaning,
-    meter::interface::Error,
+    meter::declarations::Error,
     resolve::{self, sources::SourceContext, Origin, Resolved},
     token::Span,
     typed::{

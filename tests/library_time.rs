@@ -1,7 +1,7 @@
 use fipe::{
     admit::{
         CheckedDeclarations, CheckedMachine, CheckedSession, Executable,
-        HostCall, Limits as InterfaceLimits, Offer, OfferLimits, Offers,
+        HostCall, Limits as DeclarationLimits, Offer, OfferLimits, Offers,
         ProducerLimits, RunError, RunLimits, Transport,
     },
     check,
@@ -50,7 +50,7 @@ fn executable(text: &str, declarations: &Declarations) -> Executable {
             .map(|s| (s.name.into(), s.text.into()))
             .collect(),
         check::Options::default(),
-        InterfaceLimits::default(),
+        DeclarationLimits::default(),
         ProducerLimits::default(),
     )
     .unwrap_or_else(|error| panic!("{text}: {error:?}"))
@@ -63,7 +63,7 @@ fn offers(
     let checked_declarations = CheckedDeclarations::check(
         declarations,
         &[],
-        InterfaceLimits::default(),
+        DeclarationLimits::default(),
     )
     .unwrap();
     let offer_rows = names
@@ -173,7 +173,7 @@ fn declaration_order_and_exact_source_closure() {
         reversed.module(name, text).unwrap();
     }
     files(&reversed);
-    CheckedDeclarations::check(&reversed, &[], InterfaceLimits::default())
+    CheckedDeclarations::check(&reversed, &[], DeclarationLimits::default())
         .unwrap();
     let declarations = declarations();
     assert_eq!(
@@ -594,7 +594,7 @@ fn executable_refused(text: &str, declarations: &Declarations) -> bool {
             .map(|s| (s.name.into(), s.text.into()))
             .collect(),
         check::Options::default(),
-        InterfaceLimits::default(),
+        DeclarationLimits::default(),
         ProducerLimits::default(),
     )
     .is_err()
@@ -724,7 +724,7 @@ fn error_constructors_keep_their_identity_on_all_four_paths() {
     let mut checked = CheckedSession::new(
         declarations,
         check::Options::default(),
-        InterfaceLimits::default(),
+        DeclarationLimits::default(),
         ProducerLimits::default(),
     )
     .unwrap();

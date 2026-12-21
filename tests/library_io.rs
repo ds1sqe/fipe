@@ -1,8 +1,8 @@
 use fipe::{
     admit::{
         CheckedDeclarations, CheckedMachine, Executable, HostCall,
-        Limits as InterfaceLimits, Offer, OfferLimits, Offers, ProducerLimits,
-        RunLimits, Transport,
+        Limits as DeclarationLimits, Offer, OfferLimits, Offers,
+        ProducerLimits, RunLimits, Transport,
     },
     check,
     decl::Declarations,
@@ -52,7 +52,7 @@ fn executable(text: &str) -> Result<Executable, fipe::admit::PrepareError> {
             .map(|s| (s.name.into(), s.text.into()))
             .collect(),
         check::Options::default(),
-        InterfaceLimits::default(),
+        DeclarationLimits::default(),
         ProducerLimits::default(),
     )
 }
@@ -69,7 +69,7 @@ fn declarations_check_in_order_and_the_facade_is_formatted() {
     let checked_declarations = CheckedDeclarations::check(
         &declarations(),
         &[],
-        InterfaceLimits::default(),
+        DeclarationLimits::default(),
     )
     .unwrap();
     let mut members: Vec<_> = checked_declarations
@@ -160,7 +160,7 @@ fn ok_resource_paths_resolve_to_the_original_types() {
         let checked_declarations = CheckedDeclarations::check(
             &declarations,
             &[],
-            InterfaceLimits::default(),
+            DeclarationLimits::default(),
         )
         .unwrap();
         let selector = checked_declarations

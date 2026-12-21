@@ -14,7 +14,7 @@ use crate::{
         catalog::CheckedDeclarations, declare::check_declarations, last, lower,
         Infer,
     },
-    meter::interface::{Error, InterfaceMeter, Limits},
+    meter::declarations::{DeclarationMeter, Error, Limits},
     resolve::{self, sources::SourceContext, Origin, Resolved},
     typed::{
         self,
@@ -71,8 +71,8 @@ pub(super) fn check_with(
 ) -> Result<CheckedDeclarations, Error> {
     let files = context.files;
     let mut meter = run.map_or_else(
-        || InterfaceMeter::new(limits),
-        |run| InterfaceMeter::with_run(limits, run),
+        || DeclarationMeter::new(limits),
+        |run| DeclarationMeter::with_run(limits, run),
     );
     let declared_contexts = preflight_context(declarations, files, &mut meter)?;
     for (index, (context, origin)) in declared_contexts {
@@ -117,7 +117,7 @@ struct Checking<'a> {
     checked: Vec<typed::DeclaredExpression>,
     sources: Vec<Rc<SourceContract>>,
     cache: FileCache,
-    meter: InterfaceMeter,
+    meter: DeclarationMeter,
     declarations: &'a Declarations,
     context: SourceContext<'a>,
     capture_intrinsics: bool,
@@ -359,7 +359,7 @@ fn impl_sources<'a>(
     home: &Origin,
     capture_intrinsics: bool,
     module_index: usize,
-    meter: &mut InterfaceMeter,
+    meter: &mut DeclarationMeter,
     sources: &mut Vec<Rc<SourceContract>>,
 ) -> Result<(), Error> {
     for entry in &module.entries {

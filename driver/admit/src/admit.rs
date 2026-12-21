@@ -12,7 +12,7 @@ pub(crate) mod transfer;
 pub use crate::capture::{Requirements, Use};
 pub use crate::hir::host::{BodyOperation, Operation, Row};
 pub use crate::infer::catalog::{CheckedDeclaration, CheckedDeclarations};
-pub use crate::meter::interface::{Bound, Error, Limits};
+pub use crate::meter::declarations::{Bound, Error, Limits};
 pub use crate::meter::transfer::{
     TransferBound, TransferCharges, TransferError, TransferLimits,
 };

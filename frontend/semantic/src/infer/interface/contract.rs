@@ -8,7 +8,7 @@ use super::{
 use crate::{
     ast::{self, Entry, ItemKind},
     infer::{last, Infer},
-    meter::interface::Error,
+    meter::declarations::Error,
     resolve::Origin,
     token::Span,
     typed::{contract::SourceContract, files::FileCache},

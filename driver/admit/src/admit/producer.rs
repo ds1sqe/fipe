@@ -179,10 +179,10 @@ impl Producer {
     pub(crate) fn new(
         declarations: &crate::decl::Declarations,
         prepared: Option<&crate::library::Prepared>,
-        interface_limits: super::Limits,
+        declaration_limits: super::Limits,
         limits: super::ProducerLimits,
     ) -> Result<Rc<Self>, super::PrepareError> {
-        Self::charged(declarations, prepared, interface_limits, limits)
+        Self::charged(declarations, prepared, declaration_limits, limits)
             .map(|(producer, _)| producer)
     }
 
@@ -190,7 +190,7 @@ impl Producer {
     fn charged(
         declarations: &crate::decl::Declarations,
         prepared: Option<&crate::library::Prepared>,
-        interface_limits: super::Limits,
+        declaration_limits: super::Limits,
         limits: super::ProducerLimits,
     ) -> Result<(Rc<Self>, super::Charges), super::PrepareError> {
         let meter = Rc::new(RunMeter::new(limits));
@@ -199,7 +199,7 @@ impl Producer {
         }
         crate::infer::interface::preflight_declarations(
             declarations,
-            interface_limits,
+            declaration_limits,
             Rc::clone(&meter),
         )
         .map_err(|error| prepare_error(error, &meter))?;
@@ -207,7 +207,7 @@ impl Producer {
         let intrinsics = crate::infer::interface::check_context_bounded(
             &canonical,
             SourceContext::raw(&[]),
-            interface_limits,
+            declaration_limits,
             Rc::clone(&meter),
         )
         .map_err(|error| prepare_error(error, &meter))?;

@@ -21,7 +21,7 @@ pub use fipe_host_runtime::time::TimeGroups;
 pub use policy::Policy;
 pub use sink::{display_path, located, located_refusal, Sink};
 
-use fipe_base::meter::interface::Limits;
+use fipe_base::meter::declarations::Limits;
 use fipe_embed::embed::Reply;
 use fipe_hir::hir;
 use fipe_host_contract::{declarations, offers::Offers, CheckedDeclarations};

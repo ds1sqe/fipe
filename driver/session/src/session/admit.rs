@@ -69,7 +69,7 @@ impl Session {
         &self,
         line: Accepted,
         checkpoint: Option<&Last>,
-        limits: crate::meter::interface::Limits,
+        limits: crate::meter::declarations::Limits,
         meter: &alloc::rc::Rc<crate::meter::RunMeter>,
     ) -> Result<
         Option<crate::capture::copy::WithdrawalPreview>,

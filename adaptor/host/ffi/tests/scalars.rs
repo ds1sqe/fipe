@@ -745,7 +745,7 @@ fn provider_checks_keep_each_declaration_reason() {
 
 #[test]
 fn provider_binding_delegates_declaration_checks_and_comparisons() {
-    use fipe_base::meter::interface;
+    use fipe_base::meter::declarations;
     use fipe_host_contract::CheckedDeclarations;
     let mut declarations = Declarations::new();
     declarations
@@ -754,7 +754,7 @@ fn provider_binding_delegates_declaration_checks_and_comparisons() {
     let checked = CheckedDeclarations::check(
         &declarations,
         &[],
-        interface::Limits::default(),
+        declarations::Limits::default(),
     )
     .unwrap();
     CALLS.set(0);
@@ -789,7 +789,7 @@ fn provider_binding_delegates_declaration_checks_and_comparisons() {
 
 #[test]
 fn binding_selects_external_members_of_the_registered_module() {
-    use fipe_base::meter::interface::Limits;
+    use fipe_base::meter::declarations::Limits;
     use fipe_host_contract::CheckedDeclarations;
     let mut d = descriptor(
         "pub echo: Integer -> Integer\n\

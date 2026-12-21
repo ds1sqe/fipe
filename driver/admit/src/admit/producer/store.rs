@@ -37,7 +37,7 @@ impl Executable {
         files_text: Vec<(String, String)>,
         declarations: &crate::decl::Declarations,
         options: check::Options,
-        interface_limits: super::Limits,
+        declaration_limits: super::Limits,
         limits: super::ProducerLimits,
         store: &dyn super::Store,
     ) -> Result<CheckedReport, super::PrepareError> {
@@ -47,7 +47,7 @@ impl Executable {
             source,
             home,
             options,
-            interface_limits,
+            declaration_limits,
         );
         if let Some(report) = Self::reused(&keys, store, source, limits) {
             return Ok(report);
@@ -58,7 +58,7 @@ impl Executable {
             (source, home, files_text),
             (declarations, None),
             options,
-            interface_limits,
+            declaration_limits,
             limits,
         )
     }
@@ -93,7 +93,7 @@ impl Executable {
         bindings: &[crate::library::Binding<'_>],
         declarations: &crate::decl::Declarations,
         options: check::Options,
-        interface_limits: super::Limits,
+        declaration_limits: super::Limits,
         limits: super::ProducerLimits,
         store: &dyn super::Store,
     ) -> Result<CheckedReport, super::PrepareError> {
@@ -104,7 +104,7 @@ impl Executable {
             source,
             home,
             options,
-            interface_limits,
+            declaration_limits,
         );
         if let Some(report) = Self::reused(&keys, store, source, limits) {
             return Ok(report);
@@ -138,7 +138,7 @@ impl Executable {
             (source, home, files_text),
             (prepared.declarations(), Some(&prepared)),
             options,
-            interface_limits,
+            declaration_limits,
             limits,
         )
     }
@@ -175,11 +175,11 @@ impl Executable {
             Option<&crate::library::Prepared>,
         ),
         options: check::Options,
-        interface_limits: super::Limits,
+        declaration_limits: super::Limits,
         limits: super::ProducerLimits,
     ) -> Result<CheckedReport, super::PrepareError> {
         let (owner, totals) =
-            Producer::charged(input.0, None, interface_limits, limits)?;
+            Producer::charged(input.0, None, declaration_limits, limits)?;
         // Before the script publishes into it.
         let producing = keys.put_producer(store, &owner, totals);
         let report = Self::script_owned(
@@ -189,7 +189,7 @@ impl Executable {
             files_text,
             input,
             options,
-            interface_limits,
+            declaration_limits,
             limits,
         )?;
         if let (Some(producing), Some(executable), true) = (

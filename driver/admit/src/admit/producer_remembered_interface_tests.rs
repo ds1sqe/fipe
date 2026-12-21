@@ -255,7 +255,7 @@ fn comparisons_match_fresh_ones(warm: &CheckedSession) {
             &warm.owner.canonical,
             intrinsics,
             label,
-            &mut crate::meter::interface::InterfaceMeter::with_run(
+            &mut crate::meter::declarations::DeclarationMeter::with_run(
                 Limits::default(),
                 Rc::new(RunMeter::new(ProducerLimits::default())),
             ),
@@ -704,7 +704,7 @@ fn a_withdrawal_refused_after_its_rebuild_keeps_the_entry() {
         .admission_withdraw_preview(
             ticket.original,
             session.previous_last.as_ref(),
-            session.interface_limits,
+            session.declaration_limits,
             &meter,
         )
         .unwrap()
@@ -713,7 +713,7 @@ fn a_withdrawal_refused_after_its_rebuild_keeps_the_entry() {
     crate::infer::interface::check_context_bounded(
         session.source.admission_declarations(),
         SourceContext::raw(&preview.files),
-        session.interface_limits,
+        session.declaration_limits,
         Rc::clone(&meter),
     )
     .unwrap();

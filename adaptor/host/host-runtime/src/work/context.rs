@@ -11,7 +11,8 @@ use fipe_admit::admit;
 use fipe_admit::admit::{CheckedSession, Executable};
 use fipe_ast::ast::{Entry, ExprKind, ItemKind};
 use fipe_base::meter::{
-    interface::Limits as InterfaceLimits, ProducerLimits, RunError, RunLimits,
+    declarations::Limits as DeclarationLimits, ProducerLimits, RunError,
+    RunLimits,
 };
 use fipe_check::check;
 use fipe_embed::embed::{Outcome, Reply, Request};
@@ -118,7 +119,7 @@ impl Context {
         let mut session = CheckedSession::new(
             declarations.clone(),
             check::Options::default(),
-            InterfaceLimits::default(),
+            DeclarationLimits::default(),
             ProducerLimits::default(),
         )
         .map_err(|_| Refusal::Profile)?;

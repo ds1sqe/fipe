@@ -28,7 +28,7 @@ fn run_at(
     files: &[(String, ast::Module)],
     capture: bool,
     limits: RunLimits,
-    interface_limits: Limits,
+    declaration_limits: Limits,
     bypass: bool,
 ) -> (String, crate::meter::Charges, usize) {
     let meter = Rc::new(RunMeter::new(limits));
@@ -39,7 +39,7 @@ fn run_at(
     let outcome = check_with(
         declarations,
         SourceContext::raw(files),
-        interface_limits,
+        declaration_limits,
         capture,
         Some(Rc::clone(&meter)),
         &mut probes,
@@ -296,7 +296,7 @@ fn probe_all(
     steps: &[Step],
     bypass: bool,
 ) -> (Vec<String>, String, usize) {
-    let mut meter = InterfaceMeter::new(Limits::default());
+    let mut meter = DeclarationMeter::new(Limits::default());
     let mut probes = Probes {
         bypass,
         ..Probes::default()

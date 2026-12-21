@@ -12,7 +12,7 @@ use crate::work::{Context, Host, Progress};
 use fipe_admit::admit::{CheckedMachine, CheckedSession};
 use fipe_analysis::analysis;
 use fipe_base::meter::{
-    interface::Limits, OfferLimits, ProducerLimits, RunLimits,
+    declarations::Limits, OfferLimits, ProducerLimits, RunLimits,
 };
 use fipe_check::check;
 use fipe_embed::embed::{Outcome, Reply};

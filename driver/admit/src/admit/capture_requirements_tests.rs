@@ -5,7 +5,8 @@ use crate::hir::{
     host::{BodyOperation, Operation, Row},
 };
 use crate::meter::{
-    interface::Limits, ProducerLimits, RunBound, RunError, RunLimits, RunMeter,
+    declarations::Limits, ProducerLimits, RunBound, RunError, RunLimits,
+    RunMeter,
 };
 use crate::value::copy::Copier;
 use alloc::{rc::Rc, vec, vec::Vec};

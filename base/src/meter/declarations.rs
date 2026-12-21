@@ -47,7 +47,7 @@ impl Error {
     /// The catalogue label and detail, without a tool or source prefix.
     ///
     /// ```
-    /// use fipe_base::meter::interface::Error;
+    /// use fipe_base::meter::declarations::Error;
     /// let error = Error::InvalidContract { module: 4, site: Default::default() };
     /// assert_eq!(
     ///     error.diagnostic().to_string(),
@@ -63,7 +63,7 @@ impl Error {
     /// The catalogue entry for this error.
     ///
     /// ```
-    /// use fipe_base::meter::interface::Error;
+    /// use fipe_base::meter::declarations::Error;
     /// let error = Error::InvalidMember { required: 3 };
     /// assert_eq!(error.entry().code, "admission.invalid-member");
     /// ```
@@ -83,7 +83,7 @@ impl Error {
     /// The diagnostic kind of this error.
     ///
     /// ```
-    /// use fipe_base::meter::interface::Error;
+    /// use fipe_base::meter::declarations::Error;
     /// use fipe_base::error::Kind;
     /// let error = Error::InvalidMember { required: 3 };
     /// assert_eq!(error.kind(), Kind::Usage);
@@ -133,7 +133,7 @@ impl fmt::Display for Error {
 }
 
 /// Tracks the cost of checking declarations, optionally against a shared run quota.
-pub struct InterfaceMeter {
+pub struct DeclarationMeter {
     limits: Limits,
     modules: usize,
     members: usize,
@@ -141,7 +141,7 @@ pub struct InterfaceMeter {
     work: u64,
     run: Option<Rc<super::RunMeter>>,
 }
-impl InterfaceMeter {
+impl DeclarationMeter {
     /// Returns the charges accumulated while checking declarations.
     #[doc(hidden)]
     pub const fn usage(&self) -> Limits {

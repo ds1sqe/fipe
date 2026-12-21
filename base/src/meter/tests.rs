@@ -1,4 +1,4 @@
-use super::interface::{Bound, Error};
+use super::declarations::{Bound, Error};
 use super::transfer::{TransferBound, TransferError};
 use super::*;
 use crate::error::{adm, Entry};
@@ -327,8 +327,8 @@ fn a_shared_edge_limit_can_be_reported_as_nodes() {
         ..RunLimits::default()
     };
     let run = Rc::new(RunMeter::new(limits));
-    let mut meter = interface::InterfaceMeter::with_run(
-        interface::Limits::default(),
+    let mut meter = declarations::DeclarationMeter::with_run(
+        declarations::Limits::default(),
         Rc::clone(&run),
     );
     let error = meter.nodes(1).unwrap_err();

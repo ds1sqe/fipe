@@ -236,13 +236,13 @@ impl Executable {
         declarations: crate::decl::Declarations,
         mut files_text: Vec<(String, String)>,
         options: check::Options,
-        interface_limits: super::Limits,
+        declaration_limits: super::Limits,
         limits: super::ProducerLimits,
     ) -> Result<Self, super::PrepareError> {
         let mut session = CheckedSession::new(
             declarations,
             options,
-            interface_limits,
+            declaration_limits,
             limits,
         )?;
         let mut outcome = session.line(source);
@@ -317,7 +317,7 @@ impl Executable {
         files_text: Vec<(String, String)>,
         declarations: &crate::decl::Declarations,
         options: check::Options,
-        interface_limits: super::Limits,
+        declaration_limits: super::Limits,
         limits: super::ProducerLimits,
     ) -> Result<CheckedReport, super::PrepareError> {
         Self::script(
@@ -326,7 +326,7 @@ impl Executable {
             files_text,
             (declarations, None),
             options,
-            interface_limits,
+            declaration_limits,
             limits,
         )
     }
@@ -362,7 +362,7 @@ impl Executable {
         files_text: Vec<(String, String)>,
         prepared: &crate::library::Prepared,
         options: check::Options,
-        interface_limits: super::Limits,
+        declaration_limits: super::Limits,
         limits: super::ProducerLimits,
     ) -> Result<CheckedReport, super::PrepareError> {
         if !files_text.is_empty() {
@@ -383,7 +383,7 @@ impl Executable {
             files_text,
             (prepared.declarations(), Some(prepared)),
             options,
-            interface_limits,
+            declaration_limits,
             limits,
         )
     }
@@ -397,10 +397,10 @@ impl Executable {
             Option<&crate::library::Prepared>,
         ),
         options: check::Options,
-        interface_limits: super::Limits,
+        declaration_limits: super::Limits,
         limits: super::ProducerLimits,
     ) -> Result<CheckedReport, super::PrepareError> {
-        let owner = Producer::new(input.0, None, interface_limits, limits)?;
+        let owner = Producer::new(input.0, None, declaration_limits, limits)?;
         Self::script_owned(
             &owner,
             source,
@@ -408,7 +408,7 @@ impl Executable {
             files_text,
             input,
             options,
-            interface_limits,
+            declaration_limits,
             limits,
         )
     }
@@ -428,7 +428,7 @@ impl Executable {
             Option<&crate::library::Prepared>,
         ),
         options: check::Options,
-        interface_limits: super::Limits,
+        declaration_limits: super::Limits,
         limits: super::ProducerLimits,
     ) -> Result<CheckedReport, super::PrepareError> {
         let (declarations, prepared) = input;
@@ -481,7 +481,7 @@ impl Executable {
         let context = CompileContext::new(
             Rc::clone(owner),
             Rc::clone(&meter),
-            interface_limits,
+            declaration_limits,
         );
         let sources = SourceContext::new(&files, prepared);
         let (unit, warnings) = check::check_at_checked(

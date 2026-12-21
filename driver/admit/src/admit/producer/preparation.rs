@@ -408,7 +408,7 @@ impl Preparation for CompileContext {
                 &self.owner.canonical,
                 &self.owner.intrinsics,
                 &meaning.label,
-                &mut crate::meter::interface::InterfaceMeter::with_run(
+                &mut crate::meter::declarations::DeclarationMeter::with_run(
                     self.limits,
                     Rc::clone(&self.meter),
                 ),

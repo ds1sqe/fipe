@@ -12,7 +12,7 @@ use crate::{
         TypeId, TypeKind,
     },
     infer::{count, last},
-    meter::interface::Error,
+    meter::declarations::Error,
     resolve::{Origin, Resolved, Target},
     token::Span,
     typed,

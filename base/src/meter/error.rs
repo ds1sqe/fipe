@@ -1,7 +1,7 @@
 #![deny(clippy::wildcard_enum_match_arm)]
 
 //! Guarded execution error and locator boundary. No executable indexes are permits.
-use super::{interface::Error, RunBound};
+use super::{declarations::Error, RunBound};
 use crate::error::{adm, Entry, Kind};
 use crate::token::Span;
 use core::fmt;

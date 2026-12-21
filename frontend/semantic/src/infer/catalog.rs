@@ -1,4 +1,4 @@
-use crate::meter::interface::{Error, Limits};
+use crate::meter::declarations::{Error, Limits};
 use crate::typed::contract::SourceContract;
 use crate::{ast, decl::Declarations};
 use alloc::{rc::Rc, string::String, vec::Vec};

@@ -1,7 +1,7 @@
 use fipe::{
     admit::{
         CheckedDeclarations, CheckedMachine, CheckedReport, CheckedSession,
-        Executable, HostCall, Limits as InterfaceLimits, Offer, OfferLimits,
+        Executable, HostCall, Limits as DeclarationLimits, Offer, OfferLimits,
         Offers, PrepareError, ProducerLimits, RunError, RunLimits, Transport,
     },
     check,
@@ -62,7 +62,7 @@ fn script(text: &str, input: &Prepared) -> CheckedReport {
         vec![],
         input,
         check::Options::default(),
-        InterfaceLimits::default(),
+        DeclarationLimits::default(),
         ProducerLimits::default(),
     )
     .unwrap()
@@ -123,7 +123,7 @@ fn preparation_requires_environment_then_selects_the_exact_bound_closure() {
             vec![("std.env".into(), "pub x = 1".into())],
             &input,
             check::Options::default(),
-            InterfaceLimits::default(),
+            DeclarationLimits::default(),
             ProducerLimits::default(),
         ),
         Err(PrepareError::InvalidSource { .. })
@@ -270,7 +270,7 @@ fn offers(installed: &[&str]) -> Rc<Offers<'static, Host, Reply>> {
     let checked_declarations = CheckedDeclarations::check(
         &declarations(),
         &[],
-        InterfaceLimits::default(),
+        DeclarationLimits::default(),
     )
     .unwrap();
     let offer_rows = installed
@@ -388,7 +388,7 @@ fn four_paths(
     let mut checked = CheckedSession::with_prepared(
         input.clone(),
         check::Options::default(),
-        InterfaceLimits::default(),
+        DeclarationLimits::default(),
         ProducerLimits::default(),
     )
     .unwrap();
@@ -486,7 +486,7 @@ fn fresh_checked_session_runs_a_standalone_path_free_import() {
     let mut session = CheckedSession::with_prepared(
         path_free(),
         check::Options::default(),
-        InterfaceLimits::default(),
+        DeclarationLimits::default(),
         ProducerLimits::default(),
     )
     .unwrap();

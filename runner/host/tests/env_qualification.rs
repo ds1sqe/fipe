@@ -10,7 +10,7 @@
 //! text (pointer identity). Timings are the ignored test at the end,
 //! for a release build.
 use fipe_admit::admit::{
-    CheckedMachine, Executable, Limits as InterfaceLimits, Offers,
+    CheckedMachine, Executable, Limits as DeclarationLimits, Offers,
     ProducerLimits, RunBound, RunError, RunLimits,
 };
 use fipe_check::check;
@@ -67,7 +67,7 @@ fn checked(text: &str) -> Executable {
         vec![],
         &prepared,
         check::Options::default(),
-        InterfaceLimits::default(),
+        DeclarationLimits::default(),
         ProducerLimits::default(),
     )
     .unwrap();

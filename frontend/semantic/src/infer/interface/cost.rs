@@ -7,7 +7,7 @@ use super::{
 use crate::{
     ast::{self, Entry, ExprKind, ItemKind, Name, PatternKind, TypeKind},
     decl::Kind,
-    meter::interface::{Bound, Error, InterfaceMeter},
+    meter::declarations::{Bound, DeclarationMeter, Error},
     resolve::Origin,
     types::{Obligation, Type},
 };
@@ -102,7 +102,7 @@ pub(super) fn obligation_cost(obligation: &Obligation) -> u64 {
 
 pub(super) fn charge_metadata(
     namespace: &crate::decl::Namespace,
-    meter: &mut InterfaceMeter,
+    meter: &mut DeclarationMeter,
 ) -> Result<(), Error> {
     meter.work(namespace.name.len() as u64)?;
     // Collection checks duplicate names quadratically; precharge before rebuilding.
@@ -146,7 +146,7 @@ pub(super) fn charge_metadata(
     Ok(())
 }
 
-fn charge_name(name: &Name, meter: &mut InterfaceMeter) -> Result<(), Error> {
+fn charge_name(name: &Name, meter: &mut DeclarationMeter) -> Result<(), Error> {
     meter.work(1)?;
     if name.segments.is_empty() {
         return Err(invalid(0, name.span));
@@ -162,7 +162,7 @@ fn charge_name(name: &Name, meter: &mut InterfaceMeter) -> Result<(), Error> {
 }
 fn charge_doc(
     doc: Option<&crate::documentation::Text>,
-    meter: &mut InterfaceMeter,
+    meter: &mut DeclarationMeter,
 ) -> Result<(), Error> {
     if let Some(doc) = doc {
         meter.nodes(doc.lines.len())?;
@@ -172,12 +172,15 @@ fn charge_doc(
 }
 fn charge_field(
     field: &ast::Field,
-    meter: &mut InterfaceMeter,
+    meter: &mut DeclarationMeter,
 ) -> Result<(), Error> {
     charge_name(&field.name, meter)?;
     charge_doc(field.doc.as_ref(), meter)
 }
-fn charge_arm(arm: &ast::Arm, meter: &mut InterfaceMeter) -> Result<(), Error> {
+fn charge_arm(
+    arm: &ast::Arm,
+    meter: &mut DeclarationMeter,
+) -> Result<(), Error> {
     meter.work(arm.patterns.len() as u64)?;
     meter.work(arm.documentation.len() as u64)?;
     for doc in &arm.documentation {
@@ -192,7 +195,7 @@ fn charge_arm(arm: &ast::Arm, meter: &mut InterfaceMeter) -> Result<(), Error> {
 // Charge each arena/list slot before visiting it, plus copied bytes; duplicates count.
 pub(super) fn charge_module(
     module: &ast::Module,
-    meter: &mut InterfaceMeter,
+    meter: &mut DeclarationMeter,
 ) -> Result<(), Error> {
     meter.nodes(module.comments.len())?;
     charge_doc(module.doc.as_ref(), meter)?;
@@ -218,7 +221,7 @@ pub(super) fn charge_module(
 }
 fn charge_expression(
     expr: &ast::Expr,
-    meter: &mut InterfaceMeter,
+    meter: &mut DeclarationMeter,
 ) -> Result<(), Error> {
     match &expr.kind {
         ExprKind::Group(ids)
@@ -267,7 +270,7 @@ fn charge_expression(
 }
 fn charge_pattern(
     pattern: &ast::Pattern,
-    meter: &mut InterfaceMeter,
+    meter: &mut DeclarationMeter,
 ) -> Result<(), Error> {
     match &pattern.kind {
         PatternKind::Tuple(ids) | PatternKind::List(ids) => {
@@ -292,7 +295,7 @@ fn charge_pattern(
 }
 fn charge_type(
     ty: &ast::Type,
-    meter: &mut InterfaceMeter,
+    meter: &mut DeclarationMeter,
 ) -> Result<(), Error> {
     match &ty.kind {
         TypeKind::Sum(ids)
@@ -328,7 +331,7 @@ fn charge_type(
 }
 fn charge_item(
     item: &ast::Item,
-    meter: &mut InterfaceMeter,
+    meter: &mut DeclarationMeter,
 ) -> Result<(), Error> {
     charge_doc(item.doc.as_ref(), meter)?;
     match &item.kind {
@@ -380,7 +383,7 @@ fn charge_item(
 }
 fn charge_member(
     member: &ast::Member,
-    meter: &mut InterfaceMeter,
+    meter: &mut DeclarationMeter,
 ) -> Result<(), Error> {
     match member {
         ast::Member::Field(field) => {
@@ -401,7 +404,7 @@ fn charge_member(
 }
 fn charge_impl_member(
     member: &ast::ImplMember,
-    meter: &mut InterfaceMeter,
+    meter: &mut DeclarationMeter,
 ) -> Result<(), Error> {
     match member {
         ast::ImplMember::Named { name, doc, .. } => {

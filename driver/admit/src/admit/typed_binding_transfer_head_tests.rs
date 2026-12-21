@@ -2,7 +2,7 @@ use crate::decl::Declarations;
 use crate::{
     admit::{producer::CheckedSession, transfer},
     meter::{
-        interface::Limits,
+        declarations::Limits,
         transfer::{TransferError, TransferLimits},
         ProducerLimits, RunBound, RunError,
     },

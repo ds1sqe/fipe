@@ -7,7 +7,7 @@
 //! This example builds a greeting offer and adds it to the host's offers.
 //!
 //! ```
-//! use fipe_base::meter::{interface::Limits, OfferLimits};
+//! use fipe_base::meter::{declarations::Limits, OfferLimits};
 //! use fipe_host_contract::{
 //!     offers::{Offer, Offers, Transport},
 //!     CheckedDeclaration, CheckedDeclarations,
@@ -40,7 +40,7 @@
 
 extern crate alloc;
 
-use fipe_base::meter::interface::Limits;
+use fipe_base::meter::declarations::Limits;
 use fipe_base::meter::{OfferLimits, RunError};
 use fipe_base::{meter, token};
 use fipe_hir::hir;

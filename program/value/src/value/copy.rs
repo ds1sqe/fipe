@@ -6,7 +6,7 @@ use crate::hir::{
     owned::{Forest, Predicates},
     Kind as K,
 };
-use crate::meter::{interface::Error, PrepareError, RunBound, RunMeter};
+use crate::meter::{declarations::Error, PrepareError, RunBound, RunMeter};
 use crate::value::typework;
 use alloc::{boxed::Box, rc::Rc, string::String, vec::Vec};
 

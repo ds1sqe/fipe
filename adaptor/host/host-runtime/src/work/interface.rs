@@ -4,7 +4,9 @@ use super::routing::native_io;
 use super::time::TimeReply;
 use super::{DataOp, Rc, Refusal, Span, TimeGroups, Value};
 use fipe_admit::admit::CheckedMachine;
-use fipe_base::meter::{interface::Limits as InterfaceLimits, OfferLimits};
+use fipe_base::meter::{
+    declarations::Limits as DeclarationLimits, OfferLimits,
+};
 use fipe_host_contract::declarations;
 use fipe_host_contract::{
     offers::{Offer, Offers, Transport},
@@ -221,7 +223,7 @@ pub(super) fn offers(
     let checked_declarations = CheckedDeclarations::check(
         declarations,
         &[],
-        InterfaceLimits::default(),
+        DeclarationLimits::default(),
     )
     .unwrap();
     let offer_rows = checked_declarations

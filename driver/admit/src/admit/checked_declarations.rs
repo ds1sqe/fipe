@@ -1,6 +1,6 @@
 //! Bounded source correspondence. A successful comparison grants no execution authority.
 use crate::infer::catalog::CheckedDeclarations;
-use crate::meter::interface::{Error, Limits};
+use crate::meter::declarations::{Error, Limits};
 use crate::{ast, decl::Declarations};
 use alloc::string::String;
 

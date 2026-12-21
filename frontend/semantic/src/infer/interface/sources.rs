@@ -9,7 +9,7 @@ use super::{
 use crate::{
     ast::{self, Entry, ExprId, ExprKind, ItemKind, TypeId},
     infer::{contracts, files, last, lower, Infer},
-    meter::interface::Error,
+    meter::declarations::Error,
     resolve::Origin,
     token::Span,
     typed::{
