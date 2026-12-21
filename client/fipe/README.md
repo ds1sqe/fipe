@@ -523,7 +523,10 @@ declaration text are printed exactly as stored, each line indented by four
 spaces, so a line of the file never reads as a label; a newline in them stays
 a newline, and any other control character is shown as an escape such as
 `\u{1b}` or `\t`. A value that has no written type shows its whole binding as
-its declaration. The layout is this release's, not a promised format.
+its declaration. The view leaves out the members that no export reaches, each
+member's list of the members its declaration refers to, and the spans into the
+source text; the file holds them and this view does not show them. The layout
+is this release's, not a promised format.
 
 Bytes that are not a `.fipei` print the catalogue entry of the cause to
 standard error and exit 1, for example `ART010` for a changed byte. A file that

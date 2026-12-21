@@ -237,12 +237,14 @@ fn a_file_the_command_wrote_is_shown_with_its_sources_and_exports() {
     assert_source_lines(&out, &dir, "std.fipei");
 }
 
-/// A tool run with no library to read gives the same text: the view
-/// reads the file only. The file is copied to a directory of its own,
-/// the cache directory points at a path that does not exist, and
-/// nothing is created.
+/// The same bytes give the same text from a directory of their own,
+/// with the cache directory and the home directory pointing at a path
+/// that does not exist, and nothing is created. This does not show that
+/// the tool reads no library: a run that prepared the standard library
+/// first would give the same text, only later. That the view calls
+/// nothing but the reader is in the code of `interface_show.rs`.
 #[test]
-fn the_same_bytes_give_the_same_view_with_no_library_at_hand() {
+fn the_same_bytes_give_the_same_view_from_another_directory_and_home() {
     let dir = scratch("show-no-library");
     written_by_the_tool(&dir, "std.fipei");
     let (expected, _, _) = show(&dir, "std.fipei");
@@ -385,19 +387,31 @@ fn wrong_use_is_a_command_error_with_exit_two() {
     );
     let (out, err, code) = interface(&dir, &["--show"]);
     assert_eq!((out.as_str(), code), ("", 2));
-    assert!(err.starts_with("error[CLI005] cli.missing-value: --show takes a value\nusage: fipe run FILE"), "{err}");
+    let first = "error[CLI005] cli.missing-value: --show takes a value\n";
+    assert!(
+        err.starts_with(&format!("{first}usage: fipe run FILE")),
+        "{err}"
+    );
     assert_eq!(names(&dir), ["std.fipei"]);
 }
 
 /// Replace `from` by `to`, of equal length, in the file's bytes and seal
 /// the file again with the digest of the new bytes.
 fn edited(dir: &Path, from: &str, to: &[u8], file: &str) {
+    edited_nth(dir, from, to, 0, file);
+}
+
+/// As `edited`, for the `nth` place (from 0) where `from` occurs.
+fn edited_nth(dir: &Path, from: &str, to: &[u8], nth: usize, file: &str) {
     let mut bytes = fs::read(dir.join("std.fipei")).unwrap();
     assert_eq!(from.len(), to.len());
     let at = bytes
         .windows(from.len())
-        .position(|window| window == from.as_bytes())
-        .unwrap();
+        .enumerate()
+        .filter(|(_, window)| *window == from.as_bytes())
+        .nth(nth)
+        .unwrap()
+        .0;
     bytes[at..at + to.len()].copy_from_slice(to);
     let end = bytes.len() - 32;
     let mut digest = Sha256::new();
@@ -520,4 +534,51 @@ fn the_usage_lists_the_mode_and_its_one_sentence_about_the_layout() {
         assert!(usage.lines().any(|shown| shown == line), "{line}");
     }
     assert!(usage.is_ascii());
+}
+
+/// A line feed in a name is shown as `\n` on its label line, so the
+/// name cannot start a line of its own. `name` is changed at its `nth`
+/// place in the standard file: its last byte, or its second byte for
+/// the package, becomes a line feed; the file is sealed again.
+fn assert_name_shown_escaped(name: &str, nth: usize, fragment: &str) {
+    let dir = scratch(&format!("show-name-{}-{nth}", name.replace('.', "-")));
+    written_by_the_tool(&dir, "std.fipei");
+    let mut changed = name.as_bytes().to_vec();
+    let at = if nth == 0 && name == "std" {
+        1
+    } else {
+        name.len() - 1
+    };
+    changed[at] = b'\n';
+    edited_nth(&dir, name, &changed, nth, "name.fipei");
+    let (out, err, code) = show(&dir, "name.fipei");
+    assert_eq!((err.as_str(), code), ("", 0));
+    assert!(out.contains(fragment), "{out}");
+    assert!(out.chars().all(|ch| ch == '\n' || !ch.is_control()));
+    assert_eq!(out.lines().filter(|l| l.starts_with("export ")).count(), 2);
+}
+
+#[test]
+fn a_line_feed_in_the_package_name_is_shown_escaped() {
+    assert_name_shown_escaped("std", 0, "package s\\nd revision 1\n");
+}
+
+#[test]
+fn a_line_feed_in_a_source_name_is_shown_escaped() {
+    let line = "source file std.en\\n revision 1 digest ";
+    assert_name_shown_escaped("std.env", 0, line);
+}
+
+#[test]
+fn a_line_feed_in_an_export_path_is_shown_escaped() {
+    let block =
+        "\nexport std.path.pars\\n\nkind value\noriginal std.path.parse\n";
+    assert_name_shown_escaped("std.path.parse", 1, block);
+}
+
+#[test]
+fn a_line_feed_in_an_original_name_is_shown_escaped() {
+    let block =
+        "export std.path.parse\nkind value\noriginal std.path.pars\\n\n";
+    assert_name_shown_escaped("std.path.parse", 0, block);
 }
