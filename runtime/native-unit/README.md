@@ -45,8 +45,9 @@ carry the original repeated name. A prepared source keeps the library
 label `LIB002`. The name in a diagnostic quotes control characters.
 
 `Unit::decode` reads the source rows. Compiling the unit checks for
-the main entry and host file named `main`, then repeated host and file
-names. `Envelope::decode` checks the end of the input before looking for
+the entry, its first row whatever its name, then repeated host and file
+names. A host file named `main` is an ordinary name.
+`Envelope::decode` checks the end of the input before looking for
 repeated host, file and prepared sources in that order. A host list
 includes `commands`. A cache entry name is checked for a repeat after
 reading its value.

@@ -77,6 +77,46 @@ signature is monomorphic. `pub use module` re-exports the module binding;
 visibility. Public module chains retain their namespaces, for example
 `foo.bar.baz.x`. Re-exporting a private name is a check error. There is no `mod`.
 
+## The entry
+
+The entry is the file or text the caller hands to a tool or to the API. The
+caller names it by handing it over; the tool marks that module as the entry
+and no module is the entry because of its name. `fipe run`, `fipe check`,
+`fipe build` and the debugger's `program` take a file; the REPL has no entry,
+each line being a session line.
+
+`main` is an ordinary module name. A host declaration module and a file
+module may be named `main`, beside an entry of any name, and each loads, runs
+and faults as it would under another name. A fault line names its module by
+label (`fault in main at 2:37: ...`); the entry's label is `main` too, so the
+line and column are read in the text of the module that holds the fault, and
+a debugger shows that module's file. In a fault line the entry is labelled
+`main`, and a module named `main` prints the same label; `fipe run` prints
+no file name, so the two differ only by the line and column, which are read
+in the source, while the REPL and the debugger show the file. No error id
+is raised for the name `main`: HST004 stays in the catalogue because an id
+is permanent.
+
+The entry may end with a function that leaves one spot open. A `String` spot
+takes the input as UTF-8 text and a `Vec<U8>` spot takes its bytes. `fipe run`
+and a built executable read the input from standard input; a debugger launch
+takes it from its `input` field. An entry with no open spot ignores the input.
+A refused input ends the run before any effect, and `fipe run` exits with
+status 2:
+
+| Input | Error |
+| --- | --- |
+| standard input that is not UTF-8, for a `String` spot | HST008 `host.input-utf8` |
+| a spot of another type | HST006 `host.input-spot` |
+| more than one open spot | ADM010 `admission.input-arity` |
+
+A debugger launch with a spot of another type or with two open spots fails,
+with the same message. A built executable with a spot of another type exits
+with status 2 and the same message, and `fipe build` does not build an entry
+with two open spots. `fipe check` does not fill spots, so it accepts both
+entries. Otherwise `fipe run` exits 0 with a value, 1 with an `Err` or a
+fault, and 2 when it could not run, as when the file cannot be read.
+
 ## Nested host namespaces
 
 A host registers each module by its full dotted identity, for example

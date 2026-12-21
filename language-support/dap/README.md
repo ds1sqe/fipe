@@ -71,10 +71,9 @@ The settings `cwd`, `allowWrite`, `args` and `input` apply only to live runs.
   from the trace. Setting both `host` and `hostProfile` fails the launch.
 - `host` selects a directory of host declarations for legacy launches.
   `commands.fipe` supplies the command namespace. Other `*.fipe` files
-  supply host modules named by their stems. A host module named `main`
-  causes launch to fail with
-  `error[HST004] host.main: host file main.fipe conflicts with the program entry`.
-  A file module named `main` remains valid. Without `host`, the adapter uses
+  supply host modules named by their stems. `main` is an ordinary name: a
+  host module or a file module named `main` loads, and a fault in it stops
+  in its own file. Without `host`, the adapter uses
   the std host's declarations (`adaptor/host/host/decl`).
 - `trace`: a trace fixture of the crate's conformance host
   (`tests/fixtures/traces/*.txt`, its format in

@@ -105,14 +105,14 @@ recovery; it does not repeatedly run the whole-source query while feeding lines.
 
 `Repl::host_sources` accepts declarations by their full module names, including
 `text.open`. Supply `commands` first when present, then modules in dependency
-order. A host module named `main` is refused with
-`error[HST004] host.main: host file main.fipe conflicts with the program entry`.
-The current host stays in place. A file module named `main` remains valid.
+order. A host module named `main` is an ordinary module: it loads, and a
+fault in it is located in its own text, as for any other name. A refused
+declaration leaves the current host in place. A file module named `main`
+is valid too.
 
 The directory-based `:host` command reads the conformance host's fixed file
 list. Custom hosts should supply named sources through the API. An embedder
 that calls `Repl::with_prepared_host` supplies its own prepared library.
-The REPL does not check that library's host declarations for the name `main`.
 
 Each `Out::File { id, path }` and `Out::Call { id }` carries an opaque
 `RequestId`. Pass that ID to `file(&id, &path, text)` or `answer(&id)` and handle
