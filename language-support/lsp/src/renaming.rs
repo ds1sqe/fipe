@@ -331,11 +331,32 @@ impl Server {
         self.edit_reply(edits, &old, new)
     }
 
+    /// Where the byte `offset` of `text` is, for a message: the file, or
+    /// this document when it has no path, then its line and column in
+    /// the unit of the client's positions, both counted from 1.
+    fn shared_place(
+        &self,
+        path: Option<&Path>,
+        text: &str,
+        offset: usize,
+    ) -> String {
+        let at = position::position(text, offset, self.encoding);
+        let file = path.map_or_else(
+            || String::from("this document"),
+            |path| display_path(path).into_owned(),
+        );
+        format!(
+            "in {file} at line {}, column {}",
+            u64::from(at.line) + 1,
+            u64::from(at.character) + 1
+        )
+    }
+
     /// The edits as the reply. Only a request that would return edits
     /// can find that one of them is a shared field name.
     fn edit_reply(&self, edits: Changes, old: &str, new: &str) -> Answer {
         let mut files = Vec::new();
-        for file in edits.files.into_values() {
+        for (path, file) in edits.files {
             let address = file.address.as_ref().map_err(|path| {
                 (
                     -32803,
@@ -348,26 +369,30 @@ impl Server {
                     ),
                 )
             })?;
-            files.push((address.clone(), file));
+            files.push((address.clone(), path, file));
         }
-        if new != old
-            && files.iter().any(|(_, file)| {
-                rename::changes_shared_field(&file.text, &file.spans)
+        let shared = if new == old {
+            None
+        } else {
+            files.iter().find_map(|(_, path, file)| {
+                let start = rename::shared_field(&file.text, &file.spans)?;
+                Some(self.shared_place(path.as_deref(), &file.text, start))
             })
-        {
+        };
+        if let Some(place) = shared {
             return Err((
                 -32803,
                 labelled(
                     &cli::LSP_RENAME_SHORTHAND,
                     format_args!(
                         "cannot replace `{old}` with `{new}`: `{old}` is \
-                         also a record field name in an affected file"
+                         also a record field name {place}"
                     ),
                 ),
             ));
         }
         let mut changes = serde_json::Map::new();
-        for (address, file) in files {
+        for (address, _, file) in files {
             let edits: Vec<Value> = file.spans.iter().map(|span| {
                 json!({
                     "range": position::range(&file.text, *span, self.encoding),

@@ -230,10 +230,15 @@ macro_rules! with_server {
                 "The language server cannot rename a field or member.",
                 "A field or member can appear on values of different \
                  types. The rename operation can select the head of a \
-                 chain but cannot update a member throughout the program.",
-                "Edit the declaration and the uses of that member by hand. \
-                 To rename the value or type at the head of the chain, \
-                 place the cursor on its name.";
+                 chain but cannot update a member throughout the program. \
+                 A field label in a record, as in Point { answer: answer }, \
+                 names a field of the record type: it is neither the \
+                 value after the colon nor the type.",
+                "Edit the declaration and the uses of that field or member \
+                 by hand. To rename the value or type at the head of the \
+                 chain, place the cursor on its name. For a field label, \
+                 rename the value after the colon, or the record type at \
+                 its own name.";
 
             LSP_RENAME_EXTERNAL: "CLI147", "cli.lsp.rename-external", Refused,
                 "This rename requires a change outside the editable sources.",
@@ -339,10 +344,15 @@ macro_rules! with_server {
                 "In Point { answer } the word answer is the field and \
                  also the value or binding. Changing it would change \
                  which field the program reads or writes, and rename \
-                 does not change fields.",
-                "Write both names, such as Point { answer: answer, .. } \
-                 = make for a pattern or Point { answer: answer } for a \
-                 construction. Then rename the name after the colon.";
+                 does not change fields. The word can be at the cursor or \
+                 in another script that the rename reaches. For a word at \
+                 the cursor the message gives no place; for another one it \
+                 gives that file and place.",
+                "Write both names where the word is: at the cursor, or at \
+                 the file and place the message gives, such as Point { \
+                 answer: answer, .. } = make for a pattern or Point { \
+                 answer: answer } for a construction. Then rename the \
+                 name after the colon.";
         }
     };
 }

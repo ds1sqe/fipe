@@ -80,16 +80,21 @@ pub(crate) fn field_labels(
         })
 }
 
-/// Whether one of `spans` of `text` is a shared field name.
-pub(crate) fn changes_shared_field(
+/// The byte offset in `text` of the first of `spans` that is a shared
+/// field name.
+pub(crate) fn shared_field(
     text: &str,
     spans: &std::collections::BTreeSet<(usize, usize)>,
-) -> bool {
+) -> Option<usize> {
     let module = parse::parse_partial(lex(text));
-    let shared = field_labels(&module).any(|(span, label)| {
-        label == FieldLabel::Shared && spans.contains(&(span.start, span.end))
-    });
-    shared
+    let shared: Vec<(usize, usize)> = field_labels(&module)
+        .filter(|(_, label)| *label == FieldLabel::Shared)
+        .map(|(span, _)| (span.start, span.end))
+        .collect();
+    spans
+        .iter()
+        .find(|span| shared.contains(span))
+        .map(|(start, _)| *start)
 }
 
 /// A cursor on a field label selects no binding. The label is not the

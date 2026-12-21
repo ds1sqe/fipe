@@ -180,6 +180,6 @@ fn a_set_of_edits_is_checked_against_the_shared_names_of_its_file() {
     let separate = text.rfind("answer: 1").unwrap();
     let span = |start: usize| (start, start + 6);
     let spans = |starts: &[usize]| starts.iter().map(|s| span(*s)).collect();
-    assert!(changes_shared_field(text, &spans(&[0, shorthand])));
-    assert!(!changes_shared_field(text, &spans(&[5, separate])));
+    assert_eq!(shared_field(text, &spans(&[0, shorthand])), Some(shorthand));
+    assert_eq!(shared_field(text, &spans(&[5, separate])), None);
 }

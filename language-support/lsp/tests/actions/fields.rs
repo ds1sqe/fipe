@@ -303,3 +303,58 @@ fn another_field_and_an_explicit_binding_keep_their_edits() {
     refused(&replies, 3, &cli::LSP_RENAME_SHORTHAND);
     refused(&replies, 4, &cli::LSP_RENAME_MEMBER);
 }
+
+/// The message of the refusal of reply `id`.
+fn detail(replies: &[Value], id: u64) -> String {
+    let reply = message(replies, id);
+    reply["error"]["message"].as_str().unwrap().to_owned()
+}
+
+#[test]
+fn the_refusal_names_the_script_and_place_of_the_shared_name() {
+    let dir = scratch("shared-place");
+    let lib = dir.join("lib.fipe");
+    let entry = dir.join("entry.fipe");
+    let library = "pub answer = 4\n";
+    let text = "use lib.answer\ntype Point { answer: Integer }\n\
+                p = Point { answer }\np.answer\n";
+    fs::write(&lib, library).unwrap();
+    fs::write(&entry, text).unwrap();
+    let (lib_uri, entry_uri) = (uri(&lib), uri(&entry));
+    let replies = exchange_with_encoding(
+        &[
+            open(&lib_uri, library),
+            open(&entry_uri, text),
+            rename(1, &lib_uri, (0, 4), "result"),
+            rename(2, &entry_uri, (0, 8), "result"),
+        ],
+        &json!({}),
+        "utf-8",
+    );
+    refused(&replies, 1, &cli::LSP_RENAME_SHORTHAND);
+    refused(&replies, 2, &cli::LSP_RENAME_SHORTHAND);
+    for id in [1, 2] {
+        let text = detail(&replies, id);
+        let place = format!("in {} at line 3, column 13", entry.display());
+        assert!(text.ends_with(&place), "{text}");
+        assert!(text.contains("`answer` is also a record field name"));
+    }
+}
+
+#[test]
+fn the_column_of_the_shared_name_is_counted_in_the_encoding() {
+    let dir = scratch("shared-column");
+    let script = uri(&dir.join("main.fipe"));
+    let text = "type Point { answer: Integer }\nanswer = 4\n\
+                p = (\"é🌱\", Point { answer })\np.answer\n";
+    for (encoding, column) in [("utf-8", 24), ("utf-16", 21)] {
+        let replies = exchange_with_encoding(
+            &[open(&script, text), rename(1, &script, (1, 0), "result")],
+            &json!({}),
+            encoding,
+        );
+        refused(&replies, 1, &cli::LSP_RENAME_SHORTHAND);
+        let place = format!("at line 3, column {column}");
+        assert!(detail(&replies, 1).ends_with(&place), "{encoding}");
+    }
+}

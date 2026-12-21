@@ -301,8 +301,11 @@ What the actions do not do:
   gets `CLI146`. In `Point { answer }` one word is both the field and
   the value or binding. A cursor on it gets `CLI157` for every
   replacement, and so does any other rename whose edits would include
-  such a word, in any affected file. Same-spelling requests from a
-  value or binding keep their edits. Write both names, as in
+  such a word, in any affected file; when the word is not at the cursor,
+  that reply names the file and the line and column of the word, which
+  can be in another script.
+  Same-spelling requests from a value or binding keep their edits.
+  Write both names, as in
   `Point { answer: answer, .. } = make` or `Point { answer: answer }`,
   then rename the name after the colon. The label stays and the program
   prints the same result.
