@@ -19,6 +19,8 @@ use std::{mem::size_of_val, rc::Rc};
 
 #[path = "artifact_producer/inferred.rs"]
 mod inferred;
+#[path = "artifact_producer/pairing.rs"]
+mod pairing;
 
 /// Lowers one ceiling of a reader's limits by one.
 type Less = fn(&mut ArtifactLimits);

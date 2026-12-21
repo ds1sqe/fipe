@@ -301,6 +301,107 @@ impl WriteError {
     }
 }
 
+/// Why an interface file does not belong to the package an owner holds.
+///
+/// `index` counts from zero in the list of the interface file that is
+/// checked; it equals the length of that list when the owner has a record
+/// the file lacks.
+///
+/// ```
+/// use fipe_base::artifact::PairError;
+/// let error = PairError::Source { index: 1 };
+/// assert_eq!(error.entry().id, "ART020");
+/// assert_eq!(error.to_string(), "interface source 1 differs from the owner's");
+/// ```
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PairError {
+    /// The interface names another package than the one asked for.
+    Package,
+    /// The interface has another revision than the one asked for.
+    Revision,
+    /// The first source record the owner writes differently.
+    Source { index: usize },
+    /// The first member record the owner writes differently.
+    Member { index: usize },
+    /// The export at `index` names no public member of the owner, or the
+    /// owner writes its record differently.
+    Export { index: usize },
+    /// The owner could not write its interface again.
+    Write(WriteError),
+}
+impl fmt::Display for PairError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Package => {
+                formatter.write_str("interface belongs to another package")
+            }
+            Self::Revision => formatter
+                .write_str("interface revision differs from the one asked for"),
+            Self::Source { index } => write!(
+                formatter,
+                "interface source {index} differs from the owner's"
+            ),
+            Self::Member { index } => write!(
+                formatter,
+                "interface member {index} differs from the owner's"
+            ),
+            Self::Export { index } => write!(
+                formatter,
+                "interface export {index} differs from the owner's or is missing"
+            ),
+            Self::Write(error) => error.fmt(formatter),
+        }
+    }
+}
+impl core::error::Error for PairError {}
+
+impl PairError {
+    /// The catalogue label and the same detail as `Display`.
+    ///
+    /// ```
+    /// use fipe_base::artifact::PairError;
+    /// assert_eq!(
+    ///     PairError::Package.diagnostic().to_string(),
+    ///     "error[ART018] artifact.pair-package: interface belongs to another package"
+    /// );
+    /// ```
+    #[must_use]
+    pub fn diagnostic(&self) -> impl fmt::Display + '_ {
+        fmt::from_fn(move |f| write!(f, "{}: {self}", self.entry().label()))
+    }
+
+    /// The catalogue entry for this pairing error; a `Write` error passes
+    /// on the entry of its own cause.
+    ///
+    /// ```
+    /// use fipe_base::artifact::PairError;
+    /// assert_eq!(PairError::Revision.entry().code, "artifact.pair-revision");
+    /// ```
+    #[must_use]
+    pub const fn entry(&self) -> &'static Entry {
+        match self {
+            Self::Package => &art::PAIR_PACKAGE,
+            Self::Revision => &art::PAIR_REVISION,
+            Self::Source { .. } => &art::PAIR_SOURCE,
+            Self::Member { .. } => &art::PAIR_MEMBER,
+            Self::Export { .. } => &art::PAIR_EXPORT,
+            Self::Write(error) => error.entry(),
+        }
+    }
+
+    /// The diagnostic kind of this pairing error.
+    ///
+    /// ```
+    /// use fipe_base::{artifact::PairError, error::Kind};
+    /// assert_eq!(PairError::Member { index: 0 }.kind(), Kind::Refused);
+    /// ```
+    #[must_use]
+    pub const fn kind(&self) -> Kind {
+        self.entry().kind
+    }
+}
+
 /// A validated `.fipei` artifact that borrows its bytes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InterfaceArtifact<'a> {

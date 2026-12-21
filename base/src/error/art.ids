@@ -15,3 +15,8 @@ ART014 artifact.unretained
 ART015 artifact.lineage
 ART016 artifact.exhausted
 ART017 artifact.output-limit
+ART018 artifact.pair-package
+ART019 artifact.pair-revision
+ART020 artifact.pair-source
+ART021 artifact.pair-member
+ART022 artifact.pair-export

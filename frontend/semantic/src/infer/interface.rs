@@ -5,13 +5,16 @@ use crate::{
     resolve::sources::Prepared,
 };
 use alloc::{collections::BTreeSet, vec::Vec};
-use fipe_base::artifact::{ArtifactLimits, InterfaceArtifact, WriteError};
+use fipe_base::artifact::{
+    ArtifactLimits, InterfaceArtifact, PairError, WriteError,
+};
 
 mod collect;
 mod encode;
 mod lineage;
 mod members;
 mod model;
+mod pair;
 mod paths;
 mod sources;
 
@@ -41,8 +44,9 @@ impl Prepared {
     /// and two writes of one input are byte-equal. A binding or impl
     /// member with no written type is recorded with its whole text as its
     /// declaration and with the members its body calls among its
-    /// dependencies, because its body is what fixes its type. `interface` bounds the
-    /// work of checking the declarations and walking each contract.
+    /// dependencies, because its body is what fixes its type. `interface`
+    /// bounds the work of checking the declarations and walking each
+    /// contract.
     ///
     /// # Errors
     ///
@@ -140,5 +144,98 @@ impl Prepared {
             .map_err(|_| WriteError::Limit)?;
         lineage::assign(&mut model, previous)?;
         encode::encode(package, &model, limits)
+    }
+
+    /// Checks that `artifact`, the `.fipei` of package `package` at
+    /// `revision`, belongs to the sources this owner holds.
+    ///
+    /// The package name and the revision are compared first. Then the
+    /// interface is written again with the export paths of `artifact` and
+    /// `artifact` itself as the earlier interface, under `limits` and
+    /// `interface`, and the result is compared with `artifact` record by
+    /// record. Nothing changed in the owner exactly when the two are equal;
+    /// the walk only names the first record that is not. Exports the owner
+    /// has beyond those of `artifact` are allowed. The checker's
+    /// compatibility test is not used: equal digests and equal declaration
+    /// text from this checker are stricter.
+    ///
+    /// # Errors
+    ///
+    /// [`PairError`]: another package or revision; the first source,
+    /// member or export that differs (an export that names no public
+    /// member of the owner counts as one); or, as `Write`, a refusal of
+    /// writing the interface again (a ceiling, declarations that do not
+    /// check, a source that does not match its text, or a revision that
+    /// cannot advance).
+    ///
+    /// ```
+    /// use fipe_base::artifact::{ArtifactLimits, InterfaceArtifact, PairError};
+    /// use fipe_base::meter::declarations::Limits;
+    /// use fipe_lex::lex::lex;
+    /// use fipe_parse::parse::parse;
+    /// use fipe_semantic::{
+    ///     decl::Declarations,
+    ///     resolve::sources::{Data, OwnedSource, Prepared},
+    /// };
+    /// use std::rc::Rc;
+    ///
+    /// let owner = |text: &str| {
+    ///     Prepared(Rc::new(Data {
+    ///         modules: vec![("lib".into(), parse(lex(text)).unwrap())],
+    ///         sources: vec![OwnedSource {
+    ///             name: "lib".into(),
+    ///             text: text.into(),
+    ///             dependencies: vec![],
+    ///         }],
+    ///         bindings: vec![],
+    ///         declarations: Declarations::new(),
+    ///     }))
+    /// };
+    /// let (limits, work) = (ArtifactLimits::default(), Limits::default());
+    /// let text = "pub twice: Integer -> Integer = x => x + x\n";
+    /// let bytes = owner(text)
+    ///     .write_interface("pkg", &["lib.twice"], None, limits, work)
+    ///     .unwrap();
+    /// let view = InterfaceArtifact::parse(&bytes, limits).unwrap();
+    /// assert_eq!(owner(text).pair_interface(&view, "pkg", 1, limits, work), Ok(()));
+    /// // One character of the source changed: the pair is refused at
+    /// // source 1 (source 0 is the prelude, which the file records too).
+    /// let edited = owner(&text.replace("x + x", "x * x"));
+    /// assert_eq!(
+    ///     edited.pair_interface(&view, "pkg", 1, limits, work),
+    ///     Err(PairError::Source { index: 1 })
+    /// );
+    /// ```
+    pub fn pair_interface(
+        &self,
+        artifact: &InterfaceArtifact<'_>,
+        package: &str,
+        revision: u64,
+        limits: ArtifactLimits,
+        interface: Limits,
+    ) -> Result<(), PairError> {
+        if artifact.package() != package {
+            return Err(PairError::Package);
+        }
+        if artifact.revision() != revision {
+            return Err(PairError::Revision);
+        }
+        let paths: Vec<&str> = artifact
+            .exports()
+            .iter()
+            .map(|export| export.path)
+            .collect();
+        let bytes = self
+            .write_interface(package, &paths, Some(artifact), limits, interface)
+            .map_err(|error| match error {
+                // A path of the artifact: its index counts the artifact's exports.
+                WriteError::Export { index } => PairError::Export { index },
+                other => PairError::Write(other),
+            })?;
+        // The writer charged `bytes` against `limits`, so the reader takes
+        // them; a refusal can only be that ceiling.
+        let again = InterfaceArtifact::parse(&bytes, limits)
+            .map_err(|_| PairError::Write(WriteError::Limit))?;
+        pair::compare(artifact, &again)
     }
 }

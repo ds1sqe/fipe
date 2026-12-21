@@ -167,4 +167,60 @@ catalogue! {
         "Raise the ceiling the reader will use, export fewer paths or \
          split the package. Divide a source longer than 4,294,967,295 \
          bytes.";
+
+    PAIR_PACKAGE: "ART018", "artifact.pair-package", Refused,
+        "The interface belongs to another package.",
+        "Pairing compares the package name the interface file records \
+         with the name the caller gives, before it reads anything \
+         else. The two are equal byte for byte or the file is not the \
+         interface of that package.",
+        "Pair the file with the package that wrote it, or give the \
+         name the file records. Write the interface again for this \
+         package if the name is the one that changed.";
+
+    PAIR_REVISION: "ART019", "artifact.pair-revision", Refused,
+        "The interface has another revision than the one asked for.",
+        "Pairing compares the package revision the interface file \
+         records with the revision the caller expects, after the \
+         package name and before the sources. A revision of the same \
+         package is a label, so a file of another revision is not the \
+         one the caller was given.",
+        "Pass the revision of the file that was published with the \
+         package, or fetch the file of the revision asked for.";
+
+    PAIR_SOURCE: "ART020", "artifact.pair-source", Refused,
+        "A source of the interface differs from the owner's.",
+        "Pairing writes the interface again from the owner, with the \
+         export paths of the file and the file as the earlier \
+         interface, and compares each record. A source differs in its \
+         digest, its declaration text or its revision, or the owner \
+         has a source the file lacks or lacks one it lists. The index \
+         counts the file's sources from zero.",
+        "Write the interface again from the owner's sources and \
+         publish it with the package. Check that the file belongs to \
+         these sources and not to an earlier or a later edit.";
+
+    PAIR_MEMBER: "ART021", "artifact.pair-member", Refused,
+        "A member of the interface differs from the owner's.",
+        "Every source matches, but a member differs in its name, \
+         kind, spans, dependencies or the source it belongs to, or \
+         the owner has a member the file lacks or lacks one it \
+         lists. The owner writes its members again from the same \
+         sources, so the file was not written by this checker from \
+         them. The index counts the file's members from zero.",
+        "Write the interface again from the owner's sources and \
+         publish it with the package. Do not edit the records or \
+         the declaration text of a file by hand.";
+
+    PAIR_EXPORT: "ART022", "artifact.pair-export", Refused,
+        "An export of the interface differs from the owner's.",
+        "Sources and members match, but an export path no longer \
+         names a public member of the owner, or names another \
+         member than the file records. A changed public use or a \
+         removed export gives this refusal. The index counts the \
+         file's exports from zero. Exports the owner has beyond the \
+         file do not matter.",
+        "Restore the public member or the public use the path names, \
+         or write the interface again and publish it with the \
+         package.";
 }

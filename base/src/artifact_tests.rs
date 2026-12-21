@@ -1,4 +1,4 @@
-use super::{art, ArtifactError, Kind, WriteError};
+use super::{art, ArtifactError, Kind, PairError, WriteError};
 use crate::meter::declarations::{Bound, Error as Interface};
 use alloc::{format, string::ToString};
 
@@ -17,7 +17,7 @@ fn reader_errors_follow_catalogue_order() {
         (ArtifactError::Integrity, Kind::Corrupt),
         (ArtifactError::Limit { at: 32 }, Kind::Limit),
     ];
-    assert_eq!(cases.len() + 6, art::ALL.len());
+    assert_eq!(cases.len() + 11, art::ALL.len());
     for ((error, kind), &entry) in cases.into_iter().zip(art::ALL) {
         assert_eq!(error.entry(), entry);
         assert_eq!(error.kind(), kind);
@@ -38,7 +38,7 @@ fn writer_errors_follow_catalogue_order_after_the_reader_errors() {
         (WriteError::Exhausted, Kind::Refused),
         (WriteError::Limit, Kind::Limit),
     ];
-    assert_eq!(cases.len() + 11, art::ALL.len());
+    assert_eq!(cases.len() + 16, art::ALL.len());
     for ((error, kind), &entry) in cases.into_iter().zip(&art::ALL[11..]) {
         assert_eq!(error.entry(), entry);
         assert_eq!(error.kind(), kind);
@@ -60,4 +60,32 @@ fn an_interface_error_keeps_the_entry_of_its_cause() {
         format!("{}", error.diagnostic()),
         format!("{}: {inner}", inner.entry().label())
     );
+}
+
+#[test]
+fn pairing_errors_follow_catalogue_order_after_the_writer_errors() {
+    let cases = [
+        (PairError::Package, Kind::Refused),
+        (PairError::Revision, Kind::Refused),
+        (PairError::Source { index: 2 }, Kind::Refused),
+        (PairError::Member { index: 5 }, Kind::Refused),
+        (PairError::Export { index: 0 }, Kind::Refused),
+    ];
+    assert_eq!(cases.len() + 17, art::ALL.len());
+    for ((error, kind), &entry) in cases.into_iter().zip(&art::ALL[17..]) {
+        assert_eq!(error.entry(), entry);
+        assert_eq!(error.kind(), kind);
+        assert_eq!(
+            format!("{}", error.diagnostic()),
+            format!("error[{}] {}: {error}", entry.id, entry.code)
+        );
+    }
+}
+
+#[test]
+fn a_write_error_inside_a_pairing_error_keeps_its_entry() {
+    let error = PairError::Write(WriteError::Exhausted);
+    assert_eq!(error.entry(), WriteError::Exhausted.entry());
+    assert_eq!(error.kind(), Kind::Refused);
+    assert_eq!(error.to_string(), WriteError::Exhausted.to_string());
 }
