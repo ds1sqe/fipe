@@ -23,6 +23,8 @@ mod preflight;
 mod probe;
 mod projection;
 mod projector;
+#[cfg(test)]
+mod reach;
 mod sources;
 mod syntax;
 mod validate;
@@ -33,6 +35,8 @@ pub use check::{check, check_context_bounded};
 pub use compatible::{compatible, compatible_builtin_type, corresponding};
 pub use preflight::{copy_files_without, preflight_declarations};
 pub use projection::Projection;
+#[cfg(test)]
+pub(crate) use reach::{Reach, Subject};
 
 #[cfg(test)]
 use crate::{
@@ -84,3 +88,7 @@ mod probe_memo_tests;
 #[cfg(test)]
 #[path = "declarations_resolution_memo_tests.rs"]
 mod resolution_memo_tests;
+
+#[cfg(test)]
+#[path = "declarations_reach_tests.rs"]
+mod reach_tests;

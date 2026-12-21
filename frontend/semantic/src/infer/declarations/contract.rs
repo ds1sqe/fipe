@@ -165,41 +165,9 @@ impl Projector<'_> {
         ty: &Type,
         home: &Origin,
     ) -> Result<(), Error> {
-        fn names(ty: &Type, found: &mut Vec<TypeName>) {
-            match ty {
-                Type::Named { name, arguments } => {
-                    found.push(name.clone());
-                    for ty in arguments {
-                        names(ty, found);
-                    }
-                }
-                Type::Tuple(parts)
-                | Type::Sum(parts)
-                | Type::Either(parts)
-                | Type::Both(parts) => {
-                    for ty in parts {
-                        names(ty, found);
-                    }
-                }
-                Type::Not(ty) => names(ty, found),
-                Type::Limited { name, meaning } => {
-                    names(name, found);
-                    names(meaning, found);
-                }
-                Type::Function { parameter, result }
-                | Type::Array {
-                    element: parameter,
-                    length: result,
-                } => {
-                    names(parameter, found);
-                    names(result, found);
-                }
-                _ => {}
-            }
-        }
         let ty = ty.rehome(home);
         let mut found = Vec::new();
-        names(&ty, &mut found);
+        type_names(&ty, &mut found);
         if found.iter().all(|name| self.named_seen.contains(name)) {
             return Ok(());
         }
@@ -239,5 +207,39 @@ impl Projector<'_> {
             self.named_schema(schema)?;
         }
         Ok(())
+    }
+}
+
+/// Each nominal type `ty` names, in order of appearance.
+pub(super) fn type_names(ty: &Type, found: &mut Vec<TypeName>) {
+    match ty {
+        Type::Named { name, arguments } => {
+            found.push(name.clone());
+            for ty in arguments {
+                type_names(ty, found);
+            }
+        }
+        Type::Tuple(parts)
+        | Type::Sum(parts)
+        | Type::Either(parts)
+        | Type::Both(parts) => {
+            for ty in parts {
+                type_names(ty, found);
+            }
+        }
+        Type::Not(ty) => type_names(ty, found),
+        Type::Limited { name, meaning } => {
+            type_names(name, found);
+            type_names(meaning, found);
+        }
+        Type::Function { parameter, result }
+        | Type::Array {
+            element: parameter,
+            length: result,
+        } => {
+            type_names(parameter, found);
+            type_names(result, found);
+        }
+        _ => {}
     }
 }

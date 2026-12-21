@@ -18,6 +18,8 @@ pub(crate) mod accepted;
 mod bindings;
 mod declared;
 mod documentation;
+#[cfg(test)]
+mod exports;
 mod imports;
 mod members;
 pub(crate) mod phase;
@@ -42,6 +44,8 @@ pub(crate) use declared::{
     resolve_declared_expression_in_sources, resolve_declared_source_in_sources,
     resolve_original_context_catalog, resolve_original_context_source,
 };
+#[cfg(test)]
+pub(crate) use exports::{exported, public_impl_member};
 pub(crate) use imports::imported_type_sources;
 pub use imports::{
     imported_modules, imported_modules_after, imported_modules_sources,
@@ -626,3 +630,6 @@ mod original_context_tests;
 
 #[cfg(test)]
 mod teardown_tests;
+
+#[cfg(test)]
+mod exports_tests;
