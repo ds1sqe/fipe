@@ -15,13 +15,13 @@ catalogue! {
 
     SHADOWED: "HST003", "host.shadowed", Name,
         "An adjacent path conflicts with an import from the prepared library.",
-        "The loader checks host declarations first. If the profile's \
+        "The loader checks host declarations first. If the source profile's \
          prepared library supplies the import root, the loader refuses \
          a file or directory named <root>.fipe beside the entry without \
          reading it. For use std.path the root is normally std and the \
          path is std.fipe. An alias can change the root, so follow the \
          name in the message.",
-        "To use the profile source, move the adjacent path aside. To \
+        "To use the source profile library, move the adjacent path aside. To \
          use a local module, give its file a distinct name and update \
          the imports and references to it.";
 
@@ -134,7 +134,7 @@ catalogue! {
 
     ARGUMENT_UTF8: "HST018", "host.argument-utf8", Usage,
         "A command argument is not UTF-8.",
-        "The selected profile requires command arguments as text. \
+        "The selected source profile requires command arguments as text. \
          The fipe command checks file names and options too. A built \
          Standard program checks the arguments after its own name.",
         "Check the escaped bytes in the reported argument. Use a UTF-8 \

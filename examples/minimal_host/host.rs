@@ -333,7 +333,7 @@ pub fn offers() -> Rc<Offers<'static, Store, Reply>> {
     ];
     Rc::new(
         Offers::new(checked_declarations, offer_rows, OfferLimits::default())
-            .expect("valid profile"),
+            .expect("valid offers"),
     )
 }
 

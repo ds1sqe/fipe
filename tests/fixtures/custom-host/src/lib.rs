@@ -279,7 +279,7 @@ fn offers(
         .collect();
     Rc::new(
         Offers::new(checked_declarations, offer_rows, OfferLimits::default())
-            .expect("valid profile"),
+            .expect("valid offers"),
     )
 }
 

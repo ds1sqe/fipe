@@ -144,7 +144,10 @@ impl Host {
         let table =
             fipe_host::Host::offers(profile.checked_declarations(store))
                 .map_err(|error| {
-                    format!("the std profile: {}", error.diagnostic())
+                    format!(
+                        "the host's offers were refused: {}",
+                        error.diagnostic()
+                    )
                 })?;
         let machine = CheckedMachine::new(Rc::new(table), None);
         Ok(Self::Std(Box::new(host), Box::new(machine)))

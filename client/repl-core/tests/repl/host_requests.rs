@@ -4,7 +4,7 @@ use super::*;
 
 #[test]
 #[should_panic(
-    expected = "cannot create the REPL: the host's profile is refused: \
+    expected = "cannot create the REPL: the host's offers were refused: \
          error[ADM022] admission.invalid-call: the machine cannot accept \
          this operation in its current state"
 )]

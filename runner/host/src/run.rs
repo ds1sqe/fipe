@@ -652,7 +652,7 @@ pub fn bound<P>(
     bind(checked_declarations)
         .or_else(|_| bind(cold()))
         .unwrap_or_else(|error| {
-            panic!("the std profile: {}", error.diagnostic())
+            panic!("the host's offers were refused: {}", error.diagnostic())
         })
 }
 

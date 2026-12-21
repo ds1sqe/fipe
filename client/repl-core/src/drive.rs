@@ -275,7 +275,7 @@ impl<H> Repl<H> {
                                 Rc::clone(offers),
                                 RunLimits::default(),
                             )
-                            .expect("an idle machine takes any profile");
+                            .expect("an idle machine takes any offers");
                     }
                     out.write(format!("host: {}\n", self.host_dir).as_bytes());
                 }

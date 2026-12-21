@@ -26,7 +26,7 @@ catalogue! {
 
     MALFORMED: "NAT004", "native.malformed", Corrupt,
         "The data does not fit the native encoding.",
-        "Headers, profiles, text and numbers must fit their formats. \
+        "Headers, source profiles, text and numbers must fit their formats. \
          Floats must be finite. Value depth is at most 256 and references \
          name completed containers in this message. Envelopes and \
          embedded entry lists must end exactly after their last field.",
@@ -102,11 +102,11 @@ catalogue! {
          sources and steps needed to repeat the result.";
 
     LEGACY_ENVELOPE: "NAT013", "native.legacy-envelope", Usage,
-        "The Legacy profile cannot build a library envelope.",
-        "Only the Standard and None profiles supply the prepared \
+        "The Legacy source profile cannot build a library envelope.",
+        "Only the Standard and None source profiles supply the prepared \
          library that an envelope carries.",
         "For Legacy, pass the host sources and files to Unit::build \
-         or Unit::new_checked. Use Envelope for a library profile.";
+         or Unit::new_checked. Use Envelope for a source profile with a library.";
 
     FINGERPRINT: "NAT014", "native.fingerprint", Corrupt,
         "The native fingerprints differ.",

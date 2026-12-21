@@ -182,7 +182,9 @@ fn execute(
         .map_err(|error| error.diagnostic())?;
     let offers =
         Offers::new(checked_declarations, offer_rows, OfferLimits::default())
-            .map_err(|error| format!("profile: {}", error.diagnostic()))?;
+            .map_err(|error| {
+            format!("the host's offers were refused: {}", error.diagnostic())
+        })?;
     let report = Executable::check_script(
         source,
         "main",

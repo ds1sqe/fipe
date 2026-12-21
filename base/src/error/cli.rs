@@ -156,7 +156,7 @@ server::with_server! {
          named -, use ./-.";
 
     NO_SCRIPT_ARGUMENTS: "CLI022", "cli.no-script-arguments", Usage,
-        "The none profile takes neither script arguments nor --no-args.",
+        "The none source profile takes neither script arguments nor --no-args.",
         "The pure library does not include std.env. The --no-args option \
          asks env.args to report that arguments are unavailable.",
         "With --host-profile none, omit --no-args and any arguments after \

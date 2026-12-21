@@ -327,7 +327,7 @@ impl<H> Repl<H> {
         if let Some(offers) = &offers {
             machine
                 .replace_offers(Rc::clone(offers), RunLimits::default())
-                .expect("an idle machine takes any profile");
+                .expect("an idle machine takes any offers");
         }
         Self {
             session,
@@ -650,7 +650,7 @@ fn checked<H>(
         .map(|offers| offers(checked_declarations.clone()).map(Rc::new))
         .transpose()
         .map_err(|error| {
-            format!("the host's profile is refused: {}", error.diagnostic())
+            format!("the host's offers were refused: {}", error.diagnostic())
         })?;
     let refusing =
         Rc::new(refusing(checked_declarations).map_err(|error| {

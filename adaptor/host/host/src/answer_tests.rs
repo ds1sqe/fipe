@@ -29,7 +29,7 @@ fn every_std_member_has_one_entry() {
             member.key
         );
     }
-    crate::Host::offers(checked_declarations).expect("the std profile binds");
+    crate::Host::offers(checked_declarations).expect("the std offers bind");
 }
 
 #[test]

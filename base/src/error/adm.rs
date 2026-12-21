@@ -126,7 +126,9 @@ catalogue! {
         "The host member does not uniquely match the required contract.",
         "The name is present, but admission needs exactly one matching \
          declaration with the required availability. Types, ranges and \
-         refinements can distinguish otherwise similar signatures.",
+         refinements can distinguish otherwise similar signatures. The \
+         code keeps an earlier word: it says interface for what is now \
+         a declaration.",
         "Compare the program's declaration and its dependencies with the \
          host's checked declarations. Use a host implementing that exact \
          contract and rebuild its offers from the matching declarations.";
@@ -175,7 +177,8 @@ catalogue! {
         "An offer does not identify the expected host declaration.",
         "Offers::new checks the selector and full contract against its \
          checked declarations. A selector from another set can refer to \
-         a different member or have no match.",
+         a different member or have no match. The code keeps an earlier \
+         word: it says profile for what is now an offer.",
         "Select the external host or commands member with declaration on \
          the checked declarations passed to Offers::new. Build the offer \
          with that member, including its original ranges and refinements.";
@@ -183,7 +186,9 @@ catalogue! {
     DUPLICATE_OFFER: "ADM021", "admission.duplicate-entry", Usage,
         "Two offers use the same selector.",
         "Offers::new accepts at most one handler per checked declaration. \
-         Changing the transport or handler does not change the selector.",
+         Changing the transport or handler does not change the selector. \
+         The code keeps an earlier word: it says entry for what is now an \
+         offer.",
         "Check each Offer::selector before assembling the list. Register \
          one handler per selector and route any alternatives inside it.";
 
