@@ -330,6 +330,7 @@ pub enum Reason {
     Message(String),
 }
 
+#[deny(clippy::wildcard_enum_match_arm)]
 impl fmt::Display for Reason {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

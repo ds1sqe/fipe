@@ -65,6 +65,7 @@ pub fn check(module: &Module, errors: &mut Vec<Error>) {
         if !headers.contains(&issue.span.start) {
             continue;
         }
+        #[deny(clippy::wildcard_enum_match_arm)]
         let name = match issue.reason {
             crate::documentation::IssueReason::UnknownParameter(name)
             | crate::documentation::IssueReason::AmbiguousParameter(name) => {

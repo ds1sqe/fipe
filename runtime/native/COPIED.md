@@ -62,7 +62,7 @@ source is still hashed, and the drift fixtures of the backend
 | `src/ops/entries.rs` | `backend/vm/src/vm/step.rs` | `cea863f5f78a0191` | the `Enter` statement |
 | `src/ops/casts.rs` | `backend/vm/src/vm/casts.rs` | `2bb144514d3aa316` | the casts' rows |
 | `src/ops/fits.rs` | `backend/vm/src/vm/fits.rs` | `1bca7c4866ff79e8` | the shape a reply must have, whole |
-| `src/ops/fits.rs` | `program/value/src/value/resource.rs` | `2d416d15a23da93d` | proof-independent logical data traversal and visit and edge charges in the native carrier scan |
+| `src/ops/fits.rs` | `program/value/src/value/resource.rs` | `d8581a9a52762d2f` | proof-independent logical data traversal and visit and edge charges in the native carrier scan |
 | `src/ops/fits.rs` | `program/value/src/value/current.rs` | `af6248c658bd405f` | allocation identities used to memoize receiver and reply fits |
 | `src/abi.rs` | `backend/vm/src/vm/frames.rs` | `7a9c3a3d66fa6e3f` | a frame's locals as it opens |
 | `src/start.rs` | `backend/vm/src/vm.rs` | `19dd4c15d913fd03` | input fit before main and replacement of its last line with the applied result |
@@ -71,7 +71,7 @@ source is still hashed, and the drift fixtures of the backend
 | `src/ops/priced/typework.rs` | `program/value/src/value/typework.rs` | `4a3503c6079b451d` | charged type materialization, equality and substitution used by resource pricing |
 | `src/ops/priced/receiver.rs` | `backend/vm/src/vm/fits.rs` | `1bca7c4866ff79e8` | a source or retained receiver fitted at the full price |
 | `src/ops/priced/unpacking.rs` | `backend/vm/src/vm/dispatch.rs` | `a069daf3359d67d7` | operand preflight, charged unpacking and the resource pair |
-| `src/ops/priced.rs` | `program/value/src/value/resource.rs` | `2d416d15a23da93d` | data-only traversal of shared values and its visit and edge charges |
+| `src/ops/priced.rs` | `program/value/src/value/resource.rs` | `d8581a9a52762d2f` | data-only traversal of shared values and its visit and edge charges |
 | `src/ops/priced.rs` | `backend/vm/src/vm.rs` | `19dd4c15d913fd03` | the remaining budget available for resource work |
 | `src/ops/priced.rs` | `backend/vm/src/vm/assign.rs` | `1d0c83a9d1feef88` | validation of a packed field receiver before reading its payload |
 | `src/ops/priced/matches.rs` | `backend/vm/src/vm/resource/matches.rs` | `a2e1fc7dd57eaaca` | concrete types, pattern matching and dispatch row selection |

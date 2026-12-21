@@ -29,6 +29,7 @@ pub(super) fn checked(
     sources: Sources<'_>,
 ) -> Result<Diagnostic, InputError> {
     let mut origin = resolve::Origin::This;
+    #[deny(clippy::wildcard_enum_match_arm)]
     let (span, entry, message) = match error {
         check::Error::Syntax(error) => {
             (error.span, error.reason.entry(), error.reason.to_string())

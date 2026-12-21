@@ -16,6 +16,7 @@ pub enum Unchecked {
     Affix,
 }
 
+#[deny(clippy::wildcard_enum_match_arm)]
 impl fmt::Display for Unchecked {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {

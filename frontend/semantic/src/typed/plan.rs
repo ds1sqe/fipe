@@ -82,6 +82,7 @@ impl core::fmt::Display for Frequency {
         })
     }
 }
+#[deny(clippy::wildcard_enum_match_arm)]
 impl core::fmt::Display for Reason {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str(match self {

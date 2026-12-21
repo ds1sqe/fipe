@@ -177,6 +177,7 @@ pub enum ResourceError {
     InvalidPath { step: usize },
     Budget,
 }
+#[deny(clippy::wildcard_enum_match_arm)]
 impl fmt::Display for ResourceError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if let Self::InvalidPath { step } = self {

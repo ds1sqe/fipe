@@ -37,6 +37,7 @@ pub enum Placed {
 
 /// A check error, placed.
 #[must_use]
+#[deny(clippy::wildcard_enum_match_arm)]
 pub fn check(error: &Error) -> Placed {
     let span = |span: token::Span| (span.start, span.end);
     match error {

@@ -566,6 +566,7 @@ pub fn definition_parts(text: &Text) -> Vec<(Option<String>, Cow<'_, Text>)> {
     result
 }
 
+#[deny(clippy::wildcard_enum_match_arm)]
 impl core::fmt::Display for IssueReason {
     fn fmt(
         &self,
