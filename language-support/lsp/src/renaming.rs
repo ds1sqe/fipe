@@ -328,20 +328,46 @@ impl Server {
                 ),
             ));
         }
-        let mut changes = serde_json::Map::new();
+        self.edit_reply(edits, &old, new)
+    }
+
+    /// The edits as the reply. Only a request that would return edits
+    /// can find that one of them is a shared field name.
+    fn edit_reply(&self, edits: Changes, old: &str, new: &str) -> Answer {
+        let mut files = Vec::new();
         for file in edits.files.into_values() {
-            let address = file.address.map_err(|path| {
+            let address = file.address.as_ref().map_err(|path| {
                 (
                     -32803,
                     labelled(
                         &cli::LSP_RENAME_PATH,
                         format_args!(
                             "cannot make an exact file URI for {}",
-                            display_path(&path)
+                            display_path(path)
                         ),
                     ),
                 )
             })?;
+            files.push((address.clone(), file));
+        }
+        if new != old
+            && files.iter().any(|(_, file)| {
+                rename::changes_shared_field(&file.text, &file.spans)
+            })
+        {
+            return Err((
+                -32803,
+                labelled(
+                    &cli::LSP_RENAME_SHORTHAND,
+                    format_args!(
+                        "cannot replace `{old}` with `{new}`: `{old}` is \
+                         also a record field name in an affected file"
+                    ),
+                ),
+            ));
+        }
+        let mut changes = serde_json::Map::new();
+        for (address, file) in files {
             let edits: Vec<Value> = file.spans.iter().map(|span| {
                 json!({
                     "range": position::range(&file.text, *span, self.encoding),

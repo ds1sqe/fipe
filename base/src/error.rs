@@ -298,6 +298,9 @@ pub mod nat;
 /// assert_eq!(cli::LSP_RENAME_IMPORT.id, "CLI156");
 /// assert_eq!(cli::LSP_RENAME_IMPORT.code, "cli.lsp.rename-import");
 /// assert_eq!(cli::LSP_RENAME_IMPORT.kind, fipe_base::error::Kind::Refused);
+/// assert_eq!(cli::LSP_RENAME_SHORTHAND.id, "CLI157");
+/// assert_eq!(cli::LSP_RENAME_SHORTHAND.code, "cli.lsp.rename-shorthand");
+/// assert_eq!(cli::LSP_RENAME_SHORTHAND.kind, fipe_base::error::Kind::Refused);
 /// assert!(cli::ALL.is_sorted_by_key(|entry| entry.id));
 /// ```
 pub mod cli;

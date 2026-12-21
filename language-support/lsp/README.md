@@ -296,6 +296,16 @@ What the actions do not do:
   through `pub use lib.Light`, change it to `pub use lib`. In each
   client replace `use bridge.Light` with `use bridge.lib` and qualify
   the uses with `lib.` before trying the rename again.
+- A field label in a record expression or pattern never selects the
+  record type. The cursor on the label of `Point { answer: answer }`
+  gets `CLI146`. In `Point { answer }` one word is both the field and
+  the value or binding. A cursor on it gets `CLI157` for every
+  replacement, and so does any other rename whose edits would include
+  such a word, in any affected file. Same-spelling requests from a
+  value or binding keep their edits. Write both names, as in
+  `Point { answer: answer, .. } = make` or `Point { answer: answer }`,
+  then rename the name after the colon. The label stays and the program
+  prints the same result.
 - Signature help knows labeled spots only: a function of bare spots
   answers nothing. Inlay hints and the annotation action write the
   scheme as `fipe-semantic` spells it, with its variables and obligations.

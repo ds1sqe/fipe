@@ -23,6 +23,98 @@ pub(crate) const HOST_NAME: &str = "a prelude or host name cannot be renamed";
 const NO_NAME: (&Entry, &str) =
     (&cli::LSP_RENAME_TARGET, "nothing here can be renamed");
 
+/// A record field label written in a record expression or pattern.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FieldLabel {
+    /// `answer` in `Point { answer: answer }`: only the field.
+    Separate,
+    /// `answer` in `Point { answer }`: one word for the field and for
+    /// the value or binding.
+    Shared,
+}
+
+/// The field labels of every record expression and pattern in `module`,
+/// read from the parsed fields and not from the text around them.
+pub(crate) fn field_labels(
+    module: &ast::Module,
+) -> impl Iterator<Item = (Span, FieldLabel)> + '_ {
+    let outside = |span: Span| {
+        module
+            .malformed
+            .iter()
+            .all(|bad| span.end <= bad.start || bad.end <= span.start)
+    };
+    let expressions = module.expressions.iter().flat_map(|expr| {
+        let ast::ExprKind::Record { fields, .. } = &expr.kind else {
+            return Vec::new();
+        };
+        fields
+            .iter()
+            .map(|field| {
+                // A shared name is one token read as the field and the
+                // value, so the value has no span of its own.
+                let shared = field.span == field.name.span;
+                (field.name.span, shared)
+            })
+            .collect()
+    });
+    let patterns = module.patterns.iter().flat_map(|pattern| {
+        let ast::PatternKind::Record { fields, .. } = &pattern.kind else {
+            return Vec::new();
+        };
+        fields
+            .iter()
+            .map(|field| (field.name.span, field.pattern.is_none()))
+            .collect()
+    });
+    expressions
+        .chain(patterns)
+        .filter(move |(span, _)| outside(*span))
+        .map(|(span, shared)| {
+            let label = if shared {
+                FieldLabel::Shared
+            } else {
+                FieldLabel::Separate
+            };
+            (span, label)
+        })
+}
+
+/// Whether one of `spans` of `text` is a shared field name.
+pub(crate) fn changes_shared_field(
+    text: &str,
+    spans: &std::collections::BTreeSet<(usize, usize)>,
+) -> bool {
+    let module = parse::parse_partial(lex(text));
+    let shared = field_labels(&module).any(|(span, label)| {
+        label == FieldLabel::Shared && spans.contains(&(span.start, span.end))
+    });
+    shared
+}
+
+/// A cursor on a field label selects no binding. The label is not the
+/// record type, and a shared name cannot change on one side.
+fn field_label_at(
+    analysis: &Analysis,
+    offset: usize,
+) -> Option<(&'static Entry, &'static str)> {
+    let offset = analysis.on_name(offset);
+    let (_, label) = field_labels(&analysis.module)
+        .find(|(span, _)| span.start <= offset && offset < span.end)?;
+    Some(match label {
+        FieldLabel::Separate => (
+            &cli::LSP_RENAME_MEMBER,
+            "a field is not renamed: rename it where it is declared, \
+             and its uses by hand",
+        ),
+        FieldLabel::Shared => (
+            &cli::LSP_RENAME_SHORTHAND,
+            "this name is both a field and a value: write both names to \
+             rename the value",
+        ),
+    })
+}
+
 /// Choose the binding to rename.
 ///
 /// With `on_head`, a member chain selects its head and a type member
@@ -214,6 +306,12 @@ impl Symbol {
 /// let (name, _) = selected(&analysis, 12).unwrap();
 /// use fipe_lsp::actions::rename::Symbol;
 /// assert!(matches!(name, Symbol::Target(fipe_semantic::resolve::Target::Type { .. })));
+/// // A field label never selects its record type.
+/// let text = "type Point { answer: Integer }\nanswer = 4\np = Point { answer: answer }\n";
+/// let analysis = Analysis::new(text, None, &Host::default(), &|_| None);
+/// let label = text.find("Point { answer: answer").unwrap() + 8;
+/// assert!(selected(&analysis, label).is_err());
+/// assert_eq!(selected(&analysis, label + 8).unwrap().1, "answer");
 /// ```
 ///
 /// # Errors
@@ -365,6 +463,9 @@ pub(crate) fn selected_with_entry(
     offset: usize,
     reference: Option<&Reference>,
 ) -> Selection<(Symbol, String)> {
+    if let Some(refusal) = field_label_at(analysis, offset) {
+        return Err(refusal);
+    }
     if let Some(reference) = reference {
         if let Some(alias) = &reference.alias {
             if !matches!(alias.origin, Origin::This | Origin::File(_)) {

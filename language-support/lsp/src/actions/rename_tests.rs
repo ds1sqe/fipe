@@ -152,3 +152,34 @@ fn selecting_the_alias_of_a_host_type_before_a_member_needs_the_host() {
         }
     }
 }
+
+#[test]
+fn field_labels_come_from_the_parsed_fields() {
+    let text = "Pair { p: Point { answer }, n: 1 } = Pair { # answer\n    \
+                p: Point { answer: answer }, n }\n";
+    let module = parse::parse_partial(lex(text));
+    let labels: Vec<_> = field_labels(&module)
+        .map(|(span, label)| (&text[span.start..span.end], label))
+        .collect();
+    let (separate, shared) = (FieldLabel::Separate, FieldLabel::Shared);
+    // Expressions first, then patterns; the comment names nothing.
+    assert_eq!(labels.len(), 6);
+    assert_eq!(
+        labels.iter().filter(|(_, label)| *label == shared).count(),
+        2
+    );
+    assert!(labels.contains(&("answer", separate)));
+    assert!(labels.contains(&("n", shared)));
+    assert!(labels.contains(&("n", separate)));
+}
+
+#[test]
+fn a_set_of_edits_is_checked_against_the_shared_names_of_its_file() {
+    let text = "f = answer => Point { answer }\ng = Point { answer: 1 }\n";
+    let shorthand = text.rfind("{ answer }").unwrap() + 2;
+    let separate = text.rfind("answer: 1").unwrap();
+    let span = |start: usize| (start, start + 6);
+    let spans = |starts: &[usize]| starts.iter().map(|s| span(*s)).collect();
+    assert!(changes_shared_field(text, &spans(&[0, shorthand])));
+    assert!(!changes_shared_field(text, &spans(&[5, separate])));
+}

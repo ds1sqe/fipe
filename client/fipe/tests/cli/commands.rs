@@ -219,7 +219,7 @@ fn help_error_lists_families_and_counts() {
         "ANA analysis 4",
         "REP repl 22",
         "NAT native 72",
-        "CLI cli 156",
+        "CLI cli 157",
     ] {
         let fields = lines.next().unwrap().split_whitespace();
         assert!(fields.eq(row.split_whitespace()), "{text}");

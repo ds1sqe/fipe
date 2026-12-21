@@ -154,3 +154,4 @@ CLI153 cli.lsp.rename-conflict
 CLI154 cli.lsp.rename-discard
 CLI155 cli.lsp.rename-path
 CLI156 cli.lsp.rename-import
+CLI157 cli.lsp.rename-shorthand

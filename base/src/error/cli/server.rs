@@ -333,6 +333,16 @@ macro_rules! with_server {
                  exports both with pub use lib.Light, change it to \
                  pub use lib. Update clients to use bridge.lib and \
                  qualify their uses too.";
+
+            LSP_RENAME_SHORTHAND: "CLI157", "cli.lsp.rename-shorthand", Refused,
+                "A record field and its value share one name here.",
+                "In Point { answer } the word answer is the field and \
+                 also the value or binding. Changing it would change \
+                 which field the program reads or writes, and rename \
+                 does not change fields.",
+                "Write both names, such as Point { answer: answer, .. } \
+                 = make for a pattern or Point { answer: answer } for a \
+                 construction. Then rename the name after the colon.";
         }
     };
 }
