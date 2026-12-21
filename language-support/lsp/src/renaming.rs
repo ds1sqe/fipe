@@ -146,7 +146,10 @@ impl<'a> OpenScripts<'a> {
                 continue;
             };
             if (address != selected.as_str() && !script(&path))
-                || server.interfaces.iter().any(|input| input.matches(&path))
+                || server
+                    .declaration_files
+                    .iter()
+                    .any(|input| input.matches(&path))
             {
                 continue;
             }
@@ -175,8 +178,11 @@ impl<'a> OpenScripts<'a> {
 
     /// Both paths saved at initialization belong to the declaration,
     /// even if one ends in .fipe or the latest reload was refused.
-    fn interface(&self, path: &Path) -> bool {
-        self.server.interfaces.iter().any(|item| item.matches(path))
+    fn declaration_file(&self, path: &Path) -> bool {
+        self.server
+            .declaration_files
+            .iter()
+            .any(|item| item.matches(path))
     }
 
     fn text(&self, path: &Path) -> Option<String> {
@@ -184,7 +190,7 @@ impl<'a> OpenScripts<'a> {
         // name. Only the last accepted text belongs to that module.
         if let Some(input) = self
             .server
-            .interfaces
+            .declaration_files
             .iter()
             .find(|item| item.matches(path))
         {
@@ -216,11 +222,18 @@ impl<'a> OpenScripts<'a> {
         // They may even omit an import that exists only in the editor.
         if !self.alternate {
             let cached = server.analyse(document.as_str())?;
-            if !cached.files.iter().any(|file| self.interface(&file.path)) {
+            if !cached
+                .files
+                .iter()
+                .any(|file| self.declaration_file(&file.path))
+            {
                 return Some(cached);
             }
         }
-        if server.selected_interface(document.as_str()).is_some() {
+        if server
+            .selected_declaration_file(document.as_str())
+            .is_some()
+        {
             return None;
         }
         let text = server.documents.get(document.as_str())?;
@@ -243,10 +256,10 @@ struct FileEdits {
 struct Changes {
     files: BTreeMap<Option<PathBuf>, FileEdits>,
     shared_import: bool,
-    needs_interface: bool,
+    needs_declaration_file: bool,
 }
 
-fn interface_refusal() -> (i64, String) {
+fn declaration_file_refusal() -> (i64, String) {
     (
         -32803,
         labelled(
@@ -289,8 +302,8 @@ impl Server {
         let new = params.new_name.as_str();
         check_replacement(&analysis, offset, &old, new)?;
         let edits = mixed_edits.map_or_else(collect, Ok)?;
-        if new != old && edits.needs_interface {
-            return Err(interface_refusal());
+        if new != old && edits.needs_declaration_file {
+            return Err(declaration_file_refusal());
         }
         if new != old
             && edits.files.values().any(|file| {
@@ -425,7 +438,7 @@ impl Server {
                 path,
                 |path| open.buffers.contains_key(path),
                 open.buffers.keys().filter(|path| script(path)).cloned(),
-                |path| !open.interface(path),
+                |path| !open.declaration_file(path),
             )
         });
         let others = paths.into_iter().filter(|path| {
@@ -456,8 +469,8 @@ impl Server {
                 };
                 // Only a script can bring a selected file into this
                 // graph. Every name used by that module must still work.
-                if path.is_some_and(|path| open.interface(path)) {
-                    edits.needs_interface = true;
+                if path.is_some_and(|path| open.declaration_file(path)) {
+                    edits.needs_declaration_file = true;
                     continue;
                 }
                 let file = edits

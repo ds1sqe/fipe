@@ -38,7 +38,7 @@ use fipe_semantic::{
     decl,
     resolve::{self, Origin, Target},
 };
-use loader::{Host, Interface, InterfaceError};
+use loader::{DeclarationFile, DeclarationFileError, Host};
 use position::Encoding;
 use transport::Frame;
 
@@ -69,12 +69,12 @@ enum Phase {
 }
 
 /// Original selection and its initial canonical identity, including after deletion.
-struct SelectedInterface {
-    input: Interface,
+struct SelectedDeclarationFile {
+    input: DeclarationFile,
     canonical: PathBuf,
 }
 
-impl SelectedInterface {
+impl SelectedDeclarationFile {
     fn matches(&self, path: &Path) -> bool {
         uri::same_path(path, &self.input.path)
             || uri::same_path(path, &self.canonical)
@@ -82,7 +82,7 @@ impl SelectedInterface {
 }
 
 struct ReloadFailure {
-    error: InterfaceError,
+    error: DeclarationFileError,
     uri: String,
 }
 
@@ -91,8 +91,8 @@ struct Server {
     formatting: Option<Value>,
     host: Host,
     host_dir: Option<PathBuf>,
-    interface_base: Host,
-    interfaces: Vec<SelectedInterface>,
+    declaration_file_base: Host,
+    declaration_files: Vec<SelectedDeclarationFile>,
     reload_error: Option<ReloadFailure>,
     encoding: Encoding,
     asked: Asked,
@@ -153,8 +153,8 @@ pub fn serve_with_entry(
         formatting: None,
         host: loader::host(options.host.as_deref()),
         host_dir: options.host.clone(),
-        interface_base: Host::default(),
-        interfaces: Vec::new(),
+        declaration_file_base: Host::default(),
+        declaration_files: Vec::new(),
         reload_error: None,
         encoding: Encoding::Utf16,
         asked: Asked { inlay_hints: true },
@@ -242,15 +242,25 @@ fn labelled(entry: &Entry, detail: impl std::fmt::Display) -> String {
     format!("{}: {}", entry.label(), decl::visible(&detail.to_string()))
 }
 
-fn initialize_interfaces(
+fn initialize_declaration_files(
     params: &Value,
-) -> Result<Vec<loader::Interface>, (i64, String)> {
-    let mut interfaces = Vec::new();
-    if let Some(selected) = params["initializationOptions"].get("interfaces") {
+) -> Result<Vec<loader::DeclarationFile>, (i64, String)> {
+    if params["initializationOptions"].get("interfaces").is_some() {
+        return Err((
+            -32602,
+            labelled(
+                &cli::LSP_INTERFACES,
+                "the setting interfaces is now named declarations",
+            ),
+        ));
+    }
+    let mut declaration_files = Vec::new();
+    if let Some(selected) = params["initializationOptions"].get("declarations")
+    {
         let selected = selected.as_array().ok_or_else(|| {
             (
                 -32602,
-                labelled(&cli::LSP_INTERFACES, "interfaces must be an array"),
+                labelled(&cli::LSP_INTERFACES, "declarations must be an array"),
             )
         })?;
         for entry in selected {
@@ -261,17 +271,17 @@ fn initialize_interfaces(
                     -32602,
                     labelled(
                         &cli::LSP_INTERFACE,
-                        "each interface requires string module and path",
+                        "each declaration file requires string module and path",
                     ),
                 ));
             };
-            interfaces.push(loader::Interface {
+            declaration_files.push(loader::DeclarationFile {
                 module: module.to_owned(),
                 path: PathBuf::from(path),
             });
         }
     }
-    Ok(interfaces)
+    Ok(declaration_files)
 }
 
 /// A file holding the prelude's source, which has none of its own on

@@ -75,14 +75,14 @@ fn argument(arg: &OsStr) -> String {
 fn snapshot(path: &Path) -> Result<Vec<u8>, String> {
     if !path.is_absolute() {
         return Err(format!(
-            "{}: interface path must be absolute, received {}",
+            "{}: declaration file path must be absolute, received {}",
             nat::SNAPSHOT_PATH.label(),
             argument(path.as_os_str())
         ));
     }
     let bytes = fs::read(path).map_err(|error| {
         format!(
-            "{}: cannot read interface {}: {}",
+            "{}: cannot read declaration file {}: {}",
             nat::SNAPSHOT_READ.label(),
             argument(path.as_os_str()),
             nat::visible(&error.to_string())
@@ -97,7 +97,7 @@ fn snapshot(path: &Path) -> Result<Vec<u8>, String> {
 fn check_text(bytes: &[u8]) -> Result<(), String> {
     std::str::from_utf8(bytes).map(|_| ()).map_err(|error| {
         format!(
-            "{}: interface must be UTF-8 at byte {}",
+            "{}: declaration file must be UTF-8 at byte {}",
             nat::SNAPSHOT_UTF8.label(),
             error.valid_up_to()
         )
@@ -124,7 +124,7 @@ fn paired<'a>(
     }
     if provider.declarations().as_bytes() != saved {
         return Err(format!(
-            "{}: provider declarations do not match saved interface bytes",
+            "{}: provider declarations do not match saved declaration file bytes",
             nat::SNAPSHOT_CONTENT.label()
         ));
     }
@@ -176,7 +176,7 @@ fn execute(
         .map_err(|error| error.diagnostic())?;
     let checked_declarations =
         CheckedDeclarations::check(&declarations, &[], Limits::default())
-            .map_err(|error| format!("interface: {}", error.diagnostic()))?;
+            .map_err(|error| format!("declarations: {}", error.diagnostic()))?;
     let offer_rows = provider
         .bind(&checked_declarations, bound)
         .map_err(|error| error.diagnostic())?;

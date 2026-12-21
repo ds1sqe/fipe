@@ -115,13 +115,13 @@ fn a_public_type_alias_is_selected_at_both_ends_of_its_member_use() {
 #[test]
 fn selecting_the_alias_of_a_host_type_before_a_member_needs_the_host() {
     let dir = std::env::temp_dir().join("host-type");
-    let input = crate::loader::Interface {
+    let input = crate::loader::DeclarationFile {
         module: "sun".into(),
         path: dir.join("api.fipi"),
     };
     let ty = "pub type Spark { Dark, Pale }\nimpl Spark { pub answer = 4 }\n";
     let host = Host::default()
-        .with_interfaces_open(&[input], &|_| Some(ty.into()))
+        .with_declaration_files_open(&[input], &|_| Some(ty.into()))
         .unwrap();
     let script = "use bridge\nbridge.Known.answer\n";
     for public in [

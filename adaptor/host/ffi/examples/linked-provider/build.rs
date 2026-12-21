@@ -23,13 +23,13 @@ fn main() {
     assert!(!bytes.is_empty(), "api.fipi must not be empty");
     let elements: Vec<_> = bytes.iter().map(u8::to_string).collect();
     fs::write(
-        output.join("interface.h"),
+        output.join("declarations.h"),
         format!(
             "static const uint8_t declarations[] = {{{}}};\n",
             elements.join(",")
         ),
     )
-    .expect("write C interface bytes");
+    .expect("write C declaration bytes");
     let source = root.join("provider.c");
     println!("cargo:rerun-if-env-changed=FIPE_FFI_INCLUDE");
     for path in [&source, &api, &header_file] {

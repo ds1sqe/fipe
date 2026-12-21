@@ -189,7 +189,7 @@ impl PrepareProfile for SourceProfile {
             )
             .unwrap_or_else(|error| {
                 panic!(
-                    "the {} interface: {}",
+                    "the {} declarations: {}",
                     profile_name(self),
                     error.diagnostic()
                 )

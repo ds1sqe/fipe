@@ -502,7 +502,7 @@ fn first_dispatch(
 /// have another member or contract at its selector, `Offers::new` refuses
 /// the offer before any run can reach C.
 #[test]
-fn bound_entries_refuse_a_profile_from_another_interface() {
+fn bound_entries_refuse_a_profile_from_other_declarations() {
     let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
     // The C function returns a complete by-value descriptor backed by static storage.
     let c = unsafe { proof_c_descriptor() };

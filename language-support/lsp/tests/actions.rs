@@ -427,10 +427,10 @@ fn a_module_keeps_its_source_when_its_local_alias_changes() {
     fs::create_dir_all(&host).unwrap();
     let file = dir.join("math.fipe");
     let declaration = host.join("math.fipe");
-    let interface = dir.join("decl.fipi");
+    let declaration_file = dir.join("decl.fipi");
     fs::write(&file, "pub n = 4\n").unwrap();
     fs::write(&declaration, "pub n: Integer\n").unwrap();
-    fs::write(&interface, "pub n: Integer\n").unwrap();
+    fs::write(&declaration_file, "pub n: Integer\n").unwrap();
     let entry = dir.join("entry.fipe");
     let document = uri(&entry);
     for (module, source, options) in [
@@ -438,8 +438,8 @@ fn a_module_keeps_its_source_when_its_local_alias_changes() {
         ("math", &declaration, json!({"host":host})),
         (
             "demo.math",
-            &interface,
-            json!({"interfaces":[{"module":"demo.math","path":interface}]}),
+            &declaration_file,
+            json!({"declarations":[{"module":"demo.math","path":declaration_file}]}),
         ),
     ] {
         let direct = format!("use {module}\nmath.n\n");

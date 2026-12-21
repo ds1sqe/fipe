@@ -106,7 +106,7 @@ import aliases and public re-exports. Parameter cards retain only the matching
 entry and its links. Module prose is not inherited by a definition.
 
 Both documentation-owner and target locations pass the existing source checks
-before a link is emitted; stale selected-interface metadata cannot invent a
+before a link is emitted; stale selected-declaration-file metadata cannot invent a
 destination. Unresolved links and literal Markdown remain readable. The legacy
 `Analysis::hover` String API remains available; the wire representation is
 Markdown with separately fenced Fipe code.
@@ -254,7 +254,7 @@ labels retain the complete owner layout; existing canonical names without public
 label evidence remain invalid rather than being silently repaired by a move.
 It does not infer the file's role, resolve types, load or validate a Host.
 The CLI exposes this role as `fipe fmt --declarations`. Ordinary `format_with`
-and LSP formatting remain Script context; selected interface formatting stays
+and LSP formatting remain Script context; selected declaration file formatting stays
 unavailable. Input role is separate from the deferred layout-default decision.
 
 `fipe test FILE [--budget N] [--compile-budget N] [--host none|standard] [--host-profile legacy|standard|none]` is the

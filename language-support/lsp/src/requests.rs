@@ -16,18 +16,19 @@ use lsp_types::{
 use serde_json::{json, Value};
 
 use super::{
-    diagnostic, format, initialize_interfaces, labelled, loader, position,
-    publish, uri, Answer, Encoding, Host, Interface, InterfaceError, Phase,
-    ReloadFailure, SelectedInterface, Server,
+    diagnostic, format, initialize_declaration_files, labelled, loader,
+    position, publish, uri, Answer, DeclarationFile, DeclarationFileError,
+    Encoding, Host, Phase, ReloadFailure, SelectedDeclarationFile, Server,
 };
-use crate::loader::InterfaceProblem;
+use crate::loader::DeclarationFileProblem;
 
 /// Keep the location and entry of every declaration in the selected file.
-fn interface_diagnostics(
-    error: &InterfaceError,
+fn declaration_file_diagnostics(
+    error: &DeclarationFileError,
     encoding: Encoding,
 ) -> Vec<Diagnostic> {
-    let InterfaceProblem::Declarations { text, errors } = &error.reason else {
+    let DeclarationFileProblem::Declarations { text, errors } = &error.reason
+    else {
         return error
             .entry()
             .into_iter()
@@ -53,8 +54,8 @@ fn interface_diagnostics(
         .collect()
 }
 
-impl SelectedInterface {
-    fn resolve(input: Interface) -> Result<Self, (i64, String)> {
+impl SelectedDeclarationFile {
+    fn resolve(input: DeclarationFile) -> Result<Self, (i64, String)> {
         let canonical =
             std::fs::canonicalize(&input.path).map_err(|error| {
                 let context =
@@ -184,7 +185,7 @@ impl Server {
             params["initializationOptions"].get("formatting"),
         )
         .map_err(|message| (-32602, message))?;
-        let interfaces = initialize_interfaces(params)?;
+        let declaration_files = initialize_declaration_files(params)?;
         let selected_host = params["initializationOptions"].get("host");
         let host_dir = match selected_host {
             None => self.host_dir.clone(),
@@ -220,16 +221,16 @@ impl Server {
             ));
         }
         let host = base
-            .with_interfaces(&interfaces)
+            .with_declaration_files(&declaration_files)
             .map_err(|error| (-32602, error.refusal()))?;
-        let selected = interfaces
+        let selected = declaration_files
             .into_iter()
-            .map(SelectedInterface::resolve)
+            .map(SelectedDeclarationFile::resolve)
             .collect::<Result<Vec<_>, (i64, String)>>()?;
         self.formatting =
             params["initializationOptions"].get("formatting").cloned();
-        self.interface_base = base;
-        self.interfaces = selected;
+        self.declaration_file_base = base;
+        self.declaration_files = selected;
         self.host = host;
         self.host_dir = host_dir;
         self.phase = Phase::Running;
@@ -270,20 +271,20 @@ impl Server {
         }))
     }
 
-    pub(super) fn selected_interface(
+    pub(super) fn selected_declaration_file(
         &self,
         uri: &str,
-    ) -> Option<&SelectedInterface> {
+    ) -> Option<&SelectedDeclarationFile> {
         let path = uri.parse::<Uri>().ok().and_then(|uri| uri::path(&uri))?;
-        self.interfaces
+        self.declaration_files
             .iter()
             .find(|selected| selected.matches(&path))
     }
 
-    pub(super) fn interface_buffer<'a>(
+    pub(super) fn declaration_file_buffer<'a>(
         &'a self,
-        selected: &SelectedInterface,
-    ) -> Result<Option<(&'a str, &'a str)>, InterfaceError> {
+        selected: &SelectedDeclarationFile,
+    ) -> Result<Option<(&'a str, &'a str)>, DeclarationFileError> {
         let mut chosen: Option<(&str, &str, bool)> = None;
         for (uri, text) in &self.documents {
             let Some(path) =
@@ -297,9 +298,9 @@ impl Server {
             let original = uri::same_path(&path, &selected.input.path);
             if let Some((prior_uri, prior_text, prior_original)) = chosen {
                 if prior_text != text {
-                    return Err(InterfaceError {
+                    return Err(DeclarationFileError {
                         input: selected.input.clone(),
-                        reason: InterfaceProblem::Buffers {
+                        reason: DeclarationFileProblem::Buffers {
                             first: prior_uri.to_owned(),
                             second: uri.clone(),
                         },
@@ -314,33 +315,35 @@ impl Server {
         Ok(chosen.map(|(uri, text, _)| (uri, text)))
     }
 
-    fn interface_candidate(&self) -> Result<Host, InterfaceError> {
+    fn declaration_file_candidate(&self) -> Result<Host, DeclarationFileError> {
         let mut buffers = BTreeMap::new();
-        for selected in &self.interfaces {
+        for selected in &self.declaration_files {
             if std::fs::canonicalize(&selected.input.path)
                 .is_ok_and(|path| path != selected.canonical)
             {
-                return Err(InterfaceError {
+                return Err(DeclarationFileError {
                     input: selected.input.clone(),
-                    reason: InterfaceProblem::TargetChanged,
+                    reason: DeclarationFileProblem::TargetChanged,
                 });
             }
-            if let Some((_, text)) = self.interface_buffer(selected)? {
+            if let Some((_, text)) = self.declaration_file_buffer(selected)? {
                 buffers.insert(selected.input.path.clone(), text.to_owned());
             }
         }
         let inputs: Vec<_> = self
-            .interfaces
+            .declaration_files
             .iter()
             .map(|selected| selected.input.clone())
             .collect();
-        self.interface_base
-            .with_interfaces_open(&inputs, &|path| buffers.get(path).cloned())
+        self.declaration_file_base
+            .with_declaration_files_open(&inputs, &|path| {
+                buffers.get(path).cloned()
+            })
     }
 
-    fn interface_error_uri(&self, input: &Interface) -> String {
+    fn declaration_file_error_uri(&self, input: &DeclarationFile) -> String {
         let selected = self
-            .interfaces
+            .declaration_files
             .iter()
             .find(|selected| selected.input.module == input.module);
         if let Some(selected) = selected {
@@ -358,21 +361,21 @@ impl Server {
         uri::of(&input.path).as_str().to_owned()
     }
 
-    fn reload_interfaces(&mut self) -> Vec<Value> {
+    fn reload_declaration_files(&mut self) -> Vec<Value> {
         let mut published = Vec::new();
         if let Some(prior) = self.reload_error.take() {
             published.extend(publish(&prior.uri, Vec::new()));
         }
-        match self.interface_candidate() {
+        match self.declaration_file_candidate() {
             Ok(candidate) => self.host = candidate,
             Err(error) => {
-                let uri = self.interface_error_uri(&error.input);
+                let uri = self.declaration_file_error_uri(&error.input);
                 self.reload_error = Some(ReloadFailure { error, uri });
             }
         }
         self.analyses.borrow_mut().clear();
         for uri in self.documents.keys() {
-            if self.selected_interface(uri).is_some() {
+            if self.selected_declaration_file(uri).is_some() {
                 published.extend(publish(uri, Vec::new()));
             } else {
                 published.extend(self.diagnose(uri));
@@ -380,7 +383,7 @@ impl Server {
         }
         if let Some(failure) = &self.reload_error {
             let diagnostics =
-                interface_diagnostics(&failure.error, self.encoding);
+                declaration_file_diagnostics(&failure.error, self.encoding);
             published.extend(publish(&failure.uri, diagnostics));
         }
         published
@@ -401,10 +404,12 @@ impl Server {
                             matches!(change["type"].as_u64(), Some(1..=3))
                         })
                         .filter_map(|change| change["uri"].as_str())
-                        .any(|uri| self.selected_interface(uri).is_some())
+                        .any(|uri| {
+                            self.selected_declaration_file(uri).is_some()
+                        })
                 });
             if selected {
-                return self.reload_interfaces();
+                return self.reload_declaration_files();
             }
             // A file changed on disk: every analysis may read it.
             self.analyses.borrow_mut().clear();
@@ -436,12 +441,12 @@ impl Server {
             }
             _ => return Vec::new(),
         }
-        if self.selected_interface(&uri).is_some() {
+        if self.selected_declaration_file(&uri).is_some() {
             let mut published = Vec::new();
             if method == "textDocument/didClose" {
                 published.extend(publish(&uri, Vec::new()));
             }
-            published.extend(self.reload_interfaces());
+            published.extend(self.reload_declaration_files());
             return published;
         }
         // Any analysis may read the changed document as a file module.

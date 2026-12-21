@@ -52,7 +52,7 @@ struct Import {
 
 struct Module<'a> {
     file: Rc<Path>,
-    interface: bool,
+    declaration_file: bool,
     text: &'a str,
     syntax: &'a ast::Module,
     resolved: Cow<'a, Resolved>,
@@ -81,7 +81,7 @@ impl<'a> Graph<'a> {
             Origin::This,
             Module {
                 file: path.into(),
-                interface: false,
+                declaration_file: false,
                 text: &root.text,
                 syntax: &root.module,
                 resolved: Cow::Borrowed(&root.resolved),
@@ -96,7 +96,7 @@ impl<'a> Graph<'a> {
                 origin,
                 Module {
                     file: file.path.as_path().into(),
-                    interface: open.interface(&file.path),
+                    declaration_file: open.declaration_file(&file.path),
                     text: &file.text,
                     syntax: &file.module,
                     resolved: Cow::Owned(resolved),
@@ -302,7 +302,7 @@ impl Names {
                 }
                 self.uses.insert(binding);
             }
-            if affected && !module.interface {
+            if affected && !module.declaration_file {
                 self.texts
                     .entry(module.file.clone())
                     .or_insert_with(|| module.text.to_owned());
@@ -402,7 +402,7 @@ impl Names {
             if places.contains(&import.segment)
                 && !required.contains_key(&import.segment)
                 && import.from.name != selected
-                && open.interface(&import.segment.file)
+                && open.declaration_file(&import.segment.file)
                 && self
                     .imports
                     .get(&import.from)
@@ -414,8 +414,8 @@ impl Names {
         self.keep_spelling(&selected, unchanged, &mut places);
         let mut files = BTreeMap::<_, BTreeSet<_>>::new();
         for site in places {
-            if open.interface(&site.file) {
-                changes.needs_interface = true;
+            if open.declaration_file(&site.file) {
+                changes.needs_declaration_file = true;
                 continue;
             }
             files

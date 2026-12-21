@@ -207,7 +207,7 @@ Hover presents attached Markdown outside its Fipe signature/type code fence.
 Resolved symbol links point to their original source when both owner and target
 locations are trustworthy; unresolved links retain their spelling. Parameter
 cards show the matching entry rather than unrelated definition prose. Selected
-interface source checks also apply to these destinations.
+declaration file source checks also apply to these destinations.
 Value-instance tails such as `` [`value.child.field`] `` follow the resolved
 head's inferred nominal identity, type arguments and lexical binding. Each
 segment uses the same field/member visibility and chain completion as code.

@@ -103,7 +103,7 @@ state shared by multiple wrappers.
 Native providers have process privileges. Fipe budgets cannot bound their time or
 memory, and invalid native pointers or aborts cannot be recovered by validation.
 The header is [include/fipe.h](include/fipe.h). Explicit selected `.fipi` inputs
-and atomic offline reload are available in the [LSP](../../../language-support/lsp/README.md#offline-interface-inputs);
+and atomic offline reload are available in the [LSP](../../../language-support/lsp/README.md#offline-declaration-file-inputs);
 they read declarations without loading providers. Runtime artifact discovery and
 CPU/GPU build capability selection remain separate planned work. This crate does
 not load libraries or define a resource model or scheduler.

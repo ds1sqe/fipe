@@ -138,7 +138,7 @@ fn parse_declarations(sources: &[(&str, &str)]) -> Declarations {
 pub fn checked_declarations() -> CheckedDeclarations {
     CheckedDeclarations::check(&declarations(), &[], Limits::default())
         .unwrap_or_else(|error| {
-            panic!("the Legacy interface: {}", error.diagnostic())
+            panic!("the Legacy declarations: {}", error.diagnostic())
         })
 }
 

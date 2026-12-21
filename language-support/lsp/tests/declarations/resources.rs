@@ -52,7 +52,7 @@ fn resource_tool_selected_declarations_and_codec_classification_are_real() {
     let path = dir.join("api.fipi");
     fs::write(&path, RESOURCE_TOOL_HEADER).unwrap();
     let host = Host::default()
-        .with_interfaces(&[input("api", &path)])
+        .with_declaration_files(&[input("api", &path)])
         .unwrap();
     assert_eq!(
         host.source("api"),
@@ -108,7 +108,7 @@ fn resource_tool_reload_retains_marked_semantics_without_provider_fallback() {
     let navigation = dir.join("navigation.fipe");
     let ordinary = dir.join("ordinary.fipe");
     let host = Host::default()
-        .with_interfaces(&[input("api", &path)])
+        .with_declaration_files(&[input("api", &path)])
         .unwrap();
     let expected = resource_tool_expected(&host);
     let edited = RESOURCE_TOOL_HEADER
@@ -118,7 +118,7 @@ fn resource_tool_reload_retains_marked_semantics_without_provider_fallback() {
         &[
             initialize(
                 0,
-                &json!({"interfaces":[{"module":"api","path":path}]}),
+                &json!({"declarations":[{"module":"api","path":path}]}),
             ),
             open(&client, RESOURCE_TOOL_CLIENT),
             open(&ordinary, "use api\nx: api.Packet = b\"x\""),

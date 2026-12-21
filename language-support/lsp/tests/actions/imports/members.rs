@@ -196,7 +196,7 @@ fn a_script_can_rename_its_public_alias_of_a_host_type() {
     let script = "use more\nmore.Known.answer\n";
     let entry = file(&dir, "entry.fipe", script);
     for options in [
-        serde_json::json!({"interfaces":[{"module":"sun","path":declaration}]}),
+        serde_json::json!({"declarations":[{"module":"sun","path":declaration}]}),
         serde_json::json!({"host":dir.join("host")}),
     ] {
         let replies = super::exchange_with(
@@ -253,7 +253,7 @@ fn one_import_can_bring_in_a_host_name_and_an_ordinary_name() {
             .join(format!("host-role-{host}"));
         let declaration = file(&dir, "host.fipi", source);
         let options = serde_json::json!({
-            "interfaces":[{"module":host,"path":declaration}]
+            "declarations":[{"module":host,"path":declaration}]
         });
         let owner = file(&dir, &format!("{script}.fipe"), body);
         let bridge = file(&dir, "bridge.fipe", public);

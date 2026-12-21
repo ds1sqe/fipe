@@ -284,12 +284,13 @@ fn invalid_host_options_leave_initialization_waiting_and_unmodified() {
 }
 
 #[test]
-fn valid_override_replaces_bad_options_and_base_errors_precede_interfaces() {
+fn valid_override_replaces_bad_options_and_base_errors_precede_declaration_files(
+) {
     let missing = root().join("missing-selected-host");
     let mut bad = initialize();
     bad["id"] = json!(1);
     bad["params"]["initializationOptions"]["host"] = json!(missing);
-    bad["params"]["initializationOptions"]["interfaces"] =
+    bad["params"]["initializationOptions"]["declarations"] =
         json!([{"module":"missing","path":"/missing.fipi"}]);
     let mut good = initialize();
     good["id"] = json!(2);
@@ -315,7 +316,7 @@ fn valid_override_replaces_bad_options_and_base_errors_precede_interfaces() {
             && message.contains("cannot enumerate"),
         "{message}"
     );
-    assert!(!message.contains("interface"), "{message}");
+    assert!(!message.contains("declaration file"), "{message}");
     assert!(replies
         .iter()
         .find(|reply| reply["id"] == 2)
@@ -523,12 +524,14 @@ fn refused_requests_keep_their_ids_and_allow_a_later_query() {
 }
 
 #[test]
-fn interface_settings_are_checked_before_reading_any_files() {
+fn declaration_file_settings_are_checked_before_reading_any_files() {
     let mut messages = Vec::new();
-    for (id, interfaces) in [(1, json!(false)), (2, json!([{"module":1}]))] {
+    for (id, declaration_files) in
+        [(1, json!(false)), (2, json!([{"module":1}]))]
+    {
         let mut message = request(id, "initialize");
         message["params"] = json!({"initializationOptions":{
-            "interfaces":interfaces,"host":"missing host"
+            "declarations":declaration_files,"host":"missing host"
         }});
         messages.push(message);
     }
@@ -542,6 +545,38 @@ fn interface_settings_are_checked_before_reading_any_files() {
             .as_str()
             .unwrap();
         assert!(text.starts_with(&format!("error[{entry}] cli.lsp.interface")));
+    }
+    assert!(common::message(&replies, 0)["result"].is_object());
+}
+
+#[test]
+fn the_old_setting_name_is_refused_with_the_new_name() {
+    let mut messages = Vec::new();
+    for (id, options) in [
+        (
+            1,
+            json!({"interfaces":[{"module":"api","path":"/api.fipi"}]}),
+        ),
+        (2, json!({"interfaces":[],"declarations":[]})),
+    ] {
+        let mut message = request(id, "initialize");
+        message["params"] = json!({"initializationOptions":options});
+        messages.push(message);
+    }
+    messages.push(initialize());
+    messages.extend(shutdown_and_exit());
+    let (clean, replies) = run(framed(&messages));
+    assert!(clean);
+    for id in [1, 2] {
+        assert_eq!(code(&replies, id), -32602);
+        let text = common::message(&replies, id)["error"]["message"]
+            .as_str()
+            .unwrap();
+        assert_eq!(
+            text,
+            "error[CLI137] cli.lsp.interfaces: the setting interfaces \
+             is now named declarations"
+        );
     }
     assert!(common::message(&replies, 0)["result"].is_object());
 }

@@ -152,44 +152,51 @@ catalogue! {
          an import, check the selected file and save it as UTF-8.";
 
     INTERFACE_PATH: "HST020", "host.interface-path", Usage,
-        "The selected interface needs an absolute .fipi path.",
-        "Each interface path must be an absolute filesystem path with \
-         the extension .fipi. The editor does not expand a relative \
-         path or convert a file URI in this setting.",
+        "The selected declaration file needs an absolute .fipi path.",
+        "Each declaration file path must be an absolute filesystem path \
+         with the extension .fipi. The editor does not expand a \
+         relative path or convert a file URI in this setting. The code \
+         keeps the earlier word interface for these files.",
         "Set path to the full native path of the declaration file, \
          including its file name and .fipi extension.";
 
     INTERFACE_DUPLICATE: "HST021", "host.interface-duplicate", Name,
         "The same host module was selected twice.",
         "Each selected module must have a distinct name across host \
-         files and selected interfaces. Repeating the same module and \
-         path also counts as a second selection.",
+         files and selected declaration files. Repeating the same \
+         module and path also counts as a second selection. The code \
+         keeps the earlier word interface for these files.",
         "Compare both paths in the message. Keep one source for the \
          module. If you need both, give them separate module names \
          and update the imports.";
 
     INTERFACE_READ: "HST022", "host.interface-read", Io,
-        "The selected interface could not be read as text.",
+        "The selected declaration file could not be read as text.",
         "The editor needs the complete UTF-8 declaration text at the \
-         selected path when no open text supplies it.",
+         selected path when no open text supplies it. The code keeps \
+         the earlier word interface for these files.",
         "Check the path and system message. Restore a readable UTF-8 \
          file there, then retry initialization or notify the server \
          of the file change.";
 
     INTERFACE_BUFFERS: "HST023", "host.interface-buffers", Refused,
-        "Open documents disagree on the text of one selected interface.",
+        "Open documents disagree on the text of one selected \
+         declaration file.",
         "The original path and the path it resolved to at initialization \
          identify the same selection. All open documents matching either \
-         path must have identical text.",
+         path must have identical text. The code keeps the earlier word \
+         interface for these files.",
         "Compare the two documents in the message. Keep the intended \
          edits and make their texts identical, or close one document \
          after saving any edits you need.";
 
     INTERFACE_TARGET: "HST024", "host.interface-target", Refused,
-        "The selected interface path now resolves to another path.",
+        "The selected declaration file path now resolves to another \
+         path.",
         "The editor keeps the path it resolved at initialization. A \
          change to a link in the selected path can make it name a \
-         different file on reload.",
+         different file on reload. The code keeps the earlier word \
+         interface for these files.",
         "Restore the original target and notify the server of the \
          change, or start a new server to select the new target.";
 }

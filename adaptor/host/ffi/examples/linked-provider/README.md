@@ -10,7 +10,7 @@ external archive dependency rehearsal remains separate; no registry availability
 is assumed.
 
 The three operations echo `Integer`, echo `String`, and return a Host failure.
-The host reads a selected interface once, compares its module and exact bytes to
+The host reads a selected declaration file once, compares its module and exact bytes to
 the linked descriptor, then registers into fresh declarations. Whitespace, comments
 and line endings are part of this scalar pairing. A mismatch stops before callback;
 matching bytes do not grant permission or authenticate code. The host then runs
@@ -59,7 +59,7 @@ The build never searches a registry directory or downloads a header.
 
 `build.rs` embeds `api.fipi` as C bytes in its output directory; the Rust provider
 includes that same file. It compiles C for both the executable and its unit test.
-It never regenerates or edits the interface file.
+It never regenerates or edits the declaration file.
 
 ## Run and check
 

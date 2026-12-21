@@ -90,7 +90,7 @@ revokes only newly created entries. Resource carrier implementation/qualificatio
 and resource-native/provider transport are separate gates. This scalar ABI refuses
 resource declarations/values; it does not define a competing wire form or permit
 integer-to-resource construction. Neither the linked scalar proof nor offline
-interface loading settles broader native-resource release support.
+declaration file loading settles broader native-resource release support.
 
 **Rebase B: async and parallel execution.** A separate upstream contract must
 define request identity, multiple outstanding calls, reply matching,
@@ -106,10 +106,10 @@ completion and release must respect both future ownership and concurrency
 contracts, including cancellation or a Fault while device work is outstanding.
 The current value-copy scaffold does not implement those guarantees.
 
-## Offline interfaces and explicit linked delivery
+## Offline declaration files and explicit linked delivery
 
 Editors can select absolute `.fipi` declaration paths and reload their text
-atomically through the [LSP interface contract](../../language-support/lsp/README.md#offline-interface-inputs).
+atomically through the [LSP declaration file contract](../../language-support/lsp/README.md#offline-declaration-file-inputs).
 Invalid updates retain last-good declarations with diagnostics and source-safe
 navigation. These paths never load or invoke a provider. An editor's latest text
 is not automatically associated with a runtime artifact.

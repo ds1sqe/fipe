@@ -150,18 +150,23 @@ macro_rules! with_server {
                  a position with line and character.";
 
             LSP_INTERFACES: "CLI137", "cli.lsp.interfaces", Usage,
-                "The editor's interface selection must be an array.",
-                "The interfaces field of initializationOptions lists \
-                 declaration sources in dependency order, even when there \
-                 is only one source.",
-                "Place each selection in the array. Omit interfaces or use \
-                 an empty array if no additional declarations are needed.";
+                "The editor's declarations setting must be an array.",
+                "The declarations field of initializationOptions lists \
+                 declaration files in dependency order, even when there \
+                 is only one file. An initialize request that still \
+                 sends the earlier field name interfaces is refused with \
+                 this entry. The code keeps that earlier word.",
+                "Place each selection in the array. Omit declarations or \
+                 use an empty array if no additional declarations are \
+                 needed. Rename an interfaces field to declarations.";
 
             LSP_INTERFACE: "CLI138", "cli.lsp.interface", Usage,
-                "An editor interface selection needs a module and a path.",
-                "Every item in initializationOptions.interfaces must give \
-                 both module and path as strings. The file name alone \
-                 cannot select the module.",
+                "An editor declaration file selection needs a module and \
+                 a path.",
+                "Every item in initializationOptions.declarations must \
+                 give both module and path as strings. The file name alone \
+                 cannot select the module. The code keeps the earlier word \
+                 interface for these files.",
                 "Set module to the intended dotted module name and path to \
                  the absolute filesystem path of its readable .fipi file.";
 
@@ -176,10 +181,11 @@ macro_rules! with_server {
 
             LSP_RESOLVE_INTERFACE: "CLI140", "cli.lsp.resolve-interface", Io,
                 "The language server could not resolve a selected \
-                 interface path.",
+                 declaration file path.",
                 "After loading the declarations, the server records the \
                  path each selection resolves to. The name must still \
-                 refer to the file at that step.",
+                 refer to the file at that step. The code keeps the \
+                 earlier word interface for these files.",
                 "Check the system message, directory and any links in the \
                  selected path. Restore the intended file and retry \
                  initialize with the same selection.";
@@ -209,9 +215,12 @@ macro_rules! with_server {
                  formatting object.";
 
             LSP_FORMAT_INTERFACE: "CLI144", "cli.lsp.format-interface", Refused,
-                "The language server cannot format a selected interface.",
+                "The language server cannot format a selected declaration \
+                 file.",
                 "The editor's formatting operation works on scripts. A \
-                 selected .fipi buffer supplies host declarations instead.",
+                 selected .fipi buffer supplies host declarations instead. \
+                 The code keeps the earlier word interface for these \
+                 files.",
                 "Request formatting on an open .fipe script. To change a \
                  selected declaration, edit its text directly and check \
                  the new diagnostics.";
@@ -220,11 +229,11 @@ macro_rules! with_server {
                 "The language server needs an open script for this \
                  operation.",
                 "Formatting and rename use the current document text. A \
-                 closed document or a selected interface has no ordinary \
-                 open script for these requests.",
+                 closed document or a selected declaration file has no \
+                 ordinary open script for these requests.",
                 "Send textDocument/didOpen with the script and its text. \
-                 Use the same URI for the request. Edit selected interface \
-                 declarations directly.";
+                 Use the same URI for the request. Edit selected declaration \
+                 file text directly.";
 
             LSP_RENAME_MEMBER: "CLI146", "cli.lsp.rename-member", Refused,
                 "The language server cannot rename a field or member.",
@@ -260,9 +269,9 @@ macro_rules! with_server {
                 "The language server cannot rename a module directly.",
                 "A file module takes its name from its .fipe file. In a \
                  host directory, the module files also supply the names. \
-                 An explicit interface selection takes the name from the \
-                 module field. Renaming the .fipi file leaves that name \
-                 unchanged.",
+                 An explicit declaration file selection takes the name \
+                 from the module field. Renaming the .fipi file leaves \
+                 that name unchanged.",
                 "To change the local name, give the import an unused \
                  alias. For example, if math exports n, write use math as \
                  tools and refer to tools.n. Renaming tools changes only \

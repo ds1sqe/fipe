@@ -23,7 +23,7 @@ fn declaration_messages_count_bytes_even_with_utf16_ranges() {
     let text = "pub u = \"é 🌱\" + )\r\n";
     fs::write(dir.join("math.fipe"), text).unwrap();
     fs::write(&selected, text).unwrap();
-    let options = json!({"interfaces":[{"module":"math","path":selected}]});
+    let options = json!({"declarations":[{"module":"math","path":selected}]});
     for (encoding, start) in [("utf-8", 20), ("utf-16", 17)] {
         let init = |id, settings: &Value| {
             let mut request = initialize(id, settings);
@@ -65,14 +65,14 @@ fn offline_metadata_drives_editor_actions_and_preserves_exact_sources() {
     let text="## 한글 metadata.\r\npub base = 32\r\npub width: Integer\r\npub f: (n: Integer = width) -> Integer\r\n";
     fs::write(&path, text).unwrap();
     let host = Host::default()
-        .with_interfaces(&[input("demo.math", &path)])
+        .with_declaration_files(&[input("demo.math", &path)])
         .unwrap();
     assert_eq!(host.source("demo.math"), Some((path.as_path(), text)));
     let client = dir.join("client.fipe");
     let messages = [
         initialize(
             0,
-            &json!({"interfaces":[{"module":"demo.math","path":path}]}),
+            &json!({"declarations":[{"module":"demo.math","path":path}]}),
         ),
         open(&client, "use demo.math\n(math.base, math.f)"),
         at(1, "textDocument/hover", &client, 1, 7),
@@ -138,7 +138,7 @@ fn selected_names_exclude_invalid_siblings_before_parsing() {
         clean(&run(&[
             initialize(
                 0,
-                &json!({"interfaces":[{"module":module,"path":path}]}),
+                &json!({"declarations":[{"module":module,"path":path}]}),
             ),
             open(&dir.join("client.fipe"), source),
         ]));
@@ -161,8 +161,9 @@ fn duplicate_and_failed_batches_preserve_the_entire_prior_host() {
         vec![input("new", &first), input("new", &second)],
         vec![input("new", &first), input("new", &first)],
     ] {
-        let error = host.with_interfaces(&inputs).unwrap_err();
-        let InterfaceProblem::Duplicate { first: prior } = &error.reason else {
+        let error = host.with_declaration_files(&inputs).unwrap_err();
+        let DeclarationFileProblem::Duplicate { first: prior } = &error.reason
+        else {
             panic!("{error}")
         };
         assert!(error.to_string().contains(&prior.display().to_string()));
@@ -174,17 +175,26 @@ fn duplicate_and_failed_batches_preserve_the_entire_prior_host() {
     }
     let missing = dir.join("missing.fipi");
     assert!(host
-        .with_interfaces(&[input("new", &first), input("missing", &missing)])
+        .with_declaration_files(&[
+            input("new", &first),
+            input("missing", &missing)
+        ])
         .is_err());
     fs::write(&second, "pub broken: (").unwrap();
     assert!(host
-        .with_interfaces(&[input("new", &first), input("broken", &second)])
+        .with_declaration_files(&[
+            input("new", &first),
+            input("broken", &second)
+        ])
         .is_err());
     assert_eq!(host.declarations, before);
     assert_eq!(host.sources, sources);
     assert!(host.declarations.get_module("new").is_none());
     let nested = host
-        .with_interfaces(&[input("demo.math", &first), input("demo", &first)])
+        .with_declaration_files(&[
+            input("demo.math", &first),
+            input("demo", &first),
+        ])
         .unwrap();
     assert_eq!(nested.sources.len(), 3);
 }
@@ -214,12 +224,12 @@ fn invalid_selection_stays_waiting_until_corrected_without_fallback() {
         json!([{"module":"foo","path":dir.join("foo.fipe")}]),
     ] {
         let replies = run(&[
-            initialize(0, &json!({"interfaces":selected})),
+            initialize(0, &json!({"declarations":selected})),
             open(&client, "1 + 2"),
             at(1, "textDocument/hover", &client, 0, 0),
             initialize(
                 2,
-                &json!({"interfaces":[{"module":"foo","path":valid}]}),
+                &json!({"declarations":[{"module":"foo","path":valid}]}),
             ),
             open(&client, "use foo\nfoo.answer"),
         ]);
@@ -240,11 +250,12 @@ fn invalid_selection_stays_waiting_until_corrected_without_fallback() {
         );
     }
     let error = Host::default()
-        .with_interfaces(&[input("foo", &syntax)])
+        .with_declaration_files(&[input("foo", &syntax)])
         .unwrap_err();
-    assert!(error
-        .to_string()
-        .contains(&format!("interface foo ({}): 2:14:", syntax.display())));
+    assert!(error.to_string().contains(&format!(
+        "declaration file foo ({}): 2:14:",
+        syntax.display()
+    )));
     assert!(
         error
             .to_string()
@@ -253,13 +264,14 @@ fn invalid_selection_stays_waiting_until_corrected_without_fallback() {
     );
     assert_eq!(error.entry(), Some(&fipe_base::error::syn::EXPECTED));
     assert_eq!(error.kind(), Some(fipe_base::error::Kind::Syntax));
-    let InterfaceProblem::Declarations { text, errors } = error.reason else {
+    let DeclarationFileProblem::Declarations { text, errors } = error.reason
+    else {
         panic!("declaration error")
     };
     assert_eq!(text, "## é\r\npub broken: (");
     assert!(!errors.is_empty());
     assert!(errors[0].span.start >= 7);
-    for options in [json!({}), json!({"interfaces":[]})] {
+    for options in [json!({}), json!({"declarations":[]})] {
         clean(&run(&[initialize(0, &options), open(&client, "1 + 2")]));
     }
 }
@@ -278,7 +290,7 @@ fn legacy_state_survives_failed_host_override_and_client_default_errors_stay_loc
         &[
             initialize(
                 0,
-                &json!({"host":override_dir,"interfaces":[{"module":"foo","path":dir.join("missing.fipi")}]}),
+                &json!({"host":override_dir,"declarations":[{"module":"foo","path":dir.join("missing.fipi")}]}),
             ),
             initialize(1, &json!({})),
             open(&client, "use base\nbase.old"),
@@ -294,7 +306,10 @@ fn legacy_state_survives_failed_host_override_and_client_default_errors_stay_loc
     let path = dir.join("default.fipi");
     fs::write(&path, "pub f: (n: Integer = True) -> Integer").unwrap();
     let replies = run(&[
-        initialize(0, &json!({"interfaces":[{"module":"config","path":path}]})),
+        initialize(
+            0,
+            &json!({"declarations":[{"module":"config","path":path}]}),
+        ),
         open(&client, "use config\nconfig.f"),
     ]);
     let diagnostics = &replies
@@ -306,25 +321,27 @@ fn legacy_state_survives_failed_host_override_and_client_default_errors_stay_loc
 }
 
 #[test]
-fn interface_entries_preserve_the_selected_paths_and_read_cause() {
+fn declaration_file_entries_preserve_the_selected_paths_and_read_cause() {
     use fipe_base::error::{hst, Kind};
     use std::error::Error;
 
     let dir = directory("entry");
     let host = Host::default();
     for path in [PathBuf::from("relative.fipi"), dir.join("api.fipe")] {
-        let error = host.with_interfaces(&[input("api", &path)]).unwrap_err();
+        let error = host
+            .with_declaration_files(&[input("api", &path)])
+            .unwrap_err();
         assert_eq!(error.entry(), Some(&hst::INTERFACE_PATH));
         assert_eq!(error.kind(), Some(Kind::Usage));
         assert_eq!(error.to_string(), format!(
-            "interface api ({}): error[HST020] host.interface-path: expected an absolute .fipi filesystem path",
+            "declaration file api ({}): error[HST020] host.interface-path: expected an absolute .fipi filesystem path",
             path.display()
         ));
     }
     let first = dir.join("first \n name.fipi");
     let second = dir.join("second \t name.fipi");
     let duplicate = host
-        .with_interfaces(&[input("api", &first), input("api", &second)])
+        .with_declaration_files(&[input("api", &first), input("api", &second)])
         .unwrap_err();
     assert_eq!(duplicate.entry(), Some(&hst::INTERFACE_DUPLICATE));
     assert_eq!(duplicate.kind(), Some(Kind::Name));
@@ -337,32 +354,34 @@ fn interface_entries_preserve_the_selected_paths_and_read_cause() {
     assert!(!message.chars().any(char::is_control));
 
     let absent = dir.join("absent.fipi");
-    let read = host.with_interfaces(&[input("api", &absent)]).unwrap_err();
+    let read = host
+        .with_declaration_files(&[input("api", &absent)])
+        .unwrap_err();
     assert_eq!(read.entry(), Some(&hst::INTERFACE_READ));
     assert_eq!(read.kind(), Some(Kind::Io));
     let cause = read.source().unwrap().downcast_ref::<io::Error>().unwrap();
     assert_eq!(cause.kind(), io::ErrorKind::NotFound);
     assert_eq!(read.to_string(), format!(
-        "interface api ({}): error[HST022] host.interface-read: cannot read: {cause}",
+        "declaration file api ({}): error[HST022] host.interface-read: cannot read: {cause}",
         absent.display()
     ));
 }
 
 #[test]
-fn interface_read_detail_stays_on_one_line_and_keeps_its_source() {
+fn declaration_file_read_detail_stays_on_one_line_and_keeps_its_source() {
     use std::error::Error;
 
     let selected = input("name\t\r\n", Path::new("한 \t\r\n é.fipi"));
     let detail = "first line\nsecond line\tend\r";
-    let error = loader::InterfaceError {
+    let error = loader::DeclarationFileError {
         input: selected.clone(),
-        reason: InterfaceProblem::Read(io::Error::other(detail)),
+        reason: DeclarationFileProblem::Read(io::Error::other(detail)),
     };
     let message = error.to_string();
     assert_eq!(
         message,
         concat!(
-            r"interface name\t\r\n (한 \t\r\n é.fipi): ",
+            r"declaration file name\t\r\n (한 \t\r\n é.fipi): ",
             "error[HST022] host.interface-read: ",
             r"cannot read: first line\nsecond line\tend\r"
         )
@@ -439,15 +458,16 @@ fn host_errors_show_each_path_and_keep_the_declarations_in_order() {
 
 #[cfg(unix)]
 #[test]
-fn interface_refusals_distinguish_path_spellings_and_keep_reload_details() {
+fn declaration_file_refusals_distinguish_path_spellings_and_keep_reload_details(
+) {
     let root = directory("paths");
     let one = root.join("a\nname.fipi");
     let two = root.join(r"a\nname.fipi");
     let selected = |path: &Path| json!({"module":"api","path":path});
-    let options = |path: &Path| json!({"interfaces":[selected(path)]});
+    let options = |path: &Path| json!({"declarations":[selected(path)]});
     fs::write(&two, "pub n: Integer\n").unwrap();
     let replies = run(&[
-        initialize(1, &json!({"interfaces":[selected(&one),selected(&two)]})),
+        initialize(1, &json!({"declarations":[selected(&one),selected(&two)]})),
         initialize(2, &options(&one)),
         initialize(3, &options(&two)),
         open(&two, "pub n: =\n"),
@@ -467,7 +487,7 @@ fn interface_refusals_distinguish_path_spellings_and_keep_reload_details() {
     assert_eq!(
         published["params"]["diagnostics"][0]["message"],
         format!(
-        "interface api ({}): error[SYN002] syntax.expected: expected a type",
+        "declaration file api ({}): error[SYN002] syntax.expected: expected a type",
         two.display()
     )
     );

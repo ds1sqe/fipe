@@ -33,7 +33,7 @@ impl Server {
             .as_ref()
             .and_then(|failure| failure.error.notice())
         {
-            let message = format!("interface reload failed; using last accepted interface metadata: {detail}");
+            let message = format!("declaration file reload failed; using last accepted declaration file metadata: {detail}");
             diagnostics.push(diagnostic(entry, message));
         }
         publish(uri, diagnostics)
@@ -110,7 +110,7 @@ impl Server {
 
     /// The analysis of an open document, made once per change.
     pub(super) fn analyse(&self, uri: &str) -> Option<Rc<Analysis>> {
-        if self.selected_interface(uri).is_some() {
+        if self.selected_declaration_file(uri).is_some() {
             return None;
         }
         if let Some(kept) = self.analyses.borrow().get(uri) {
@@ -169,7 +169,7 @@ impl Server {
             Source::Host(name) => {
                 let (path, text) = self.host.source(name)?;
                 if let Some(selected) = self
-                    .interfaces
+                    .declaration_files
                     .iter()
                     .find(|selected| selected.input.module == *name)
                 {
@@ -177,7 +177,7 @@ impl Server {
                         return None;
                     }
                     if let Some((uri, buffer)) =
-                        self.interface_buffer(selected).ok()?
+                        self.declaration_file_buffer(selected).ok()?
                     {
                         return if buffer == text {
                             Some((uri.parse().ok()?, text))
@@ -638,12 +638,12 @@ impl Server {
 
     #[deny(clippy::wildcard_enum_match_arm)]
     pub(super) fn formatting(&self, document: &Uri) -> Answer {
-        if self.selected_interface(document.as_str()).is_some() {
+        if self.selected_declaration_file(document.as_str()).is_some() {
             return Err((
                 -32803,
                 labelled(
                     &cli::LSP_FORMAT_INTERFACE,
-                    "formatting selected interface buffers is unavailable",
+                    "formatting selected declaration file buffers is unavailable",
                 ),
             ));
         }

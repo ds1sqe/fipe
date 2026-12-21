@@ -35,7 +35,7 @@ outside the signature/type code fence and makes resolved symbol links clickable.
 Literal examples, ordinary links and unresolved symbols retain their text.
 Destinations use escaped source URIs with a one-based `#Lline,column` fragment;
 the client's Markdown viewer determines fragment navigation. Both the doc owner
-and target pass the existing source checks, including selected-interface stale
+and target pass the existing source checks, including selected-declaration-file stale
 buffer/disk guards. Typed navigation of value-instance member tails is still
 under implementation.
 
@@ -70,7 +70,7 @@ order. Paths in refused requests show line endings as escapes and double
 literal backslashes. The units of a source position depend on where it
 appears.
 
-- In an initialization error for a host or selected interface declaration,
+- In an initialization error for a host or selected declaration file,
   lines start at one and columns count UTF-8 bytes from one.
 - Formatting reports the same causes as `fipe fmt` for the open script.
   Lines start at one and columns count Unicode scalar values from one.
@@ -86,15 +86,15 @@ Rust callers can use `fipe_lsp::serve_with_entry` to obtain a transport
 error's catalogue entry alongside the original I/O error. Like
 `fipe_lsp::serve`, it sends request errors to the client.
 
-## Offline interface inputs
+## Offline declaration file inputs
 
 Editors can explicitly select declaration-only `.fipi` sources during initialization:
 
 ```json
 {
   "initializationOptions": {
-    "interfaces": [
-      { "module": "demo.math", "path": "/absolute/interfaces/arithmetic.fipi" }
+    "declarations": [
+      { "module": "demo.math", "path": "/absolute/declarations/arithmetic.fipi" }
     ]
   }
 }
@@ -103,9 +103,10 @@ Editors can explicitly select declaration-only `.fipi` sources during initializa
 Each entry uses an explicit dotted module identity and an absolute native filesystem
 path ending in `.fipi`; paths are not URIs and have no tilde/environment expansion.
 The basename does not choose identity. List dependencies first: legacy `host`
-declarations load first, then interfaces in the supplied order. The existing host
-directory scan still loads only `.fipe`. Missing `interfaces` or an empty list keeps
-the existing behavior.
+declarations load first, then declaration files in the supplied order. The existing host
+directory scan still loads only `.fipe`. Missing `declarations` or an empty list keeps
+the existing behavior. The setting was named `interfaces` before; a request that
+still sends that key is refused with CLI137, which names `declarations`.
 
 Selection is atomic. Duplicate explicitly selected modules, including conflicts
 with legacy host sources or repeated identical module/path entries, fail with both source paths.
@@ -114,9 +115,9 @@ read/UTF-8 failures and declaration errors return initialize error -32602 with
 module/path context and source line/column when available. Failed initialization
 leaves the server waiting (-32002 for analysis requests); a corrected initialize
 request may retry, though editor retry behavior varies. A missing or invalid
-selected interface never falls back to a sibling implementation or provider.
+selected declaration file never falls back to a sibling implementation or provider.
 
-Interfaces use existing host declaration syntax, including written constants,
+Declaration files use existing host declaration syntax, including written constants,
 defaults, type limits and impls. Editing/checking needs no provider binary, native
 loading, build/generator execution, SDK or device. Existing bounded pure checking
 is allowed; runtime-dependent defaults remain runtime work. Hover/completion and
@@ -125,7 +126,7 @@ definition use the selected text, with exact Unicode/line-ending spans and actua
 
 The selected module/path list stays fixed until a new server is initialized.
 Selected `didOpen`/`didChange`/`didClose` and `workspace/didChangeWatchedFiles` events
-reload the entire interface batch atomically, using open text before disk. Full
+reload the entire declaration file batch atomically, using open text before disk. Full
 and incremental edits use the negotiated position encoding. Closing a buffer
 returns to disk; a watched event cannot overwrite unsaved text. Legacy host
 sources stay frozen. Clients must send document/watcher notifications; this server
@@ -135,7 +136,7 @@ A failed reload retains every last accepted declaration/source and reports the
 failure on the selected source. All ordinary open clients also receive an error
 warning that last accepted metadata is in use. Repair clears those diagnostics.
 Hover/completion can continue from that visibly marked metadata, but navigation
-to all selected interfaces is suppressed until the batch is valid. Without an
+to all selected declaration files is suppressed until the batch is valid. Without an
 open buffer, a disk edit before its watcher event also suppresses stale locations.
 With a matching accepted open buffer, navigation targets that buffer even if its
 disk file was deleted.
@@ -153,7 +154,7 @@ its platform qualification.
 Selected declaration buffers bypass ordinary script diagnostics. Client documents
 use their admitted metadata; semantic features and formatting *inside* selected
 `.fipi` buffers remain unavailable. These protocol guarantees do not establish a
-real editor's watcher configuration or full interface-authoring support.
+real editor's watcher configuration or full declaration-file authoring support.
 
 This text-only input carries existing unmarked data declarations. It does not
 infer resources from opaque types, import resource-bearing artifact metadata,
@@ -201,9 +202,9 @@ The optional `docs` setting has the same rich parameter-body conversion, complet
 identity fallback and first-definition framing as the CLI. Both staircase styles
 are supported. Reparsed output supplies the new symbol-link and parameter locations;
 the editor does not reuse offsets from the original layout.
-Ordinary LSP formatting uses Script input context. Selected interface formatting
+Ordinary LSP formatting uses Script input context. Selected declaration file formatting
 remains unavailable; the CLI's explicit declaration input role does not expand
-editor interface support.
+editor support for declaration files.
 
 ## Actions
 
@@ -230,7 +231,7 @@ source map problem. The server uses the default analysis limits.
 `host.configuration` (`HST019`) covers host loading and imported file
 read errors. Look up either key with `fipe help error`.
 
-Selected interface errors name the path, repeated module, read problem,
+Selected declaration file errors name the path, repeated module, read problem,
 different open texts or changed target. Declaration errors keep their own
 codes, locations and messages. On a refused reload, the selected source
 gets each diagnostic in order. Each ordinary open document gets one
@@ -248,7 +249,7 @@ What the actions do not do:
   only the head's type is known.
 - Rename refuses direct prelude, host, command, session-line and module
   names, and fields or members. An explicit alias such as `tools` in
-  `use demo.math as tools` can be renamed even when an interface selection
+  `use demo.math as tools` can be renamed even when a declaration file selection
   supplies the module name. Supply exactly one name segment, with no
   extra spacing, line endings or comments. Keep the initial case and
   avoid existing names in affected files. A module alias cannot become
@@ -262,7 +263,7 @@ What the actions do not do:
   is the file that introduces the alias. Rename follows companion owners
   to the root directory, examines its `.fipe` root documents (including
   open buffers), and follows their imported graphs. Both paths recorded
-  for a selected interface stay outside script edits and conflict checks,
+  for a selected declaration file stay outside script edits and conflict checks,
   even if its canonical path ends in `.fipe`. A script can load that
   file as a module. Its imports and uses must still resolve in the
   last accepted text. If any would need to change, rename returns
@@ -368,7 +369,7 @@ Formatting shares `fipe_format::format::format` with `fipe fmt`; the existing pu
 not resolved names or successful typechecking. Transformations changing token
 content are refused, including unsafe mixed-newline quoted content. Ordinary
 comment trailing whitespace is trimmed; doc-token trailing spaces are preserved.
-Selected `.fipi` interface buffers remain unavailable for formatting.
+Selected `.fipi` buffers remain unavailable for formatting.
 
 Selected offline `.fipi` declarations retain resource classification across valid edits and last-good recovery. Loading metadata does not execute a provider or inspect live resource values.
 

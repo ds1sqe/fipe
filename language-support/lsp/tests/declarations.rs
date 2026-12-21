@@ -7,7 +7,7 @@ use fipe_check::check;
 use fipe_hir::hir;
 use fipe_lex::lex;
 use fipe_lsp::{
-    loader::{self, Host, Interface, InterfaceProblem},
+    loader::{self, DeclarationFile, DeclarationFileProblem, Host},
     serve, transport, Options,
 };
 use fipe_parse::parse;
@@ -21,15 +21,15 @@ use std::{
 
 fn directory(name: &str) -> PathBuf {
     let path = Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("lsp-interfaces-{name}"));
+        .join(format!("lsp-declarations-{name}"));
     if path.exists() {
         fs::remove_dir_all(&path).unwrap();
     }
     fs::create_dir_all(&path).unwrap();
     path.canonicalize().unwrap()
 }
-fn input(module: &str, path: &Path) -> Interface {
-    Interface {
+fn input(module: &str, path: &Path) -> DeclarationFile {
+    DeclarationFile {
         module: module.to_owned(),
         path: path.to_owned(),
     }
@@ -159,7 +159,7 @@ fn stale(messages: &[Value], id: u64, client: &Path) {
         diagnostics.as_array().unwrap().iter().any(|d| d["message"]
             .as_str()
             .unwrap()
-            .contains("using last accepted interface metadata")),
+            .contains("using last accepted declaration file metadata")),
         "{diagnostics}"
     );
 }
@@ -167,17 +167,17 @@ fn stale(messages: &[Value], id: u64, client: &Path) {
 #[path = "../../../tests/fixtures/inspection/standard.rs"]
 mod inspection;
 
-#[path = "interfaces/completion.rs"]
+#[path = "declarations/completion.rs"]
 mod completion;
-#[path = "interfaces/hover.rs"]
+#[path = "declarations/hover.rs"]
 mod hover;
-#[path = "interfaces/inspection_view.rs"]
+#[path = "declarations/inspection_view.rs"]
 mod inspection_view;
-#[path = "interfaces/reload.rs"]
+#[path = "declarations/reload.rs"]
 mod reload;
-#[path = "interfaces/resources.rs"]
+#[path = "declarations/resources.rs"]
 mod resources;
-#[path = "interfaces/selection.rs"]
+#[path = "declarations/selection.rs"]
 mod selection;
-#[path = "interfaces/symbols.rs"]
+#[path = "declarations/symbols.rs"]
 mod symbols;

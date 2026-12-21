@@ -485,21 +485,21 @@ catalogue! {
          fipe.h or fipe_ffi::abi constant for the value you are sending.";
 
     SNAPSHOT_PATH: "NAT065", "native.snapshot-path", Usage,
-        "The linked example needs an absolute interface path.",
+        "The linked example needs an absolute declaration file path.",
         "The example reads the file named by its second argument. It \
          requires an absolute path and does not check the file suffix.",
         "Pass the full path to the api.fipi used to build the linked \
          example, or an exact copy of that file.";
 
     SNAPSHOT_READ: "NAT066", "native.snapshot-read", Io,
-        "The linked example could not read the interface file.",
+        "The linked example could not read the declaration file.",
         "The example reads the selected file before it compares the \
          declarations or calls a provider.",
         "Check the path and system detail. Pass an absolute path to a \
          readable file containing the declarations used for this build.";
 
     SNAPSHOT_UTF8: "NAT067", "native.snapshot-utf8", Usage,
-        "The saved interface is not UTF-8.",
+        "The saved declaration file is not UTF-8.",
         "The linked example compares a UTF-8 declaration source with the \
          bytes embedded in the provider.",
         "Use the exact UTF-8 file that supplied the provider declarations \
@@ -513,7 +513,7 @@ catalogue! {
          in the example declare proof.ops.";
 
     SNAPSHOT_CONTENT: "NAT069", "native.snapshot-content", Refused,
-        "The saved interface differs from the provider declarations.",
+        "The saved declaration file differs from the provider declarations.",
         "The linked example compares the exact bytes, including comments, \
          spaces and line endings.",
         "Pass the file used to build this provider. If the declarations \
@@ -531,7 +531,7 @@ catalogue! {
         "The first argument selects one of two implementations linked \
          into this example. Both names are lowercase.",
         "Use c for the C provider or rust for the Rust provider, then \
-         give the absolute path to the saved interface.";
+         give the absolute path to the saved declaration file.";
 
     LINKED_RESULT: "NAT072", "native.linked-result", Refused,
         "The linked provider returned different values from those expected.",

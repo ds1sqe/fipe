@@ -1,6 +1,6 @@
 #include "fipe.h"
 #include <string.h>
-#include "interface.h"
+#include "declarations.h"
 
 /* The example serializes all provider calls, including its one unit test. */
 static size_t calls;

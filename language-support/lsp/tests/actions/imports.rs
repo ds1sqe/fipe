@@ -1,6 +1,6 @@
 #[cfg(unix)]
-#[path = "imports/interfaces.rs"]
-mod interfaces;
+#[path = "imports/declarations.rs"]
+mod declarations;
 #[path = "imports/members.rs"]
 mod members;
 
@@ -183,7 +183,8 @@ fn only_script_roots_contribute_other_edits_or_conflicts() {
     let entry = uri(&file(&dir, "entry.fipe", "use lib.total\ntotal\n"));
     let selected = file(&dir, "api.fipi", "pub sample: Integer\n");
     let api = uri(&selected);
-    let options = json!({"interfaces":[{"module":"service","path":selected}]});
+    let options =
+        json!({"declarations":[{"module":"service","path":selected}]});
     let notes = uri(&dir.join("notes.txt"));
     let peer = uri(&dir.join("peer.fipe"));
     let replies = exchange_with(

@@ -43,7 +43,7 @@ fn typed_doc_destinations_use_selected_sources_and_drop_stale_locations() {
     fs::write(&path, text).unwrap();
     let client = dir.join("client.fipe");
     let replies = run(&[
-        initialize(0, &json!({"interfaces":[{"module":"api","path":path}]})),
+        initialize(0, &json!({"declarations":[{"module":"api","path":path}]})),
         open(
             &client,
             "use api\n## [`api.item.value`]\nf = x => x\nf 1\napi.get 1",
@@ -90,7 +90,7 @@ fn caller_hover_links_supplied_home_written_methods_and_chained_results() {
     fs::write(&path, text).unwrap();
     let client = dir.join("client.fipe");
     let replies = run(&[
-        initialize(0, &json!({"interfaces":[{"module":"api","path":path}]})),
+        initialize(0, &json!({"declarations":[{"module":"api","path":path}]})),
         open(&client, "use api\napi.keep 1\n## [`api.item.get.value`] [`api.item.secret.hidden`]\nf = x => x"),
         at(1, "textDocument/hover", &client, 1, 5),
         at(2, "textDocument/definition", &client, 2, 14),
@@ -129,7 +129,7 @@ fn hover_markdown_uses_declaration_scope_and_guards_stale_owners() {
         let client = dir.join("client.fipe");
         let mut init = initialize(
             0,
-            &json!({"interfaces":[{"module":"api","path":path}]}),
+            &json!({"declarations":[{"module":"api","path":path}]}),
         );
         if !utf8 {
             init["params"]["capabilities"]["general"]["positionEncodings"] =

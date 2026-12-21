@@ -2,8 +2,8 @@ use super::*;
 
 #[test]
 fn selected_paths_keep_original_and_canonical_identity_without_io() {
-    let selected = SelectedInterface {
-        input: Interface {
+    let selected = SelectedDeclarationFile {
+        input: DeclarationFile {
             module: "probe".into(),
             path: PathBuf::from(r"D:\missing\link.fipi"),
         },

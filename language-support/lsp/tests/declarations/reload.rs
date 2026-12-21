@@ -56,7 +56,7 @@ fn watched_batches_commit_together_and_navigation_never_uses_unseen_disk_text()
         &[
             initialize(
                 0,
-                &json!({"interfaces":[{"module":"demo.math","path":first},{"module":"other","path":second}]}),
+                &json!({"declarations":[{"module":"demo.math","path":first},{"module":"other","path":second}]}),
             ),
             open(&client, "use demo.math\nuse other\n(math.item, other.item)"),
             open(&legacy, "use legacy\nlegacy.value"),
@@ -128,7 +128,7 @@ fn watched_batches_commit_together_and_navigation_never_uses_unseen_disk_text()
 }
 
 #[test]
-fn unsaved_interfaces_override_disk_and_recover_after_invalid_edits_and_deletion(
+fn unsaved_declaration_files_override_disk_and_recover_after_invalid_edits_and_deletion(
 ) {
     for utf8 in [true, false] {
         let dir = directory(if utf8 {
@@ -141,7 +141,7 @@ fn unsaved_interfaces_override_disk_and_recover_after_invalid_edits_and_deletion
         let client = dir.join("client.fipe");
         let mut init = initialize(
             0,
-            &json!({"interfaces":[{"module":"api","path":path}]}),
+            &json!({"declarations":[{"module":"api","path":path}]}),
         );
         if !utf8 {
             init["params"]["capabilities"]["general"]["positionEncodings"] =
@@ -244,7 +244,7 @@ fn invalid_bytes_deleted_paths_and_unselected_events_never_discover_or_fall_back
         &[
             initialize(
                 0,
-                &json!({"interfaces":[{"module":"api","path":path}]}),
+                &json!({"declarations":[{"module":"api","path":path}]}),
             ),
             open(&client, "use api\napi.item"),
             watched(&uri(&path), 2),
@@ -308,7 +308,7 @@ fn original_canonical_aliases_share_selection_and_retargeting_is_explicit() {
         &[
             initialize(
                 0,
-                &json!({"interfaces":[{"module":"demo.math","path":path},{"module":"demo.other","path":path}]}),
+                &json!({"declarations":[{"module":"demo.math","path":path},{"module":"demo.other","path":path}]}),
             ),
             open(&client, "use demo.math\n(math.item, demo.other.item)"),
             open(&path, "pub item: Integer"),
@@ -357,7 +357,7 @@ fn original_canonical_aliases_share_selection_and_retargeting_is_explicit() {
 }
 
 #[test]
-fn reloaded_exports_and_docs_reach_completion_without_interface_script_features(
+fn reloaded_exports_and_docs_reach_completion_without_declaration_file_script_features(
 ) {
     let dir = directory("reload-completion");
     let path = dir.join("api.fipi");
@@ -368,7 +368,7 @@ fn reloaded_exports_and_docs_reach_completion_without_interface_script_features(
         &[
             initialize(
                 0,
-                &json!({"interfaces":[{"module":"api","path":path}]}),
+                &json!({"declarations":[{"module":"api","path":path}]}),
             ),
             open(&client, "use api\napi."),
             at(1, "textDocument/completion", &client, 1, 4),
@@ -412,7 +412,7 @@ fn duplicate_declaration_reports_the_entry_on_reload() {
     let path = dir.join("api.fipi");
     fs::write(&path, "x = 1").unwrap();
     let replies = run(&[
-        initialize(0, &json!({"interfaces":[{"module":"api","path":path}]})),
+        initialize(0, &json!({"declarations":[{"module":"api","path":path}]})),
         open(&path, "x = 1\nx = 2"),
         at(1, "textDocument/hover", &path, 0, 0),
     ]);
@@ -420,7 +420,7 @@ fn duplicate_declaration_reports_the_entry_on_reload() {
     assert_eq!(error["code"], "decl.duplicate");
     assert_eq!(error["data"]["id"], "DCL008");
     assert_eq!(error["range"]["start"], json!({"line":1,"character":0}));
-    assert_eq!(error["message"], format!("interface api ({}): error[DCL008] decl.duplicate: already declared: first declared at 1:1", path.display()));
+    assert_eq!(error["message"], format!("declaration file api ({}): error[DCL008] decl.duplicate: already declared: first declared at 1:1", path.display()));
 }
 
 #[test]
@@ -430,7 +430,7 @@ fn selected_declarations_keep_order_and_the_client_counts_the_rest() {
     let client = dir.join("client.fipe");
     fs::write(&path, "pub item: Integer").unwrap();
     let replies = run(&[
-        initialize(0, &json!({"interfaces":[{"module":"api","path":path}]})),
+        initialize(0, &json!({"declarations":[{"module":"api","path":path}]})),
         open(&client, "use api\napi.item"),
         at(1, "textDocument/definition", &client, 1, 5),
         open(&path, "x = 1\nx = 2\n1\nx = 3"),

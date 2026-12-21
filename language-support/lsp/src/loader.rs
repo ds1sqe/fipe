@@ -27,15 +27,15 @@ pub struct Host {
 
 /// One explicitly selected offline declaration source.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Interface {
+pub struct DeclarationFile {
     pub module: String,
     pub path: PathBuf,
 }
 
-impl Interface {
+impl DeclarationFile {
     pub(crate) fn context(&self, show: fn(&Path) -> String) -> String {
         format!(
-            "interface {} ({})",
+            "declaration file {} ({})",
             decl::visible(&self.module),
             show(&self.path)
         )
@@ -46,24 +46,24 @@ pub(crate) fn visible_path(path: &Path) -> String {
     decl::visible(&path.to_string_lossy()).into_owned()
 }
 
-/// A selected interface failed without changing the admitted host.
+/// A selected declaration file failed without changing the admitted host.
 #[derive(Debug)]
-pub struct InterfaceError {
-    pub input: Interface,
-    pub reason: InterfaceProblem,
+pub struct DeclarationFileError {
+    pub input: DeclarationFile,
+    pub reason: DeclarationFileProblem,
 }
 
-/// Why the editor could not select or reload an interface.
+/// Why the editor could not select or reload a declaration file.
 /// Only the server checks for differing buffers and a changed target.
 ///
 /// ```
-/// use fipe_lsp::loader::{Host, Interface, InterfaceProblem};
-/// let input = Interface { module: "api".into(), path: "local.fipi".into() };
-/// let error = Host::default().with_interfaces(&[input]).unwrap_err();
-/// assert!(matches!(error.reason, InterfaceProblem::Path));
+/// use fipe_lsp::loader::{Host, DeclarationFile, DeclarationFileProblem};
+/// let input = DeclarationFile { module: "api".into(), path: "local.fipi".into() };
+/// let error = Host::default().with_declaration_files(&[input]).unwrap_err();
+/// assert!(matches!(error.reason, DeclarationFileProblem::Path));
 /// ```
 #[derive(Debug)]
-pub enum InterfaceProblem {
+pub enum DeclarationFileProblem {
     /// A relative path or a path without the .fipi extension.
     Path,
     Duplicate {
@@ -83,17 +83,17 @@ pub enum InterfaceProblem {
     TargetChanged,
 }
 
-impl InterfaceError {
+impl DeclarationFileError {
     /// The first cause, or none for an empty declaration list.
     ///
     /// ```
-    /// use fipe_lsp::loader::{Interface, InterfaceError, InterfaceProblem};
-    /// let error = InterfaceError {
-    ///     input: Interface {
+    /// use fipe_lsp::loader::{DeclarationFile, DeclarationFileError, DeclarationFileProblem};
+    /// let error = DeclarationFileError {
+    ///     input: DeclarationFile {
     ///         module: "api".into(),
     ///         path: std::env::temp_dir().join("selected.fipi"),
     ///     },
-    ///     reason: InterfaceProblem::Buffers {
+    ///     reason: DeclarationFileProblem::Buffers {
     ///         first: "file:///selected.fipi".into(),
     ///         second: "file:///source.fipi".into(),
     ///     },
@@ -103,19 +103,23 @@ impl InterfaceError {
     #[must_use]
     pub const fn entry(&self) -> Option<&'static Entry> {
         match &self.reason {
-            InterfaceProblem::Path => Some(&hst::INTERFACE_PATH),
-            InterfaceProblem::Duplicate { .. } => {
+            DeclarationFileProblem::Path => Some(&hst::INTERFACE_PATH),
+            DeclarationFileProblem::Duplicate { .. } => {
                 Some(&hst::INTERFACE_DUPLICATE)
             }
-            InterfaceProblem::Read(_) => Some(&hst::INTERFACE_READ),
-            InterfaceProblem::Declarations { errors, .. } => {
+            DeclarationFileProblem::Read(_) => Some(&hst::INTERFACE_READ),
+            DeclarationFileProblem::Declarations { errors, .. } => {
                 match errors.as_slice().first() {
                     Some(error) => Some(error.reason.entry()),
                     None => None,
                 }
             }
-            InterfaceProblem::Buffers { .. } => Some(&hst::INTERFACE_BUFFERS),
-            InterfaceProblem::TargetChanged => Some(&hst::INTERFACE_TARGET),
+            DeclarationFileProblem::Buffers { .. } => {
+                Some(&hst::INTERFACE_BUFFERS)
+            }
+            DeclarationFileProblem::TargetChanged => {
+                Some(&hst::INTERFACE_TARGET)
+            }
         }
     }
 
@@ -123,13 +127,13 @@ impl InterfaceError {
     ///
     /// ```
     /// use fipe_base::error::Kind;
-    /// use fipe_lsp::loader::{Interface, InterfaceError, InterfaceProblem};
-    /// let error = InterfaceError {
-    ///     input: Interface {
+    /// use fipe_lsp::loader::{DeclarationFile, DeclarationFileError, DeclarationFileProblem};
+    /// let error = DeclarationFileError {
+    ///     input: DeclarationFile {
     ///         module: "api".into(),
     ///         path: std::env::temp_dir().join("selected.fipi"),
     ///     },
-    ///     reason: InterfaceProblem::TargetChanged,
+    ///     reason: DeclarationFileProblem::TargetChanged,
     /// };
     /// assert_eq!(error.kind(), Some(Kind::Refused));
     /// ```
@@ -144,7 +148,9 @@ impl InterfaceError {
     /// Ordinary documents get one notice for the whole selection.
     pub(crate) fn notice(&self) -> Option<(&'static Entry, String)> {
         let entry = self.entry()?;
-        if let InterfaceProblem::Declarations { text, errors } = &self.reason {
+        if let DeclarationFileProblem::Declarations { text, errors } =
+            &self.reason
+        {
             let (first, rest) = errors.split_first()?;
             if !rest.is_empty() {
                 let detail = declaration_message(first, text, None);
@@ -191,19 +197,19 @@ fn declaration_message(
 /// The selected source and its labelled problem or declaration list.
 ///
 /// ```
-/// use fipe_lsp::loader::{Host, Interface};
-/// let input = Interface { module: "api".into(), path: "local.fipi".into() };
-/// let error = Host::default().with_interfaces(&[input]).unwrap_err();
+/// use fipe_lsp::loader::{Host, DeclarationFile};
+/// let input = DeclarationFile { module: "api".into(), path: "local.fipi".into() };
+/// let error = Host::default().with_declaration_files(&[input]).unwrap_err();
 /// assert_eq!(error.to_string(),
-///     "interface api (local.fipi): error[HST020] host.interface-path: expected an absolute .fipi filesystem path");
+///     "declaration file api (local.fipi): error[HST020] host.interface-path: expected an absolute .fipi filesystem path");
 /// ```
-impl fmt::Display for InterfaceError {
+impl fmt::Display for DeclarationFileError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.write_with_paths(f, visible_path)
     }
 }
 
-impl InterfaceError {
+impl DeclarationFileError {
     /// Keep published details as written. Initialization lists spell out
     /// literal backslashes so two different paths stay distinguishable.
     pub(crate) fn refusal(&self) -> String {
@@ -222,31 +228,31 @@ impl InterfaceError {
         let Some(entry) = self.entry() else {
             return Ok(());
         };
-        if !matches!(self.reason, InterfaceProblem::Declarations { .. }) {
+        if !matches!(self.reason, DeclarationFileProblem::Declarations { .. }) {
             write!(f, "{}: ", entry.label())?;
         }
         match &self.reason {
-            InterfaceProblem::Path => {
+            DeclarationFileProblem::Path => {
                 f.write_str("expected an absolute .fipi filesystem path")
             }
-            InterfaceProblem::Duplicate { first } => write!(
+            DeclarationFileProblem::Duplicate { first } => write!(
                 f,
                 "duplicate module; first selected from {}",
                 show(first)
             ),
-            InterfaceProblem::Read(error) => {
+            DeclarationFileProblem::Read(error) => {
                 write!(f, "cannot read: {}", decl::visible(&error.to_string()))
             }
-            InterfaceProblem::Buffers { first, second } => write!(
+            DeclarationFileProblem::Buffers { first, second } => write!(
                 f,
-                "ambiguous interface buffers {} and {}",
+                "ambiguous declaration file buffers {} and {}",
                 decl::visible(first),
                 decl::visible(second)
             ),
-            InterfaceProblem::TargetChanged => f.write_str(
+            DeclarationFileProblem::TargetChanged => f.write_str(
                 "selected target changed; start a new server to select it",
             ),
-            InterfaceProblem::Declarations { text, errors } => {
+            DeclarationFileProblem::Declarations { text, errors } => {
                 for (index, error) in errors.iter().enumerate() {
                     if index != 0 {
                         f.write_str("; ")?;
@@ -259,15 +265,15 @@ impl InterfaceError {
     }
 }
 
-impl std::error::Error for InterfaceError {
+impl std::error::Error for DeclarationFileError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match &self.reason {
-            InterfaceProblem::Read(error) => Some(error),
-            InterfaceProblem::Path
-            | InterfaceProblem::Duplicate { .. }
-            | InterfaceProblem::Declarations { .. }
-            | InterfaceProblem::Buffers { .. }
-            | InterfaceProblem::TargetChanged => None,
+            DeclarationFileProblem::Read(error) => Some(error),
+            DeclarationFileProblem::Path
+            | DeclarationFileProblem::Duplicate { .. }
+            | DeclarationFileProblem::Declarations { .. }
+            | DeclarationFileProblem::Buffers { .. }
+            | DeclarationFileProblem::TargetChanged => None,
         }
     }
 }
@@ -278,36 +284,36 @@ impl Host {
     /// # Errors
     /// Invalid identities/paths, duplicate selected modules, read or declaration errors.
     /// The original host remains unchanged on every failure.
-    pub fn with_interfaces(
+    pub fn with_declaration_files(
         &self,
-        inputs: &[Interface],
-    ) -> Result<Self, InterfaceError> {
-        self.with_interfaces_open(inputs, &|_| None)
+        inputs: &[DeclarationFile],
+    ) -> Result<Self, DeclarationFileError> {
+        self.with_declaration_files_open(inputs, &|_| None)
     }
 
-    /// Stage interfaces using open text before disk, preserving selected source paths.
+    /// Stage declaration files using open text before disk, preserving selected source paths.
     ///
     /// # Errors
-    /// The same identity, duplicate, read and declaration failures as `with_interfaces`.
-    pub fn with_interfaces_open(
+    /// The same identity, duplicate, read and declaration failures as `with_declaration_files`.
+    pub fn with_declaration_files_open(
         &self,
-        inputs: &[Interface],
+        inputs: &[DeclarationFile],
         open: &dyn Fn(&Path) -> Option<String>,
-    ) -> Result<Self, InterfaceError> {
+    ) -> Result<Self, DeclarationFileError> {
         for (index, input) in inputs.iter().enumerate() {
-            let fail = |reason| InterfaceError {
+            let fail = |reason| DeclarationFileError {
                 input: input.clone(),
                 reason,
             };
             if !input.path.is_absolute()
                 || input.path.extension().is_none_or(|ext| ext != "fipi")
             {
-                return Err(fail(InterfaceProblem::Path));
+                return Err(fail(DeclarationFileProblem::Path));
             }
             decl::Declarations::new()
                 .module(&input.module, "")
                 .map_err(|errors| {
-                    fail(InterfaceProblem::Declarations {
+                    fail(DeclarationFileProblem::Declarations {
                         text: String::new(),
                         errors,
                     })
@@ -323,7 +329,7 @@ impl Host {
                 )
                 .find(|(name, _)| **name == input.module);
             if let Some((_, first)) = first {
-                return Err(fail(InterfaceProblem::Duplicate {
+                return Err(fail(DeclarationFileProblem::Duplicate {
                     first: first.clone(),
                 }));
             }
@@ -332,16 +338,16 @@ impl Host {
         for input in inputs {
             let text = open(&input.path)
                 .map_or_else(|| fs::read_to_string(&input.path), Ok)
-                .map_err(|error| InterfaceError {
+                .map_err(|error| DeclarationFileError {
                     input: input.clone(),
-                    reason: InterfaceProblem::Read(error),
+                    reason: DeclarationFileProblem::Read(error),
                 })?;
             candidate
                 .declarations
                 .module(&input.module, &text)
-                .map_err(|errors| InterfaceError {
+                .map_err(|errors| DeclarationFileError {
                     input: input.clone(),
-                    reason: InterfaceProblem::Declarations {
+                    reason: DeclarationFileProblem::Declarations {
                         text: text.clone(),
                         errors,
                     },

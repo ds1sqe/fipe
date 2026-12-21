@@ -22,7 +22,8 @@ fn a_selected_declaration_stays_out_of_script_rename_under_both_names() {
     if !selected.exists() {
         symlink(&source, &selected).unwrap();
     }
-    let options = json!({"interfaces":[{"module":"service","path":selected}]});
+    let options =
+        json!({"declarations":[{"module":"service","path":selected}]});
     for doc in [
         uri(&selected),
         uri(&source).replacen("file:///", "file://localhost/", 1),
@@ -74,7 +75,8 @@ fn an_import_of_the_selected_path_keeps_its_client_alias() {
     if !selected.exists() {
         symlink(&source, &selected).unwrap();
     }
-    let options = json!({"interfaces":[{"module":"external","path":selected}]});
+    let options =
+        json!({"declarations":[{"module":"external","path":selected}]});
     let script =
         "use service.Light as Other\nuse lib\np = Other\nlib.Light.answer\n";
     let entry = file(&dir, "entry.fipe", script);
@@ -132,7 +134,8 @@ fn a_client_use_can_require_a_selected_public_value_import() {
     if !selected.exists() {
         symlink(&source, &selected).unwrap();
     }
-    let options = json!({"interfaces":[{"module":"external","path":selected}]});
+    let options =
+        json!({"declarations":[{"module":"external","path":selected}]});
     let peer = uri(&dir.join("peer.fipe"));
     let text = "use service.known as local\nlocal\n";
     let replies = exchange_with(
@@ -171,7 +174,8 @@ fn the_independent_constructor_can_change_beside_a_selected_type() {
     if !selected.exists() {
         symlink(&source, &selected).unwrap();
     }
-    let options = json!({"interfaces":[{"module":"external","path":selected}]});
+    let options =
+        json!({"declarations":[{"module":"external","path":selected}]});
     let bridge = file(&dir, "bridge.fipe", "pub use service.Known\n");
     let script =
         "use bridge.Known as Other\nuse lib\np: Other = lib.Light\n4\n";
@@ -220,7 +224,7 @@ fn select(dir: &Path, text: &str) -> serde_json::Value {
     if !selected.exists() {
         symlink(source, &selected).unwrap();
     }
-    json!({"interfaces":[{"module":"external","path":selected}]})
+    json!({"declarations":[{"module":"external","path":selected}]})
 }
 
 fn requires_declaration(replies: &[serde_json::Value], id: u64) {
