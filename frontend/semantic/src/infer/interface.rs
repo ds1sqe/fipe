@@ -4,7 +4,7 @@ use crate::{
     meter::declarations::{DeclarationMeter, Limits},
     resolve::sources::Prepared,
 };
-use alloc::vec::Vec;
+use alloc::{collections::BTreeSet, vec::Vec};
 use fipe_base::artifact::{ArtifactLimits, InterfaceArtifact, WriteError};
 
 mod collect;
@@ -38,7 +38,10 @@ impl Prepared {
     /// it too and an unchanged source keeps its own. The output is charged
     /// against `limits` before it grows, so
     /// [`InterfaceArtifact::parse`] accepts it with the same `limits`,
-    /// and two writes of one input are byte-equal. `interface` bounds the
+    /// and two writes of one input are byte-equal. A value with no written
+    /// type is recorded with its whole binding as its declaration and with
+    /// the members its body calls among its dependencies, because its body
+    /// is what fixes its type. `interface` bounds the
     /// work of checking the declarations and walking each contract.
     ///
     /// # Errors
@@ -117,8 +120,9 @@ impl Prepared {
         let declarations = self.declarations();
         let context = self.context();
         let mut resolved = Vec::new();
+        let mut seen = BTreeSet::new();
         for (index, path) in exports.iter().enumerate() {
-            if exports[..index].contains(path) {
+            if !seen.insert(path) {
                 return Err(WriteError::Export { index });
             }
             let found = paths::resolve(&sources, declarations, context, path)

@@ -113,7 +113,7 @@ catalogue! {
          earlier interface.";
 
     EXPORT: "ART013", "artifact.export", Refused,
-        "An export path does not name one public member.",
+        "An export path is repeated or does not name one public member.",
         "Each path is a module name, a dot and then a name or Type.member. \
          The module is the longest prefix that names a library source, a \
          host module or commands. The path must be well formed, listed \
@@ -132,7 +132,8 @@ catalogue! {
          from its default. A parsed module changed after parsing also \
          differs from its text. A namespace whose tables of declared names \
          differ from its module, a library source with no parsed module \
-         and a prelude other than the shipped one are refused too.",
+         and a prelude other than the shipped one are refused too, and so \
+         is a source whose name holds a NUL.",
         "Build the sources and declarations from their text, with the \
          library preparation and the declaration parsers, and do not \
          change their fields afterwards. Write the interface from the \

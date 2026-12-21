@@ -665,7 +665,7 @@ fn a_library_module_changed_after_parsing_is_unretained() {
 }
 
 #[test]
-fn declarations_that_do_not_check_give_an_interface_error() {
+fn a_work_limit_of_zero_modules_gives_an_interface_error() {
     let prepared = provider(&[("proof.ops", "pub unit: () -> ()\n")]);
     let tight = fipe::admit::Limits {
         modules: 0,
@@ -744,6 +744,125 @@ fn package_names_and_hand_built_sources_are_refused() {
     );
 }
 
+#[test]
+fn a_declaration_naming_a_missing_type_gives_an_invalid_contract() {
+    let prepared = provider(&[("bad.ops", "pub f: Missing -> ()\n")]);
+    let error = write(&prepared, &["bad.ops.f"], None).unwrap_err();
+    assert!(
+        matches!(
+            error,
+            WriteError::Interface(fipe::admit::Error::InvalidContract { .. })
+        ),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn a_namespace_whose_tables_differ_from_its_module_is_unretained() {
+    let mut prepared = provider(&[("proof.ops", "pub unit: () -> ()\n")]);
+    let data = Rc::get_mut(&mut prepared.0).unwrap();
+    let host = data
+        .declarations
+        .modules
+        .iter_mut()
+        .find(|module| module.name == "proof.ops")
+        .unwrap();
+    // The text and the module still agree; only the table of values lost
+    // the name the module declares.
+    host.values.clear();
+    assert_eq!(
+        write(&prepared, &["proof.ops.unit"], None).unwrap_err(),
+        WriteError::Unretained { export: 0 }
+    );
+}
+
+#[test]
+fn a_source_name_with_a_nul_is_unretained_before_any_output() {
+    let mut hand = two_files(LIB);
+    let data = Rc::get_mut(&mut hand.0).unwrap();
+    data.sources[1].name = "a\0b".into();
+    data.modules[1].0 = "a\0b".into();
+    let error = write(&hand, &["lib.twice"], None).unwrap_err();
+    assert_eq!(error, WriteError::Unretained { export: 1 });
+    assert!(write(&two_files(LIB), &["lib.twice"], None).is_ok());
+}
+
+#[test]
+fn a_type_wins_over_a_value_of_one_name() {
+    let prepared = provider(&[(
+        "proof.ops",
+        "pub type Rd<Api>\npub Rd: U64 -> Rd<api>\n",
+    )]);
+    let bytes = write(&prepared, &["proof.ops.Rd"], None).unwrap();
+    let view = parse_bytes(&bytes);
+    let at = view.exports()[0].member as usize;
+    assert_eq!(view.members()[at].kind, MemberKind::Type);
+    assert_eq!(view.members()[at].name, "proof.ops.Rd");
+}
+
+// Values with no written type
+
+const INFERRED_A: &str = "pub fn_a: Integer -> Integer = x => x\n";
+const INFERRED_B: &str = "use a\npub inferred = a.fn_a 3\n";
+
+fn inferred(b: &str) -> Prepared {
+    library(
+        &Declarations::new(),
+        &[("a", INFERRED_A, &[]), ("b", b, &["a"])],
+    )
+}
+
+#[test]
+fn a_value_with_no_written_type_keeps_its_body_and_what_it_calls() {
+    let bytes = write(&inferred(INFERRED_B), &["b.inferred"], None).unwrap();
+    let view = parse_bytes(&bytes);
+    let value = member(&view, "b.inferred");
+    let text = source(&view, "b").declarations;
+    let slice =
+        |r: &std::ops::Range<u32>| &text[r.start as usize..r.end as usize];
+    assert_eq!(slice(&value.declaration), "pub inferred = a.fn_a 3");
+    assert_eq!(slice(&value.signature), "inferred");
+    let names: Vec<_> = value
+        .dependencies
+        .iter()
+        .map(|&at| view.members()[at as usize].name)
+        .collect();
+    assert!(names.contains(&"a.fn_a"), "{names:?}");
+}
+
+#[test]
+fn an_edit_of_a_body_with_no_written_type_changes_its_source_and_record() {
+    let before = write(&inferred(INFERRED_B), &["b.inferred"], None).unwrap();
+    let edited = "use a\npub inferred = a.fn_a 4\n";
+    let after = write(&inferred(edited), &["b.inferred"], None).unwrap();
+    let (old, new) = (parse_bytes(&before), parse_bytes(&after));
+    assert_ne!(source(&old, "b").digest, source(&new, "b").digest);
+    assert_ne!(
+        source(&old, "b").declarations,
+        source(&new, "b").declarations
+    );
+    let next = write(&inferred(edited), &["b.inferred"], Some(&old)).unwrap();
+    assert_eq!(source(&parse_bytes(&next), "b").revision, 2);
+    assert_eq!(source(&parse_bytes(&next), "a").revision, 1);
+}
+
+#[test]
+fn a_plain_value_with_no_written_type_is_recorded_with_its_body() {
+    let prepared = library(
+        &Declarations::new(),
+        &[("lib", "## The module.\n\n## Five.\npub plain = 5\n", &[])],
+    );
+    let bytes = write(&prepared, &["lib.plain"], None).unwrap();
+    let view = parse_bytes(&bytes);
+    let value = member(&view, "lib.plain");
+    let text = source(&view, "lib").declarations;
+    let slice =
+        |r: &std::ops::Range<u32>| &text[r.start as usize..r.end as usize];
+    assert_eq!(slice(&value.declaration), "pub plain = 5");
+    assert_eq!(slice(&value.signature), "plain");
+    assert_eq!(slice(&value.docs), "## Five.");
+}
+
 // Ceilings
 
 #[test]
@@ -815,7 +934,7 @@ fn each_reader_ceiling_is_met_exactly_and_refused_one_less() {
 }
 
 #[test]
-fn a_zero_budget_gives_a_limit_without_a_panic() {
+fn a_limit_of_zero_everywhere_gives_a_limit_error() {
     let none = ArtifactLimits {
         bytes: 0,
         sources: 0,

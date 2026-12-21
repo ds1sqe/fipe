@@ -203,7 +203,7 @@ impl ArtifactError {
 /// use fipe_base::artifact::WriteError;
 /// let error = WriteError::Export { index: 2 };
 /// assert_eq!(error.entry().id, "ART013");
-/// assert_eq!(error.to_string(), "interface export 2 names no public member");
+/// assert_eq!(error.to_string(), "interface export 2 is repeated or names no public member");
 /// ```
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -213,9 +213,11 @@ pub enum WriteError {
     /// The export at `index` (counted from zero, in the order given) is a
     /// repeated, malformed, private or unknown path, or names a helper.
     Export { index: usize },
-    /// The source that the export at `export` reaches does not parse from
-    /// its retained text to the module the owner holds. When no export
-    /// reaches the source, `export` is the number of exports.
+    /// A source does not parse from its retained text to the module the
+    /// owner holds, or its name is one the reader refuses. `export` is the
+    /// first export whose path starts with the name of that source and a
+    /// dot; when there is none (a path through a public `use` of another
+    /// module), it is the number of exports.
     Unretained { export: usize },
     /// The earlier interface belongs to another package.
     Lineage,
@@ -231,7 +233,10 @@ impl fmt::Display for WriteError {
         match self {
             Self::Package => formatter.write_str("invalid interface package"),
             Self::Export { index } => {
-                write!(formatter, "interface export {index} names no public member")
+                write!(
+                formatter,
+                "interface export {index} is repeated or names no public member"
+            )
             }
             Self::Unretained { export } => write!(
                 formatter,

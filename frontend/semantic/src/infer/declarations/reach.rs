@@ -24,6 +24,9 @@ use alloc::{collections::BTreeSet, vec::Vec};
 pub enum Subject<'a> {
     /// A value or impl member, by the span of its declared name.
     Member { origin: &'a Origin, site: Span },
+    /// A value with no written type: its body fixes its type, so what the
+    /// body calls is part of its contract. Named by its binding's span.
+    Inferred { origin: &'a Origin, site: Span },
     /// A type, by its original name.
     Type(&'a TypeName),
 }
@@ -78,9 +81,15 @@ impl<'a> Reach<'a> {
         );
         let mut types = Vec::new();
         let own = match subject {
-            Subject::Member { origin, site } => {
+            Subject::Member { origin, site }
+            | Subject::Inferred { origin, site } => {
                 let source = projector.source(origin, site)?;
                 projector.contract(&source)?;
+                if matches!(subject, Subject::Inferred { .. }) {
+                    if let Some(body) = &source.body {
+                        projector.code(body)?;
+                    }
+                }
                 projector.drain()?;
                 member_types(&source, &mut types);
                 Some((origin.clone(), site))
@@ -104,7 +113,7 @@ impl<'a> Reach<'a> {
         };
         let skip = match subject {
             Subject::Type(name) => Some(name),
-            Subject::Member { .. } => None,
+            Subject::Member { .. } | Subject::Inferred { .. } => None,
         };
         let types: BTreeSet<TypeName> = types
             .into_iter()

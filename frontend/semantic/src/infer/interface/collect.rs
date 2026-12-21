@@ -111,15 +111,22 @@ impl Collector<'_, '_> {
     /// Records what the contract of the member at `position` refers to and
     /// returns their positions, increasing and without the member itself.
     fn depend(&mut self, position: usize) -> Result<Vec<usize>, Refused> {
-        let (origin, local, site) = {
+        let (origin, local, site, inferred) = {
             let record = &self.records[position];
             (
                 record.origin.clone(),
                 record.local.clone(),
                 record.described.site,
+                record.described.inferred,
             )
         };
         let reached = match (&local, site) {
+            (Local::Value(_), Some(site)) if inferred => {
+                self.reach.reached(Subject::Inferred {
+                    origin: &origin,
+                    site,
+                })?
+            }
             (Local::Value(_) | Local::Method { .. }, Some(site)) => {
                 self.reach.reached(Subject::Member {
                     origin: &origin,

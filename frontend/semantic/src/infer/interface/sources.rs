@@ -112,6 +112,10 @@ impl Source<'_> {
         let Some(module) = self.module else {
             return Ok(false);
         };
+        // The reader refuses a NUL in a name, so no record may carry one.
+        if self.name.contains('\0') {
+            return Ok(false);
+        }
         meter.work(self.text.len() as u64 + 1)?;
         if self.tag == SourceOrigin::Prelude && self.text != PRELUDE {
             return Ok(false);

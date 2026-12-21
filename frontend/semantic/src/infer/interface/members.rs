@@ -34,8 +34,11 @@ pub(super) struct Described {
     pub site: Option<Span>,
     /// The documentation lines as written, `""` when there are none.
     pub docs: String,
-    /// The declaration without its written body.
+    /// The declaration without its written body; the whole binding when it
+    /// has no written type.
     pub declaration: String,
+    /// A value with no written type, whose body fixes its type.
+    pub inferred: bool,
     /// Where the signature lies in `declaration`.
     pub signature: Range<usize>,
 }
@@ -56,6 +59,7 @@ struct Facts<'a> {
     declared: usize,
     /// The signature, which lies in `begin..declared`.
     signature: Range<usize>,
+    inferred: bool,
 }
 
 impl Facts<'_> {
@@ -71,6 +75,7 @@ impl Facts<'_> {
             site: self.site,
             docs: docs(source.text, self.doc),
             declaration: String::from(declaration),
+            inferred: self.inferred,
             signature: start..end,
         })
     }
@@ -201,6 +206,7 @@ fn declared_value(
         end: item.span.end,
         declared: item.span.end,
         signature: signature.start..signature.end,
+        inferred: false,
     }
     .describe(source)
 }
@@ -230,7 +236,8 @@ fn bound_value(
         return None;
     }
     let begin = begin(source.text, expression.span.start, *public);
-    // Without a written type the signature is the name alone.
+    // Without a written type the signature is the name alone and the body
+    // stays in the declaration, since it is what fixes the type.
     let signature =
         annotation.map_or(pattern.span, |ty| module.types[ty.0].span);
     Facts {
@@ -241,8 +248,13 @@ fn bound_value(
         doc: doc.as_ref(),
         begin,
         end: expression.span.end,
-        declared: signature.end,
+        declared: if annotation.is_some() {
+            signature.end
+        } else {
+            expression.span.end
+        },
         signature: signature.start..signature.end,
+        inferred: annotation.is_none(),
     }
     .describe(source)
 }
@@ -274,6 +286,7 @@ fn declared_type(
         end: item.span.end,
         declared: item.span.end,
         signature: begin..item.span.end,
+        inferred: false,
     }
     .describe(source)
 }
@@ -314,6 +327,7 @@ fn declared_constructor(
         end: span.end,
         declared: span.end,
         signature: begin..span.end,
+        inferred: false,
     }
     .describe(source)
 }
@@ -371,6 +385,7 @@ fn declared_method(
         site: Some(member.span),
         docs: docs(text, doc.as_ref()),
         declaration: format!("{prefix}{written} }}"),
+        inferred: false,
         signature: start..end,
     })
 }

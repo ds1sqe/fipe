@@ -180,3 +180,7 @@ fn seal(mut sink: Sink, limits: ArtifactLimits) -> Result<Vec<u8>, WriteError> {
     sink.put(&digest.finish())?;
     Ok(sink.out)
 }
+
+#[cfg(test)]
+#[path = "encode_tests.rs"]
+mod tests;
