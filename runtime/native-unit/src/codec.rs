@@ -30,7 +30,7 @@ pub use envelope::{Envelope, ENVELOPE_MAGIC};
 use fipe_admit::admit::{self, Executable, Limits, Store};
 use fipe_ast::ast;
 use fipe_base::{
-    error::{hst, nat},
+    error::nat,
     token::{Source, Span},
 };
 use fipe_check::check::{self, NativeRoute, Standalone};
@@ -278,8 +278,9 @@ fn data_members_only(program: &Program, members: &[&str]) -> bool {
 /// The sources an executable carries and the fingerprint of the
 /// program they compile to.
 ///
-/// `sources` are `main` first, then the host's declarations,
-/// `commands` before its modules; `files` the file modules `main` may
+/// `sources` are the entry first, whatever its row is named, then the
+/// host's declarations, `commands` before its modules, any of which may
+/// be named `main`; `files` the file modules `main` may
 /// `use`, each by its stem.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Unit {
@@ -463,22 +464,13 @@ impl Unit {
         host: &[(String, String)],
         files: &[(String, String)],
     ) -> Result<(), String> {
-        if host.iter().any(|(name, _)| name == "main") {
-            return Err(format!(
-                "{}: host file main.fipe conflicts with the program entry",
-                hst::HOST_MAIN.label()
-            ));
-        }
         distinct_sources(host, files)
             .map_err(|error| error.diagnostic().to_string())
     }
 
     fn declarations(&self) -> Result<(Declarations, CheckSources<'_>), String> {
-        let ((_, main), host) = self
-            .sources
-            .split_first()
-            .filter(|((name, _), _)| name == "main")
-            .ok_or_else(|| {
+        let ((_, main), host) =
+            self.sources.split_first().ok_or_else(|| {
                 format!("{}: missing program entry", nat::MISSING_MAIN.label())
             })?;
         Self::check_names(host, &self.files)?;

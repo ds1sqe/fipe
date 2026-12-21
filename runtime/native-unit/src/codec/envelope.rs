@@ -289,8 +289,9 @@ impl Envelope {
             .collect()
     }
 
-    /// The source of each namespace a Fault may name: `main`, its file
-    /// modules, then the library's.
+    /// The source of each namespace a Fault may name: the entry first,
+    /// whatever its row is named, then its file modules, then the
+    /// library's.
     #[must_use]
     pub fn sources(&self) -> Vec<(String, String)> {
         let main = (String::from("main"), self.main.clone());

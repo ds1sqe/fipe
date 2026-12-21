@@ -107,23 +107,17 @@ fn resource_value_boundary_memo_counts_stored_edges_without_owned_copies() {
 }
 
 #[test]
-fn a_second_main_is_refused_even_in_a_decoded_unit() {
+fn a_host_module_named_main_loads_beside_the_entry() {
     let host = vec![("main".into(), "pub n = 8".into())];
-    let expected = "error[HST004] host.main: host file main.fipe conflicts with the program entry";
-    assert_eq!(
-        Unit::new_checked("91", host.clone(), vec![])
-            .err()
-            .as_deref(),
-        Some(expected)
-    );
-    let unit = Unit {
-        sources: vec![("main".into(), "91".into()), host[0].clone()],
-        files: vec![],
-        fingerprint: 0,
-    };
+    let (unit, _) =
+        Unit::new_checked("use main\nmain.n", host.clone(), vec![]).unwrap();
+    assert_eq!(unit.sources[0].1, "use main\nmain.n");
+    assert_eq!(unit.sources[1], host[0]);
     let decoded = Unit::decode(&unit.encode()).unwrap();
-    assert_eq!(decoded.compile_checked().err().as_deref(), Some(expected));
-    assert_eq!(decoded.standalone().err().as_deref(), Some(expected));
+    assert_eq!(decoded, unit);
+    assert!(decoded.compile_checked().is_ok());
+    assert!(decoded.standalone().is_ok());
+    assert!(rebuild(&unit.encode()).is_ok());
 }
 
 fn assert_repeated_unit_source(
@@ -266,14 +260,22 @@ fn codec_diagnostics_follow_the_reason_and_keep_the_original_values() {
 #[test]
 fn unit_names_are_checked_after_decoding_in_source_order() {
     let row = |name: &str| (name.to_owned(), String::from(")"));
-    let mut unit = Unit {
-        sources: vec![row("first"), row("a"), row("a"), row("main")],
-        files: vec![row("x"), row("x")],
-        fingerprint: 0,
-    };
-    for (index, id) in
-        ["NAT011", "HST004", "NAT006", "NAT007"].iter().enumerate()
-    {
+    let files = vec![row("x"), row("x")];
+    // No row is no entry; the first row is the entry whatever its name,
+    // so a host row named `main` is only an ordinary name.
+    for (id, sources) in [
+        ("NAT011", vec![]),
+        (
+            "NAT006",
+            vec![row("first"), row("a"), row("a"), row("main")],
+        ),
+        ("NAT007", vec![row("first"), row("a"), row("main")]),
+    ] {
+        let unit = Unit {
+            sources,
+            files: files.clone(),
+            fingerprint: 0,
+        };
         let encoded = unit.encode();
         let decoded = Unit::decode(&encoded).unwrap();
         assert_eq!(unit, decoded);
@@ -284,11 +286,6 @@ fn unit_names_are_checked_after_decoding_in_source_order() {
             carried_bytes(&encoded).err(),
         ] {
             assert!(error.unwrap().starts_with(&format!("error[{id}]")));
-        }
-        if index == 0 {
-            unit.sources[0] = row("main");
-        } else {
-            unit.sources.pop();
         }
     }
 }

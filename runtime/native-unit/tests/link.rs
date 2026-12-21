@@ -304,33 +304,6 @@ fn a_host_declaration_index_follows_the_sorted_modules() {
 }
 
 #[test]
-fn a_host_named_main_cannot_replace_the_entry_or_overwrite_the_output() {
-    let dir = common::scratch("host-main");
-    let host = dir.join("host");
-    std::fs::create_dir(&host).unwrap();
-    std::fs::write(host.join("main.fipe"), "pub n = 8\n").unwrap();
-    let entry = dir.join("entry.fipe");
-    std::fs::write(&entry, "91\n").unwrap();
-    let output = dir.join("object.o");
-    std::fs::write(&output, b"preserved").unwrap();
-    let result = Command::new(env!("CARGO_BIN_EXE_fipe-native"))
-        .arg("build")
-        .arg(&entry)
-        .arg("--host")
-        .arg(&host)
-        .args(["--object", "-o"])
-        .arg(&output)
-        .output()
-        .unwrap();
-    assert_eq!(result.status.code(), Some(1));
-    assert_eq!(
-        String::from_utf8_lossy(&result.stderr),
-        "fipe-native: error[HST004] host.main: host file main.fipe conflicts with the program entry\n"
-    );
-    assert_eq!(std::fs::read(&output).unwrap(), b"preserved");
-}
-
-#[test]
 fn repeated_module_stems_name_both_files_before_writing_output() {
     let dir = common::scratch("repeated-modules");
     for side in ["left", "right"] {

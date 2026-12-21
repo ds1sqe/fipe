@@ -16,7 +16,7 @@ use alloc::{
     vec::Vec,
 };
 use fipe_admit::admit::{CheckedReport, PrepareError};
-use fipe_base::error::{hst, rep};
+use fipe_base::error::rep;
 use fipe_embed::embed::{Outcome, Reply, Request};
 use fipe_semantic::decl::{self, Declarations};
 
@@ -41,15 +41,15 @@ impl<H> Repl<H> {
     /// present. Dotted module names create submodules. `dir` names where
     /// the sources come from, as a Fault in one is located.
     ///
-    /// The name `main` is reserved for the entry. A refusal leaves the current
-    /// host in place.
+    /// The name `main` is an ordinary module name. A refusal leaves the
+    /// current host in place.
     ///
     /// ```
     /// use fipe_repl_core::{Out, Repl};
     /// let mut repl = Repl::new();
     /// let reply = repl.host_sources("host", &[("main", "pub n = 7")]).unwrap();
-    /// let Out::Write(text) = &reply[0] else { panic!() };
-    /// assert!(text.starts_with(b"host: error[HST004] host.main: host file main.fipe conflicts with the program entry"));
+    /// // The session resets over the new host, as for any other name.
+    /// assert!(matches!(reply[0], Out::Reset { .. }));
     /// ```
     ///
     /// # Errors
@@ -121,15 +121,6 @@ impl<H> Repl<H> {
         texts: &[(&str, &str)],
         out: &mut Outs,
     ) {
-        if texts.iter().any(|(name, _)| *name == "main") {
-            return out.write(
-                format!(
-                    "{}: {}: host file main.fipe conflicts with the program entry\n",
-                    decl::visible(dir),
-                    hst::HOST_MAIN.label()
-                ).as_bytes()
-            );
-        }
         let mut declarations = Declarations::new();
         let mut failed = false;
         for (name, text) in texts {

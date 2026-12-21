@@ -224,6 +224,7 @@ Value::Resource(Rc<ResourceRef>)
 ResourceDomain::new() -> ResourceDomain
 ResourceDomain::issue(&self, ty: &ResourceType, key: Rc<[u8]>) -> Value
 ResourceType::registered(tables, namespace, name) -> Result<ResourceType, ResourceError>
+ResourceType::registered_in_entry(tables, name) -> Result<ResourceType, ResourceError>
 Machine::pending_resource_type(&self) -> Result<ResourceType, ResourceError>
 ResourceRef::{domain, resource_type, key}
 ~~~
@@ -243,7 +244,11 @@ partially applied arguments. This shape check does not validate an arbitrary
 supplied function body's behavior.
 
 `registered` finds an already materialized marked zero-parameter meaning by
-exact namespace and name. An unused declaration may return `NotFound`; a
+exact namespace label and name among the modules; it never returns the
+entry's own type, even when the entry's label equals `namespace`. The
+entry's type is found with `registered_in_entry(tables, name)`, which asks for
+the entry's namespace alone, so a module labelled `main` does not make it
+`Ambiguous`. An unused declaration may return `NotFound`; a
 generic type returns `NotMonomorphic`. It does not register a type, lower
 source eagerly or accept an arbitrary `hir::Type`. Registered, direct and
 projected witnesses describe language type identity only. Ordinary nominal

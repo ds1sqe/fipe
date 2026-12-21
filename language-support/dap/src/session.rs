@@ -908,12 +908,6 @@ fn load_host(
                 .and_then(|stem| stem.to_str())
                 .unwrap_or_default()
                 .to_string();
-            if stem == "main" {
-                return Err(format!(
-                    "launch: {}: host file main.fipe conflicts with the program entry",
-                    hst::HOST_MAIN.label()
-                ));
-            }
             let text = read(&path, &cli::DAP_HOST_READ)?;
             modules.push((stem, path, text));
         }

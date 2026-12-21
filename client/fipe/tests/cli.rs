@@ -120,6 +120,8 @@ mod cache_store;
 mod commands;
 #[path = "cli/declarations.rs"]
 mod declarations;
+#[path = "cli/entry_names.rs"]
+mod entry_names;
 #[path = "cli/formatting.rs"]
 mod formatting;
 #[path = "cli/hosts.rs"]

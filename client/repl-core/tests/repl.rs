@@ -325,6 +325,8 @@ mod input;
 mod interrupts;
 #[path = "repl/line_editor.rs"]
 mod line_editor;
+#[path = "repl/main_name.rs"]
+mod main_name;
 /// `fipe repl`'s std host: every clock granted and each sleep parked on
 /// the host's timer ([`Repl::with_parking`]).
 #[path = "repl/parking.rs"]

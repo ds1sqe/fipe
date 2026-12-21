@@ -333,24 +333,144 @@ fn a_host_declaration_index_follows_the_sorted_modules() {
     assert!(events.is_empty());
 }
 
-#[test]
-fn a_host_module_named_main_is_refused_before_launch() {
-    let dir = scratch("host-main");
-    let program = dir.join("owner.fipe");
+/// A launch of `program` over the host directory `host`, stopped at the
+/// fault: the stop's description, and each frame's source and position.
+fn stopped_at_fault(
+    program: &std::path::Path,
+    host: Option<&std::path::Path>,
+) -> (String, Vec<String>) {
+    let mut arguments = json!({ "program": program });
+    arguments["host"] = json!(host);
+    if host.is_none() {
+        arguments.as_object_mut().unwrap().remove("host");
+    }
+    let sent = drive(&[
+        json!({ "seq": 1, "type": "request", "command": "initialize" }),
+        json!({ "seq": 2, "type": "request", "command": "launch",
+                "arguments": arguments }),
+        json!({ "seq": 3, "type": "request", "command": "configurationDone" }),
+        json!({ "seq": 4, "type": "request", "command": "stackTrace",
+                "arguments": { "threadId": 1 } }),
+    ]);
+    let launched = sent.iter().find(|m| m["command"] == "launch").unwrap();
+    assert_eq!(launched["success"], true, "{launched}");
+    let stop = events(&sent)
+        .into_iter()
+        .find(|e| e["event"] == "stopped")
+        .expect("a stop at the fault");
+    let description = stop["body"]["description"].as_str().unwrap().to_string();
+    let trace = sent.iter().find(|m| m["command"] == "stackTrace").unwrap();
+    let frames = trace["body"]["stackFrames"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|frame| {
+            format!(
+                "{} {} {}:{}",
+                frame["name"].as_str().unwrap(),
+                frame["source"]["path"].as_str().unwrap(),
+                frame["line"],
+                frame["column"]
+            )
+        })
+        .collect();
+    (description, frames)
+}
+
+/// The launch of one program beside a host directory whose module is
+/// named `module`: the program is `owner.fipe` using the module, or
+/// `own.fipe` faulting itself. Both stop with the same description
+/// apart from the module's name.
+fn host_launches(module: &str) -> [(String, Vec<String>); 2] {
+    let dir = scratch(&format!("host-module-{module}"));
     let host = dir.join("host");
     std::fs::create_dir(&host).unwrap();
-    std::fs::write(&program, "use main as h\nh.boom 3\n").unwrap();
     std::fs::write(
-        host.join("main.fipe"),
+        host.join(format!("{module}.fipe")),
         "pub boom: Integer -> Integer = n => fault \"in host\"\n",
     )
     .unwrap();
-    let (response, events) =
-        refused_launch(json!({ "program": program, "host": host }));
-    assert_eq!(response["success"], false);
+    let owner = dir.join("owner.fipe");
+    std::fs::write(&owner, format!("use {module}\n{module}.boom 3\n")).unwrap();
+    let own = dir.join("own.fipe");
+    std::fs::write(&own, format!("use {module}\nfault \"in entry\"\n"))
+        .unwrap();
+    [
+        stopped_at_fault(&owner, Some(&host)),
+        stopped_at_fault(&own, Some(&host)),
+    ]
+}
+
+#[test]
+fn a_host_module_named_main_launches_and_faults_in_its_own_text() {
+    let main = host_launches("main");
+    let other = host_launches("other");
+    let renamed = |pair: &(String, Vec<String>)| {
+        (
+            pair.0.replace("other", "main"),
+            pair.1
+                .iter()
+                .map(|frame| frame.replace("other", "main"))
+                .collect::<Vec<_>>(),
+        )
+    };
+    for (main, other) in main.iter().zip(&other) {
+        assert_eq!(&renamed(other), main);
+    }
+    // A fault in the module is in the module's file; the entry's own
+    // fault is in the program's file.
+    let (description, frames) = &main[0];
     assert_eq!(
-        response["message"],
-        "launch: error[HST004] host.main: host file main.fipe conflicts with the program entry"
+        description,
+        "fault in main at 1:37: error[RUN009] run.message: in host"
     );
-    assert!(events.is_empty(), "{events:?}");
+    assert!(frames[0].contains("/host/main.fipe 1:37"), "{frames:?}");
+    let (description, frames) = &main[1];
+    assert_eq!(
+        description,
+        "fault in main at 2:1: error[RUN009] run.message: in entry"
+    );
+    assert!(frames[0].contains("/own.fipe 2:1"), "{frames:?}");
+}
+
+/// As [`host_launches`], the module a file `<module>.fipe` beside the
+/// program and no host directory.
+fn file_launches(module: &str) -> [(String, Vec<String>); 2] {
+    let dir = scratch(&format!("file-module-{module}"));
+    std::fs::write(
+        dir.join(format!("{module}.fipe")),
+        "pub boom: Integer -> Integer = n => fault \"in file\"\n",
+    )
+    .unwrap();
+    let owner = dir.join("owner.fipe");
+    std::fs::write(&owner, format!("use {module}\n{module}.boom 3\n")).unwrap();
+    let own = dir.join("own.fipe");
+    std::fs::write(&own, format!("use {module}\nfault \"in entry\"\n"))
+        .unwrap();
+    [stopped_at_fault(&owner, None), stopped_at_fault(&own, None)]
+}
+
+#[test]
+fn a_file_module_named_main_faults_in_its_own_file_and_the_entry_in_its_own() {
+    let main = file_launches("main");
+    let other = file_launches("other");
+    for (main, other) in main.iter().zip(&other) {
+        assert_eq!(other.0.replace("other", "main"), main.0);
+        let frames: Vec<String> = other
+            .1
+            .iter()
+            .map(|frame| frame.replace("other", "main"))
+            .collect();
+        assert_eq!(frames, main.1);
+    }
+    assert_eq!(
+        main[0].0,
+        "fault in main at 1:37: error[RUN009] run.message: in file"
+    );
+    assert!(main[0].1[0].contains("/main.fipe 1:37"), "{:?}", main[0].1);
+    assert_eq!(
+        main[1].0,
+        "fault in main at 2:1: error[RUN009] run.message: in entry"
+    );
+    assert!(main[1].1[0].contains("/own.fipe 2:1"), "{:?}", main[1].1);
 }

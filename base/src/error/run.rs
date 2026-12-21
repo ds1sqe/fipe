@@ -102,8 +102,10 @@ catalogue! {
          in one set of checked tables. An unused declaration may have no \
          entry there.",
         "Check both names and use the tables of the unit that uses the \
-         type. If the type only occurs in a host result, obtain its \
-         witness while that call is pending.";
+         type. A type declared in the entry is found with \
+         ResourceType::registered_in_entry, not registered. If the type \
+         only occurs in a host result, obtain its witness while that call \
+         is pending.";
 
     RESOURCE_AMBIGUOUS: "RUN012", "run.resource.ambiguous", Usage,
         "Several checked types match the resource lookup.",

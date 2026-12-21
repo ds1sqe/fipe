@@ -86,10 +86,11 @@ catalogue! {
          reduce the program.";
 
     MISSING_MAIN: "NAT011", "native.missing-main", Usage,
-        "The legacy unit does not start with the program entry.",
-        "The first source row must be named main. The remaining rows \
-         describe the host.",
-        "Pass the main text to Unit::new_checked, or put the main row \
+        "The legacy unit has no program entry.",
+        "The first source row is the program entry, whatever its name. \
+         The remaining rows describe the host. A unit with no rows has \
+         no entry.",
+        "Pass the main text to Unit::new_checked, or put the entry row \
          first when assembling a unit.";
 
     DEFECT: "NAT012", "native.defect", Defect,

@@ -26,12 +26,14 @@ catalogue! {
          the imports and references to it.";
 
     HOST_MAIN: "HST004", "host.main", Name,
-        "A host file uses the program entry's name.",
-        "The program entry is called main. The named host sources of \
-         the REPL, debugger and native tool cannot also declare a module \
-         called main.",
-        "Keep the program entry separate from the host sources. Rename \
-         the host module, for example to tools, and update its uses.";
+        "No tool of this release raises this error.",
+        "Release 0.2.4 refused a host source named main in the REPL, \
+         the debugger and the native tool, because main named the program \
+         entry. The entry is now marked, not named, so main is an ordinary \
+         module name and a host module or a file module may have it.",
+        "Nothing to do. A message with this id comes from a tool older \
+         than 0.2.5; use the tool of this release, or rename the host \
+         module, for example to tools, and update its uses.";
 
     OUTPUT: "HST005", "host.output", Io,
         "The host already has an output error.",

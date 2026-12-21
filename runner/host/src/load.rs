@@ -25,8 +25,9 @@ use std::{
 #[derive(Debug)]
 pub struct Script {
     pub program: Standalone,
-    /// The source of each namespace a Fault may name: `main`, then each
-    /// file module by its stem.
+    /// The source of each namespace a Fault may name: the entry first,
+    /// whatever its row is named, then each file module by its stem. A
+    /// file module may be named `main`.
     pub sources: Vec<(String, String)>,
 }
 

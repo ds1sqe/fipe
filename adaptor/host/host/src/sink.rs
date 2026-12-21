@@ -157,9 +157,9 @@ pub fn display_path(path: &Path) -> Cow<'_, str> {
 
 /// Locate a fault in its namespace's source.
 ///
-/// Supply the entry first, then any host declarations, then file
-/// modules. File names are distinct from one another but may match
-/// the entry or a host declaration. The prelude supplies its own text.
+/// Supply the entry first, whatever its name, then any host declarations,
+/// then file modules. File names are distinct from one another but may
+/// match the entry or a host declaration. The prelude supplies its own text.
 /// For omitted host declarations, use the standard host's text.
 /// Use empty text only when no source is available.
 ///
@@ -170,6 +170,7 @@ pub fn display_path(path: &Path) -> Cow<'_, str> {
 /// use fipe_value::value::Reason;
 /// let tables = Tables {
 ///     namespaces: vec!["main".into(), "main".into()],
+///     entry_namespace: Some(0),
 ///     modules: vec![Module { namespace: 1, label: "main".into(), lines: vec![] }],
 ///     ..Tables::default()
 /// };
@@ -196,7 +197,7 @@ pub fn located(
 /// use fipe_embed::embed::run::Fault;
 /// use fipe_hir::hir::Tables;
 /// use fipe_value::value::Reason;
-/// let tables = Tables { namespaces: vec!["main".into()], ..Tables::default() };
+/// let tables = Tables { namespaces: vec!["main".into()], entry_namespace: Some(0), ..Tables::default() };
 /// let sources = [("main".into(), "size".into())];
 /// let fault = Fault { namespace: 0, span: Default::default(),
 ///                     reason: Reason::Host("cannot read the input: busy".into()) };
@@ -225,23 +226,17 @@ fn located_message(
     let text = if Some(fault.namespace) == tables.prelude_namespace {
         decl::prelude_source()
     } else {
-        // The entry comes first, then any supplied host declarations, then
-        // the files. The entry is known by its mark, so a host or file
-        // module may share its name: the first match is the entry, the
-        // last can be the file, and a host declaration is the first match
-        // after the entry row.
-        let mut supplied = sources.iter().filter(|(name, _)| name == namespace);
+        // The entry is the first row, whatever its name, and is known by
+        // its mark, so a host or file module may share its name. After it
+        // come any host declarations, then the files: of two rows with
+        // one name the first is the host's and the last the file's.
+        let mut supplied =
+            sources.iter().skip(1).filter(|(name, _)| name == namespace);
         if tables.is_entry_namespace(fault.namespace) {
-            supplied.next().map_or("", |(_, text)| text)
+            sources.first().map_or("", |(_, text)| text)
         } else if tables.is_file_namespace(fault.namespace) {
             supplied.next_back().map_or("", |(_, text)| text)
         } else {
-            let shares_entry_label = tables
-                .entry_namespace
-                .is_some_and(|entry| tables.namespaces[entry] == *namespace);
-            if shares_entry_label {
-                supplied.next();
-            }
             let first = supplied.next();
             // The std runner omits host declarations. A lone file
             // with the host's name must not stand in for its source.

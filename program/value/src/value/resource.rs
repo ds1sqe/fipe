@@ -205,23 +205,91 @@ pub struct Descriptor {
     pub stamps: Vec<Rc<()>>,
 }
 impl ResourceType {
-    /// Find an already materialized, marked, zero-parameter checked type.
+    /// Find an already materialized, marked, zero-parameter checked type
+    /// of the module labelled `namespace`. The entry is never that
+    /// module, whatever its label: ask [`Self::registered_in_entry`].
     ///
     /// # Errors
     /// Returns a located lookup/classification error; unused declarations may not
     /// yet have a materialized meaning and return `NotFound`.
+    ///
+    /// ```
+    /// use fipe_hir::hir::{Meaning, Tables};
+    /// use fipe_value::value::resource::ResourceType;
+    /// let meaning = |namespace| Meaning {
+    ///     resource: true,
+    ///     parameter_kinds: vec![],
+    ///     label: "Rd".into(),
+    ///     namespace,
+    ///     parameters: vec![],
+    ///     constructors: vec![],
+    /// };
+    /// // The entry (0) and a host module (1) are both labelled `main`.
+    /// let tables = Tables {
+    ///     namespaces: vec!["main".into(), "main".into()],
+    ///     entry_namespace: Some(0),
+    ///     meanings: vec![meaning(0), meaning(1)],
+    ///     ..Tables::default()
+    /// };
+    /// assert!(ResourceType::registered(&tables, "main", "Rd").is_ok());
+    /// ```
     pub fn registered(
         tables: &hir::Tables,
         namespace: &str,
         name: &str,
     ) -> Result<Self, ResourceError> {
+        Self::find(tables, name, |index| {
+            !tables.is_entry_namespace(index)
+                && tables
+                    .namespaces
+                    .get(index)
+                    .is_some_and(|known| known == namespace)
+        })
+    }
+
+    /// Find an already materialized, marked, zero-parameter checked type
+    /// the entry declares, by the entry's mark. A host or file module
+    /// labelled `main` does not make the answer `Ambiguous`.
+    ///
+    /// # Errors
+    /// As [`Self::registered`].
+    ///
+    /// ```
+    /// use fipe_hir::hir::{Meaning, Tables};
+    /// use fipe_value::value::resource::ResourceType;
+    /// let meaning = |namespace| Meaning {
+    ///     resource: true,
+    ///     parameter_kinds: vec![],
+    ///     label: "Rd".into(),
+    ///     namespace,
+    ///     parameters: vec![],
+    ///     constructors: vec![],
+    /// };
+    /// let tables = Tables {
+    ///     namespaces: vec!["main".into(), "main".into()],
+    ///     entry_namespace: Some(0),
+    ///     meanings: vec![meaning(0), meaning(1)],
+    ///     ..Tables::default()
+    /// };
+    /// let entry = ResourceType::registered_in_entry(&tables, "Rd").unwrap();
+    /// let host = ResourceType::registered(&tables, "main", "Rd").unwrap();
+    /// assert_ne!(entry, host);
+    /// ```
+    pub fn registered_in_entry(
+        tables: &hir::Tables,
+        name: &str,
+    ) -> Result<Self, ResourceError> {
+        Self::find(tables, name, |index| tables.is_entry_namespace(index))
+    }
+
+    fn find(
+        tables: &hir::Tables,
+        name: &str,
+        wanted: impl Fn(usize) -> bool,
+    ) -> Result<Self, ResourceError> {
         let mut found =
             tables.meanings.iter().enumerate().filter(|(_, meaning)| {
-                meaning.label == name
-                    && tables
-                        .namespaces
-                        .get(meaning.namespace)
-                        .is_some_and(|known| known == namespace)
+                meaning.label == name && wanted(meaning.namespace)
             });
         let Some((index, meaning)) = found.next() else {
             return Err(ResourceError::NotFound);
