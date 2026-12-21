@@ -34,6 +34,7 @@
 //! ```
 use crate::codec::sha256::Sha256;
 use crate::error::{art, Entry, Kind};
+use crate::meter;
 use alloc::vec::Vec;
 use core::{fmt, mem::size_of, ops::Range};
 
@@ -189,6 +190,105 @@ impl ArtifactError {
     /// ```
     /// use fipe_base::{artifact::ArtifactError, error::Kind};
     /// assert_eq!(ArtifactError::Limit { at: 32 }.kind(), Kind::Limit);
+    /// ```
+    #[must_use]
+    pub const fn kind(&self) -> Kind {
+        self.entry().kind
+    }
+}
+
+/// Why a package's interface could not be written.
+///
+/// ```
+/// use fipe_base::artifact::WriteError;
+/// let error = WriteError::Export { index: 2 };
+/// assert_eq!(error.entry().id, "ART013");
+/// assert_eq!(error.to_string(), "interface export 2 names no public member");
+/// ```
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WriteError {
+    /// The package name is empty or holds a NUL.
+    Package,
+    /// The export at `index` (counted from zero, in the order given) is a
+    /// repeated, malformed, private or unknown path, or names a helper.
+    Export { index: usize },
+    /// The source that the export at `export` reaches does not parse from
+    /// its retained text to the module the owner holds. When no export
+    /// reaches the source, `export` is the number of exports.
+    Unretained { export: usize },
+    /// The earlier interface belongs to another package.
+    Lineage,
+    /// The package revision cannot advance past the earlier one.
+    Exhausted,
+    /// The output, or a source span, would pass a ceiling.
+    Limit,
+    /// The declarations do not check, or checking passed its limits.
+    Interface(meter::declarations::Error),
+}
+impl fmt::Display for WriteError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Package => formatter.write_str("invalid interface package"),
+            Self::Export { index } => {
+                write!(formatter, "interface export {index} names no public member")
+            }
+            Self::Unretained { export } => write!(
+                formatter,
+                "source reached by interface export {export} does not match its text"
+            ),
+            Self::Lineage => formatter
+                .write_str("earlier interface belongs to another package"),
+            Self::Exhausted => {
+                formatter.write_str("interface package revision exhausted")
+            }
+            Self::Limit => formatter.write_str("interface output limit"),
+            Self::Interface(error) => error.fmt(formatter),
+        }
+    }
+}
+impl core::error::Error for WriteError {}
+
+impl WriteError {
+    /// The catalogue label and the same detail as `Display`.
+    ///
+    /// ```
+    /// use fipe_base::artifact::WriteError;
+    /// assert_eq!(
+    ///     WriteError::Lineage.diagnostic().to_string(),
+    ///     "error[ART015] artifact.lineage: earlier interface belongs to another package"
+    /// );
+    /// ```
+    #[must_use]
+    pub fn diagnostic(&self) -> impl fmt::Display + '_ {
+        fmt::from_fn(move |f| write!(f, "{}: {self}", self.entry().label()))
+    }
+
+    /// The catalogue entry for this writer error; an `Interface` error
+    /// passes on the entry of its own cause.
+    ///
+    /// ```
+    /// use fipe_base::artifact::WriteError;
+    /// assert_eq!(WriteError::Exhausted.entry().code, "artifact.exhausted");
+    /// ```
+    #[must_use]
+    pub const fn entry(&self) -> &'static Entry {
+        match self {
+            Self::Package => &art::PACKAGE,
+            Self::Export { .. } => &art::EXPORT,
+            Self::Unretained { .. } => &art::UNRETAINED,
+            Self::Lineage => &art::LINEAGE,
+            Self::Exhausted => &art::EXHAUSTED,
+            Self::Limit => &art::OUTPUT_LIMIT,
+            Self::Interface(error) => error.entry(),
+        }
+    }
+
+    /// The diagnostic kind of this writer error.
+    ///
+    /// ```
+    /// use fipe_base::{artifact::WriteError, error::Kind};
+    /// assert_eq!(WriteError::Limit.kind(), Kind::Limit);
     /// ```
     #[must_use]
     pub const fn kind(&self) -> Kind {

@@ -102,4 +102,68 @@ catalogue! {
          can exceed its limit before the reader checks whether the \
          data fits. For a larger valid file, raise the relevant ceiling \
          if the size fits, or have the producer write a smaller interface.";
+
+    PACKAGE: "ART012", "artifact.package", Refused,
+        "The package name cannot name an interface.",
+        "A package name is the first text of a .fipei file. It must not \
+         be empty and must not contain NUL. A name longer than the \
+         ceiling is reported as a limit, not as this refusal.",
+        "Pass a nonempty package name without NUL. Give the same name \
+         to each write of one package so later writes can follow the \
+         earlier interface.";
+
+    EXPORT: "ART013", "artifact.export", Refused,
+        "An export path does not name one public member.",
+        "Each path is a module name, a dot and then a name or Type.member. \
+         The module is the longest prefix that names a library source, a \
+         host module or commands. The path must be well formed, listed \
+         once and public, and must name a declared member, directly or \
+         through a public use. A private helper is not an export.",
+        "Count the paths from zero and check the one reported. Spell the \
+         module and the member as the source declares them. Remove a \
+         repeated path. Make the member public or leave it out.";
+
+    UNRETAINED: "ART014", "artifact.unretained", Refused,
+        "A source does not match the text kept for it.",
+        "The writer parses the text kept for each library source, \
+         declaration module and the prelude, and compares the result \
+         with the parsed module it holds. The text is empty after a \
+         transfer restore, in a checking copy or in a namespace built \
+         from its default. A parsed module changed after parsing also \
+         differs from its text. A namespace whose tables of declared names \
+         differ from its module, a library source with no parsed module \
+         and a prelude other than the shipped one are refused too.",
+        "Build the sources and declarations from their text, with the \
+         library preparation and the declaration parsers, and do not \
+         change their fields afterwards. Write the interface from the \
+         owner that parsed the text.";
+
+    LINEAGE: "ART015", "artifact.lineage", Refused,
+        "The earlier interface belongs to another package.",
+        "Revisions come only from the earlier interface of the same \
+         package. An interface of another package gives no revision to \
+         continue.",
+        "Pass the earlier interface of this package, or none for a \
+         first write. Check that the package name is the one the \
+         earlier file records.";
+
+    EXHAUSTED: "ART016", "artifact.exhausted", Refused,
+        "The package revision cannot advance.",
+        "A changed or new source takes the package revision after the \
+         earlier one. The earlier revision is already the largest \
+         64-bit number, so no later revision exists. Revision 0 is \
+         never written.",
+        "Start a new package name, or write with no earlier interface \
+         if the lineage may restart.";
+
+    OUTPUT_LIMIT: "ART017", "artifact.output-limit", Limit,
+        "The interface to write exceeds a ceiling.",
+        "The writer charges the output against ArtifactLimits before it \
+         grows: file size, counts of sources, members and exports, bytes \
+         per name or path, declaration bytes per source and in total, \
+         dependency indices and table bytes. A source longer than \
+         4,294,967,295 bytes cannot have its spans written either.",
+        "Raise the ceiling the reader will use, export fewer paths or \
+         split the package. Divide a source longer than 4,294,967,295 \
+         bytes.";
 }

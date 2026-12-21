@@ -32,6 +32,7 @@ mod freeze;
 mod groups;
 mod hidden;
 mod index;
+mod interface;
 mod items;
 mod lexical;
 mod lower;

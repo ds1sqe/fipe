@@ -217,7 +217,7 @@ fn help_error_lists_families_and_counts() {
         "ADM admission 36",
         "RUN run 19",
         "LIB library 13",
-        "ART artifact 11",
+        "ART artifact 17",
         "HST host 24",
         "ANA analysis 4",
         "REP repl 22",

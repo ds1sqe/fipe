@@ -9,3 +9,9 @@ ART008 artifact.reference
 ART009 artifact.span
 ART010 artifact.tail-mismatch
 ART011 artifact.limit
+ART012 artifact.package
+ART013 artifact.export
+ART014 artifact.unretained
+ART015 artifact.lineage
+ART016 artifact.exhausted
+ART017 artifact.output-limit

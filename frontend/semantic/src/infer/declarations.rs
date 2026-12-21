@@ -23,7 +23,6 @@ mod preflight;
 mod probe;
 mod projection;
 mod projector;
-#[cfg(test)]
 mod reach;
 mod sources;
 mod syntax;
@@ -35,8 +34,7 @@ pub use check::{check, check_context_bounded};
 pub use compatible::{compatible, compatible_builtin_type, corresponding};
 pub use preflight::{copy_files_without, preflight_declarations};
 pub use projection::Projection;
-#[cfg(test)]
-pub(crate) use reach::{Reach, Subject};
+pub(crate) use reach::{Reach, Reached, Subject};
 
 #[cfg(test)]
 use crate::{

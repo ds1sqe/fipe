@@ -1,5 +1,6 @@
 artifact codec
 artifact error
+artifact meter
 codec meter
 codec token
 documentation ast

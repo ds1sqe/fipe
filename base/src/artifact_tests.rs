@@ -1,5 +1,6 @@
-use super::{art, ArtifactError, Kind};
-use alloc::format;
+use super::{art, ArtifactError, Kind, WriteError};
+use crate::meter::declarations::{Bound, Error as Interface};
+use alloc::{format, string::ToString};
 
 #[test]
 fn reader_errors_follow_catalogue_order() {
@@ -16,7 +17,7 @@ fn reader_errors_follow_catalogue_order() {
         (ArtifactError::Integrity, Kind::Corrupt),
         (ArtifactError::Limit { at: 32 }, Kind::Limit),
     ];
-    assert_eq!(cases.len(), art::ALL.len());
+    assert_eq!(cases.len() + 6, art::ALL.len());
     for ((error, kind), &entry) in cases.into_iter().zip(art::ALL) {
         assert_eq!(error.entry(), entry);
         assert_eq!(error.kind(), kind);
@@ -25,4 +26,38 @@ fn reader_errors_follow_catalogue_order() {
             format!("error[{}] {}: {error}", entry.id, entry.code)
         );
     }
+}
+
+#[test]
+fn writer_errors_follow_catalogue_order_after_the_reader_errors() {
+    let cases = [
+        (WriteError::Package, Kind::Refused),
+        (WriteError::Export { index: 3 }, Kind::Refused),
+        (WriteError::Unretained { export: 1 }, Kind::Refused),
+        (WriteError::Lineage, Kind::Refused),
+        (WriteError::Exhausted, Kind::Refused),
+        (WriteError::Limit, Kind::Limit),
+    ];
+    assert_eq!(cases.len() + 11, art::ALL.len());
+    for ((error, kind), &entry) in cases.into_iter().zip(&art::ALL[11..]) {
+        assert_eq!(error.entry(), entry);
+        assert_eq!(error.kind(), kind);
+        assert_eq!(
+            format!("{}", error.diagnostic()),
+            format!("error[{}] {}: {error}", entry.id, entry.code)
+        );
+    }
+}
+
+#[test]
+fn an_interface_error_keeps_the_entry_of_its_cause() {
+    let inner = Interface::LimitExceeded { bound: Bound::Work };
+    let error = WriteError::Interface(inner.clone());
+    assert_eq!(error.entry(), inner.entry());
+    assert_eq!(error.kind(), inner.kind());
+    assert_eq!(error.to_string(), inner.to_string());
+    assert_eq!(
+        format!("{}", error.diagnostic()),
+        format!("{}: {inner}", inner.entry().label())
+    );
 }

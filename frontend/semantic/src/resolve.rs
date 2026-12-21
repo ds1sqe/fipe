@@ -18,7 +18,6 @@ pub(crate) mod accepted;
 mod bindings;
 mod declared;
 mod documentation;
-#[cfg(test)]
 mod exports;
 mod imports;
 mod members;
@@ -44,7 +43,6 @@ pub(crate) use declared::{
     resolve_declared_expression_in_sources, resolve_declared_source_in_sources,
     resolve_original_context_catalog, resolve_original_context_source,
 };
-#[cfg(test)]
 pub(crate) use exports::{exported, public_impl_member};
 pub(crate) use imports::imported_type_sources;
 pub use imports::{
@@ -599,7 +597,7 @@ struct Shape {
     written: bool,
 }
 
-fn last(name: &Name) -> String {
+pub(crate) fn last(name: &Name) -> String {
     name.segments.last().cloned().unwrap_or_default()
 }
 
@@ -609,7 +607,7 @@ fn last_is(name: &Name, text: &str) -> bool {
 }
 
 /// The type a `Named` type syntax names, for `Self` in an impl.
-fn named(module: &Module, id: TypeId) -> Option<String> {
+pub(crate) fn named(module: &Module, id: TypeId) -> Option<String> {
     match &module.types[id.0].kind {
         TypeKind::Named { name, .. } => Some(last(name)),
         _ => None,

@@ -188,8 +188,6 @@ impl Namespace {
     /// It can be `""` while the namespace has entries: after a transfer
     /// restore, in the checking copy, or when built from `Default` plus
     /// the public fields. Empty text never means "no source".
-    // Nothing outside the tests reads it yet.
-    #[cfg(test)]
     pub(crate) fn text(&self) -> &str {
         &self.text
     }
