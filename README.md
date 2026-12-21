@@ -78,6 +78,15 @@ interface file of a profile's library, and `fipe interface --check FILE
 profile holds, not a program's own files; `fipe interface --show FILE` prints
 a `.fipei` file as plain text
 ([CLI reference](client/fipe/README.md#write-and-check-an-interface-file)).
+No tool yet reads a `.fipei` to check a program. A Rust host that holds the
+sources can load them with their file through `fipe_library::prepare_paired`
+([embedding](Documentation/embedding.md#prepare-supplied-source-modules)).
+
+A module may be named `main`. The entry of a program is the file or text the
+caller hands over, whatever its name: with `main.fipe` holding
+`pub double: Integer -> Integer = n => n * 2` and `entry.fipe` holding
+`use main` and `main.double 21`, `fipe run entry.fipe` prints `42`
+([specification](Documentation/spec/09-host.md#the-entry)).
 
 In the REPL, submit an entry with a blank line; `:help` lists commands and
 `:help map` shows a function's documentation and type.
@@ -86,7 +95,11 @@ The [tour](Documentation/tour/README.md) covers scripts, pipes, outcomes,
 files and tools. The [CLI reference](client/fipe/README.md) describes arguments,
 stdin, exit codes and native builds. The standard host supplies filesystem
 and environment operations; applications add other capabilities through
-[host declarations](Documentation/api/09-embed.md).
+[host declarations](Documentation/api/09-embed.md). The check of host
+declarations and the editor's `.fipi` files are called declarations; the
+language server setting is `declarations`, and a request that still sends the
+earlier key `interfaces` is refused with CLI137, which names `declarations`
+([editor servers](language-support/lsp/README.md)).
 
 ## Embed in Rust
 

@@ -55,6 +55,9 @@ provide the legacy trusted path without admission. Applications defining their
 own capabilities can depend on `fipe` alone. Pin matching prerelease versions
 across the packages you use.
 
+To load source modules together with their `.fipei`, see
+[`library::prepare_paired`](../embedding.md#prepare-supplied-source-modules).
+
 ## Register nested host modules
 
 ```rust

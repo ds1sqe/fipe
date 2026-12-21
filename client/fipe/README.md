@@ -47,6 +47,10 @@ source ownership, so no line, column or source fragment is shown, even
 when the refusal comes from the entry file. The script is never run some
 other way.
 
+The entry is the file `FILE` the caller names. A file module may be named
+`main` beside it, and it loads and runs like a module of any other name
+([specification](../../Documentation/spec/09-host.md#the-entry)).
+
 With the default `legacy` profile, `run`, `check` and `build` open the
 source paths as supplied by the operating system. Both `run` and `repl`
 use each `--allow-write` directory the same way. Arguments after `--`
@@ -428,7 +432,9 @@ directory and the test result stands.
 `fipe interface` writes the `.fipei` file of the library a source profile
 holds, and checks such a file against that library. It covers the libraries
 of the `standard` and `none` profiles, not the files of a program: a
-program's own modules are not a package and have no `.fipei` yet. The
+program's own modules are not a package and have no `.fipei` yet, and no
+command reads a `.fipei` to check a program: `--check` compares a file with
+the profile's library and nothing else. The
 profile is `standard` unless `--host-profile none` says otherwise. This is
 unlike `fipe run`, `check` and `doc`, which default to `legacy`: `legacy` has
 no library, so a default of `legacy` would only ever be refused, and `standard`
