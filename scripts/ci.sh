@@ -58,7 +58,9 @@ case "$mode" in
         cc --version
         fetch
         cargo_ci fetch --manifest-path adaptor/host/ffi/tests/providers/Cargo.toml --locked
-        cargo_ci test --workspace --locked --offline ${profile_arg:+"$profile_arg"}
+        # --no-fail-fast: one failing binary must not hide the later ones.
+        cargo_ci test --workspace --locked --offline --no-fail-fast \
+            ${profile_arg:+"$profile_arg"}
         FIPE_BACKEND=llvm cargo_ci test -p fipe-codegen-x64-elf --test equivalence \
             --locked --offline ${profile_arg:+"$profile_arg"}
         cargo_ci test --manifest-path adaptor/host/ffi/tests/providers/Cargo.toml \
@@ -119,15 +121,17 @@ case "$mode" in
         fetch
         cargo_ci build -p fipe -p fipe-lsp -p fipe-dap \
             --locked --offline ${profile_arg:+"$profile_arg"}
-        cargo_ci test -p fipe --no-default-features --locked --offline ${profile_arg:+"$profile_arg"}
+        cargo_ci test -p fipe --no-default-features --locked --offline \
+            --no-fail-fast ${profile_arg:+"$profile_arg"}
         cargo_ci test -p fipe-repl-core -p fipe-lsp -p fipe-dap \
             "${pipeline[@]/#/-p}" -p fipe-program \
-            --locked --offline ${profile_arg:+"$profile_arg"}
+            --locked --offline --no-fail-fast ${profile_arg:+"$profile_arg"}
         # Host run.rs has Unix-only source; the CLI tests include native runs.
         cargo_ci test -p fipe-host --test declarations --test admission_callers \
-            --test admission_transfer --locked --offline ${profile_arg:+"$profile_arg"}
+            --test admission_transfer --locked --offline --no-fail-fast \
+            ${profile_arg:+"$profile_arg"}
         cargo_ci test -p fipe --test tour --test dogfood \
-            --locked --offline ${profile_arg:+"$profile_arg"}
+            --locked --offline --no-fail-fast ${profile_arg:+"$profile_arg"}
         for test in repl::the_repl_shows_values_and_performs_effects_through_the_std_host \
             commands::check_exits_by_the_worst_file \
             native::native_build_rejects_unsupported_hosts_before_effects \
@@ -293,7 +297,8 @@ print(pathlib.Path(m["target_directory"]) / "package" / ("fipe-" + core["version
             printf '%s = { path = "../%s" }\n' "$crate" "$crate" >>"$work/consumer/Cargo.toml"
         done
         cmp driver/library/library/std/env.fipe "$work/fipe-library/library/std/env.fipe"
-        cargo_ci test --manifest-path "$work/consumer/Cargo.toml" --locked --offline
+        cargo_ci test --manifest-path "$work/consumer/Cargo.toml" --locked --offline \
+            --no-fail-fast
         cargo_ci run --manifest-path "$work/consumer/Cargo.toml" --locked --offline \
             --example args -- PROCESS_ONLY --not-script
         ;;
