@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 use fipe_base::error::cli;
 use serde_json::{json, Value};
 
+#[cfg(unix)]
+use super::common::file_named_by_bytes;
 use super::common::{
     at, change, exchange_with, message, open, references, rename, uri,
 };
@@ -20,24 +22,6 @@ fn file(folder: &Path, name: &str, text: &str) -> PathBuf {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(&path, text).unwrap();
     path
-}
-
-/// Writes a file whose name is the given bytes. A file system that refuses
-/// names that are not UTF-8 (APFS) gives `None`, after saying so.
-#[cfg(unix)]
-fn file_named_by_bytes(dir: &Path, name: &[u8], text: &str) -> Option<PathBuf> {
-    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
-
-    fs::create_dir_all(dir).unwrap();
-    let path = dir.join(OsStr::from_bytes(name));
-    let Err(refused) = fs::write(&path, text) else {
-        return Some(path);
-    };
-    // An ordinary name must still work, or the error is not about the name.
-    fs::write(dir.join("ordinary.fipe"), text).unwrap();
-    fs::remove_file(dir.join("ordinary.fipe")).unwrap();
-    eprintln!("skipped: the file system refuses {name:?}: {refused}");
-    None
 }
 
 fn changes(replies: &[Value], id: u64) -> &Value {

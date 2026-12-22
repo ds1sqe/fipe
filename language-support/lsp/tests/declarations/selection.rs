@@ -394,12 +394,11 @@ fn declaration_file_read_detail_stays_on_one_line_and_keeps_its_source() {
 #[cfg(unix)]
 #[test]
 fn host_errors_show_each_path_and_keep_the_declarations_in_order() {
-    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
     let root = directory("host-list");
     let dir = root.join("host é\\n\t");
     fs::create_dir(&dir).unwrap();
-    let bytes = dir.join(OsStr::from_bytes(b"bad\xff.fipe"));
-    fs::write(&bytes, "").unwrap();
+    // Without this file (macOS refuses the name) its row is left out.
+    let raw = common::file_named_by_bytes(&dir, b"bad\xff.fipe", "");
     for name in [
         "bad\nname.fipe",
         r"bad\nname.fipe",
@@ -425,7 +424,7 @@ fn host_errors_show_each_path_and_keep_the_declarations_in_order() {
     let shown = fipe_host::display_path(&dir);
     assert!(text.starts_with(&format!("host {shown}: ")));
     assert!(!text.chars().any(fipe_base::error::needs_field_escape));
-    let expected = [
+    let mut expected = vec![
         r"bad\xff.fipe: error[HST019]",
         "commands.fipe:2:5: error[DCL008]",
         r"bad\nname.fipe: error[DCL001]",
@@ -436,6 +435,9 @@ fn host_errors_show_each_path_and_keep_the_declarations_in_order() {
         "two.fipe:1:8: error[SYN002]",
         "two.fipe:2:8: error[SYN002]",
     ];
+    if raw.is_none() {
+        expected.remove(0);
+    }
     let rows = text.split("; ").collect::<Vec<_>>();
     assert_eq!(rows.len(), expected.len(), "{text}");
     for (row, suffix) in rows.iter().zip(expected) {
