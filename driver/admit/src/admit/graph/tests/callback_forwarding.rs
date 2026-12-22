@@ -236,6 +236,7 @@ fn projected_primitive_parameters_do_not_certify_missing_opaque_or_callable_sour
         unadmitted: Vec::new(),
         applied: Vec::new(),
         stored_reads: Vec::new(),
+        packed: Vec::new(),
         preflight_values: Vec::new(),
         stored_roots: Vec::new(),
     };

@@ -148,6 +148,7 @@ impl<'a> InputRoots<'a> {
             unadmitted: Vec::new(),
             applied: Vec::new(),
             stored_reads: Vec::new(),
+            packed: Vec::new(),
             preflight_values: Vec::new(),
             stored_roots: Vec::new(),
         };

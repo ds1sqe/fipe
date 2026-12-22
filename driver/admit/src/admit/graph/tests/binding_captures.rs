@@ -624,6 +624,7 @@ fn nonprefix_binding_chain(depth: usize, full_quotas: bool) {
             unadmitted: trace.unadmitted.clone(),
             applied: trace.applied.clone(),
             stored_reads: trace.stored_reads.clone(),
+            packed: trace.packed.clone(),
             preflight_values: Vec::new(),
             stored_roots: Vec::new(),
         }

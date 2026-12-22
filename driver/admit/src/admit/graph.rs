@@ -362,6 +362,9 @@ pub(super) struct Trace<'a> {
     /// Contexts that read a global main stores as main stored it
     /// ([`Self::stored_by_main`]); each must run only after main returned.
     stored_reads: Vec<usize>,
+    /// Members a walk may select by the tag of a packed value, whose rows
+    /// no static type names ([`Self::packed_walk`]).
+    packed: Vec<&'static str>,
     /// Successful VM preflights only. These authentic values stay immutably
     /// borrowed with this proof's program, including each packed view's types.
     preflight_values: Vec<&'a Value>,
@@ -460,6 +463,7 @@ fn borrowed_values<'a>(
         unadmitted: Vec::new(),
         applied: Vec::new(),
         stored_reads: Vec::new(),
+        packed: Vec::new(),
         preflight_values: Vec::new(),
         stored_roots: Vec::new(),
     };

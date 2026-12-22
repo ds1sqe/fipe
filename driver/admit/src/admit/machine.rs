@@ -13,6 +13,7 @@ mod pending_sites;
 mod prepared_programs;
 mod prototype;
 mod references;
+mod row_reach;
 mod transfer_state;
 mod walked_rows;
 mod witnesses;
@@ -93,6 +94,7 @@ use references::GenerationReferences;
 pub use references::ReferenceOrigins;
 use references::References;
 pub use references::{program_generation_references, program_references};
+pub use row_reach::{row_calls, RowCall};
 pub use transfer_state::{
     idle, transfer_check_coverage, transfer_dependencies, transfer_global,
     transfer_idle, transfer_install, transfer_pending_initializers,
@@ -110,7 +112,7 @@ pub use witnesses::{
 };
 use witnesses::{
     predicate_references, type_references, type_references_using,
-    value_reference, visit_predicate_tests_using,
+    value_reference, visit_predicate_tests, visit_predicate_tests_using,
 };
 
 use crate::{
@@ -126,6 +128,10 @@ use prototype::{ProofStep, PrototypeNamespace};
 #[cfg(test)]
 #[path = "machine/tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "machine/row_reach_tests.rs"]
+mod row_reach_tests;
 
 #[cfg(test)]
 #[path = "machine/environment_tests.rs"]
