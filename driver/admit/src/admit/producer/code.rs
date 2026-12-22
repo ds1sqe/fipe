@@ -365,18 +365,7 @@ impl Executable {
         declaration_limits: super::Limits,
         limits: super::ProducerLimits,
     ) -> Result<CheckedReport, super::PrepareError> {
-        if !files_text.is_empty() {
-            let selected: alloc::collections::BTreeSet<_> =
-                prepared.sources().map(|(name, _)| name).collect();
-            if files_text
-                .iter()
-                .any(|(name, _)| selected.contains(name.as_str()))
-            {
-                return Err(super::PrepareError::InvalidSource {
-                    site: crate::token::Span::default(),
-                });
-            }
-        }
+        refuse_selected(prepared, &files_text)?;
         Self::script(
             source,
             home,
@@ -420,6 +409,39 @@ impl Executable {
     )]
     pub(crate) fn script_owned(
         owner: &Rc<Producer>,
+        source: &str,
+        home: &str,
+        files_text: Vec<(String, String)>,
+        input: (
+            &crate::decl::Declarations,
+            Option<&crate::library::Prepared>,
+        ),
+        options: check::Options,
+        declaration_limits: super::Limits,
+        limits: super::ProducerLimits,
+    ) -> Result<CheckedReport, super::PrepareError> {
+        Self::script_sharing(
+            owner,
+            None,
+            source,
+            home,
+            files_text,
+            input,
+            options,
+            declaration_limits,
+            limits,
+        )
+    }
+
+    /// As [`Self::script_owned`], taking the host declarations from
+    /// `shared` when it keeps them.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the script inputs of check_script plus its owner and shared declarations"
+    )]
+    pub(super) fn script_sharing(
+        owner: &Rc<Producer>,
+        shared: Option<Rc<super::scripts::SharedDeclarations>>,
         source: &str,
         home: &str,
         files_text: Vec<(String, String)>,
@@ -478,11 +500,12 @@ impl Executable {
         let Some(module) = module.filter(|_| diagnostics.is_empty()) else {
             return Ok(report(diagnostics, Vec::new(), None));
         };
-        let context = CompileContext::new(
+        let mut context = CompileContext::new(
             Rc::clone(owner),
             Rc::clone(&meter),
             declaration_limits,
         );
+        context.shared = shared;
         let sources = SourceContext::new(&files, prepared);
         let (unit, warnings) = check::check_at_checked(
             &module,
@@ -514,6 +537,27 @@ impl Executable {
         }
         Ok(report(Vec::new(), warnings, executable))
     }
+}
+
+/// Refuse a raw file whose stem is that of a selected prepared source.
+pub(super) fn refuse_selected(
+    prepared: &crate::library::Prepared,
+    files_text: &[(String, String)],
+) -> Result<(), super::PrepareError> {
+    if files_text.is_empty() {
+        return Ok(());
+    }
+    let selected: alloc::collections::BTreeSet<_> =
+        prepared.sources().map(|(name, _)| name).collect();
+    if files_text
+        .iter()
+        .any(|(name, _)| selected.contains(name.as_str()))
+    {
+        return Err(super::PrepareError::InvalidSource {
+            site: crate::token::Span::default(),
+        });
+    }
+    Ok(())
 }
 
 /// A script's report: it has no parsed line and no accepted ticket.

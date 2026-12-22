@@ -26,7 +26,7 @@ pub use input::{AcquireError, InputDescriptor};
 pub use offers::{CallId, Dispatched, HostCall, Offer, Offers, Transport};
 pub use producer::{
     CheckedAccepted, CheckedReport, CheckedSession, CheckedWithdrawal,
-    Executable,
+    Executable, Scripts,
 };
 pub use runtime::{Admitted, CheckedMachine, ExternalCall, RunView};
 pub use transfer::{ImportFailure, TransferPacket, TransferRoot};

@@ -26,7 +26,7 @@ use common::measure::{
 };
 use fipe_admit::admit::{
     CheckedMachine, CheckedSession, Executable, Limits, Offers, ProducerLimits,
-    RunLimits,
+    RunLimits, Scripts,
 };
 use fipe_check::check;
 use fipe_embed::embed::{run::Stop, Outcome, Reply};
@@ -180,6 +180,88 @@ fn measure_prepare() {
         on_new_thread();
         let figures = (0..SLOW).map(|_| on_new_thread()).collect();
         print(&format!("prepare.library-bound/{label}"), "ms", figures);
+    }
+}
+
+/// Row 1b: N one-line scripts checked cold, alone and through one value.
+///
+/// The scripts are the 100 of `boot` (they differ in one number), the
+/// first N of them, each with no file. Each sample is the loop over N,
+/// the executables kept until the clock stops.
+///
+/// - `prepare.alone/N`: `Executable::check_script` for each, on a
+///   producer of its own, the Prelude and the host declarations checked
+///   N times.
+/// - `prepare.shared/N`: one `Scripts` made from the declarations, then
+///   `check` for each; both are inside the clock, so the Prelude and the
+///   host declarations are checked once. Outside: the declarations (built
+///   beforehand) and the script texts.
+///
+/// `prepare.alone/100` takes some seconds a sample, so it has 3.
+#[test]
+#[ignore = "release timings of N one-line scripts checked cold"]
+fn measure_prepare_many() {
+    release_only();
+    let declarations = SourceProfile::Legacy.declarations();
+    let texts: Vec<String> = (0..100)
+        .map(|n| {
+            format!("[1, 2, 3] | map (n => n * 2) | fold {n} (a b => a + b)")
+        })
+        .collect();
+    let one = |report: Result<_, _>| {
+        let report: fipe_admit::admit::CheckedReport = report.unwrap();
+        assert!(report.diagnostics().is_empty());
+        report.into_executable().unwrap()
+    };
+    for count in [1, 10, 100] {
+        let samples = if count == 100 { 3 } else { SLOW };
+        let alone = || {
+            let run = || {
+                texts[..count]
+                    .iter()
+                    .map(|text| {
+                        one(Executable::check_script(
+                            black_box(text),
+                            "root",
+                            vec![],
+                            black_box(&declarations),
+                            options(),
+                            Limits::default(),
+                            ProducerLimits::default(),
+                        ))
+                    })
+                    .collect::<Vec<_>>()
+            };
+            timed(run)
+        };
+        let shared = || {
+            timed(|| {
+                let scripts = Scripts::new(
+                    black_box(&declarations).clone(),
+                    Limits::default(),
+                    ProducerLimits::default(),
+                )
+                .unwrap();
+                texts[..count]
+                    .iter()
+                    .map(|text| {
+                        one(scripts.check(
+                            black_box(text),
+                            "root",
+                            vec![],
+                            options(),
+                        ))
+                    })
+                    .collect::<Vec<_>>()
+            })
+        };
+        // One untimed pass of each loop first.
+        alone();
+        shared();
+        let figures =
+            |work: &dyn Fn() -> f64| (0..samples).map(|_| work()).collect();
+        print(&format!("prepare.alone/{count}"), "ms", figures(&alone));
+        print(&format!("prepare.shared/{count}"), "ms", figures(&shared));
     }
 }
 

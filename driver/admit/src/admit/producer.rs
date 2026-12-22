@@ -18,11 +18,13 @@ pub use checked_session::{
 pub use code::{Code, Executable};
 use core::cell::RefCell;
 use preparation::{CompileContext, Prepared};
+pub use scripts::Scripts;
 
 mod catalog;
 mod checked_session;
 mod code;
 mod preparation;
+mod scripts;
 mod store;
 
 #[cfg(test)]
@@ -31,6 +33,10 @@ extern crate std;
 std::thread_local! {
     /// How many times the Prelude was checked on this thread.
     static PRELUDE_CHECKS: core::cell::Cell<usize> =
+        const { core::cell::Cell::new(0) };
+    /// How many times host declarations were checked afresh by a script
+    /// on this thread.
+    static HOST_CHECKS: core::cell::Cell<usize> =
         const { core::cell::Cell::new(0) };
 }
 
@@ -381,6 +387,10 @@ fn charge_prepared(
 #[cfg(test)]
 #[path = "producer_shared_tests.rs"]
 mod shared_tests;
+
+#[cfg(test)]
+#[path = "producer_scripts_tests.rs"]
+mod scripts_tests;
 
 #[cfg(test)]
 #[path = "producer_session_tests.rs"]

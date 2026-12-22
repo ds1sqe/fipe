@@ -123,7 +123,7 @@ required+=(prepare.library-bound/{standard,none} warm.checked-declarations
     fresh.{host-declarations,cache-open,graph-read,script-from-disk}
     fresh.{checked-declarations-disk,host-offers,machine-new,begin,run,total}
     cli.version)
-for n in 1 10 100; do required+=(boot.whole/$n boot.per-script/$n); done
+for n in 1 10 100; do required+=(boot.whole/$n boot.per-script/$n prepare.alone/$n prepare.shared/$n); done
 for n in 10 100 1000; do
     required+=(call.in-run/{first,middle,last}/$n call.work-quota/{first,middle,last}/$n
         call.work-quota-nocall/$n gate.begin-offers/{nocall,first,last}/$n)

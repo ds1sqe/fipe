@@ -193,6 +193,8 @@ pub struct CompileContext {
     prelude: OnceCell<Rc<crate::value::Prelude>>,
     natives: OnceCell<Rc<crate::vm::Natives>>,
     pub(super) error: RefCell<Option<super::PrepareError>>,
+    /// The host declarations a `Scripts` shares among its scripts.
+    pub(super) shared: Option<Rc<super::scripts::SharedDeclarations>>,
 }
 impl CompileContext {
     pub(super) const fn new(
@@ -213,6 +215,7 @@ impl CompileContext {
             prelude: OnceCell::new(),
             natives: OnceCell::new(),
             error: RefCell::new(None),
+            shared: None,
         }
     }
     fn remember(&self, error: super::PrepareError) {
@@ -239,6 +242,18 @@ impl CompileContext {
                 .set(Rc::clone(&checked_declarations));
             return Ok(checked_declarations);
         }
+        let shared = self.shared.as_deref();
+        if let Some(checked_declarations) =
+            shared.and_then(|shared| shared.replay(&self.meter))
+        {
+            let _ = self
+                .checked_declarations
+                .set(Rc::clone(&checked_declarations));
+            return Ok(checked_declarations);
+        }
+        #[cfg(test)]
+        super::HOST_CHECKS.with(|n| n.set(n.get() + 1));
+        let before = self.meter.charges();
         let checked_declarations =
             crate::infer::declarations::check_context_bounded(
                 declarations,
@@ -248,6 +263,9 @@ impl CompileContext {
             )
             .map_err(|error| prepare_error(error, &self.meter))?;
         let checked_declarations = Rc::new(checked_declarations);
+        if let Some(shared) = shared {
+            shared.keep(&checked_declarations, before, self.meter.charges());
+        }
         let _ = self
             .checked_declarations
             .set(Rc::clone(&checked_declarations));
