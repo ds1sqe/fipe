@@ -193,7 +193,8 @@ pub struct CompileContext {
     prelude: OnceCell<Rc<crate::value::Prelude>>,
     natives: OnceCell<Rc<crate::vm::Natives>>,
     pub(super) error: RefCell<Option<super::PrepareError>>,
-    /// The host declarations a `Scripts` shares among its scripts.
+    /// The host declarations, and the comparisons against them, that a
+    /// `Scripts` shares among its scripts.
     pub(super) shared: Option<Rc<super::scripts::SharedDeclarations>>,
 }
 impl CompileContext {
@@ -419,19 +420,32 @@ impl Preparation for CompileContext {
             {
                 continue;
             }
-            crate::infer::declarations::compatible_builtin_type(
-                declarations,
-                sources,
-                &checked_declarations,
-                &self.owner.canonical,
-                &self.owner.intrinsics,
-                &meaning.label,
-                &mut crate::meter::declarations::DeclarationMeter::with_run(
-                    self.limits,
-                    Rc::clone(&self.meter),
-                ),
-            )
-            .map_err(|error| prepare_error(error, &self.meter))?;
+            let compare = || {
+                #[cfg(test)]
+                super::BUILTIN_COMPARISONS.with(|n| n.set(n.get() + 1));
+                crate::infer::declarations::compatible_builtin_type(
+                    declarations,
+                    sources,
+                    &checked_declarations,
+                    &self.owner.canonical,
+                    &self.owner.intrinsics,
+                    &meaning.label,
+                    &mut crate::meter::declarations::DeclarationMeter::with_run(
+                        self.limits,
+                        Rc::clone(&self.meter),
+                    ),
+                )
+                .map_err(|error| prepare_error(error, &self.meter))
+            };
+            match &self.shared {
+                Some(shared) => shared.compare(
+                    &checked_declarations,
+                    &meaning.label,
+                    &self.meter,
+                    compare,
+                )?,
+                None => compare()?,
+            }
             self.stage(&checked_declarations, |compared| {
                 compared.builtins.insert(meaning.label.clone());
             });

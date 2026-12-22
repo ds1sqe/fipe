@@ -3,7 +3,8 @@
 //! Scripts with no files share the first check of the host declarations
 //! that passes, Prelude module included; a script with a syntax, name or
 //! type error does not reach that check, and each script that brings
-//! files makes its own.
+//! files makes its own. The comparisons of Prelude types with that check
+//! are shared the same way.
 use super::*;
 use crate::admit::{
     CheckedMachine, Limits, Offer, OfferLimits, Offers, ProducerLimits,
@@ -80,6 +81,9 @@ fn shape(report: Result<CheckedReport, PrepareError>) -> String {
 fn cases() -> Vec<(&'static str, Vec<(String, String)>)> {
     vec![
         ("1", vec![]),
+        // Each names a Prelude type that `1` does not compare.
+        ("Ok 1", vec![]),
+        ("True", vec![]),
         ("use io\nio.read ()", vec![]),
         ("missing_name", vec![]),
         ("use io\nio.write 3", vec![]),
@@ -486,6 +490,92 @@ fn a_script_with_files_checks_its_declarations_with_them() {
     assert_eq!(after - before, 2, "each with its own files");
     through(&shared, &plain).unwrap();
     assert_eq!(counts().1, after, "the script without files still shares");
+}
+
+fn comparisons() -> usize {
+    BUILTIN_COMPARISONS.with(core::cell::Cell::get)
+}
+/// The comparisons `run` made, not counting kept ones.
+fn compared(run: impl FnOnce()) -> usize {
+    let before = comparisons();
+    run();
+    comparisons() - before
+}
+
+#[test]
+fn a_later_script_of_one_value_compares_no_prelude_type_again() {
+    let shared = scripts(ProducerLimits::default());
+    let check = |source| {
+        compared(|| {
+            through(&shared, &(source, vec![])).unwrap();
+        })
+    };
+    assert_eq!(check("1"), 4, "the first script makes them");
+    for source in ["2", "use io\nio.read ()", "f = x => x\nf 1", "1"] {
+        assert_eq!(check(source), 0, "{source}");
+    }
+    let alone = compared(|| {
+        alone(&("1", vec![]), ProducerLimits::default()).unwrap();
+    });
+    assert_eq!(alone, 4, "a single check makes its own");
+}
+
+/// The limit is what the first script needs. The second is charged nodes
+/// for its generic uses before the comparisons, so the kept check of the
+/// declarations fits and a kept comparison does not.
+#[test]
+fn a_kept_comparison_that_does_not_fit_is_made_and_names_its_bound() {
+    let first = alone(&("1", vec![]), ProducerLimits::default()).unwrap();
+    let limits = ProducerLimits {
+        nodes: first.executable().unwrap().preparation_charges().nodes,
+        ..ProducerLimits::default()
+    };
+    let shared = scripts(limits);
+    through(&shared, &("1", vec![])).unwrap();
+    assert_eq!(shared.kept_comparisons().len(), 4, "all four are kept");
+    let uses = (0..400)
+        .map(|n| format!("y{n} = f 1\n"))
+        .collect::<Vec<_>>()
+        .concat();
+    let source = format!("f = x => x\n{uses}1");
+    let generic = (source.as_str(), vec![]);
+    let expected = shape(alone(&generic, limits));
+    assert_eq!(expected, "LimitExceeded { bound: Nodes }");
+    let made = compared(|| {
+        assert_eq!(shape(through(&shared, &generic)), expected);
+    });
+    assert_eq!(made, 1, "the kept ones that fit are not made again");
+
+    // The other order: a comparison that is refused is not kept.
+    let shared = scripts(limits);
+    assert_eq!(shape(through(&shared, &generic)), expected);
+    let kept = shared.kept_comparisons().len();
+    assert!(
+        (1..4).contains(&kept),
+        "some passed, one was refused: {kept}"
+    );
+    let small = ("1", vec![]);
+    assert_eq!(
+        shape(through(&shared, &small)),
+        shape(alone(&small, limits))
+    );
+}
+
+#[test]
+fn scripts_with_files_and_without_give_what_check_script_gives() {
+    let plain = ("1", vec![]);
+    let with = ("use extra\nextra.value", files("extra", "pub value = 7"));
+    for order in [[&plain, &with, &plain], [&with, &plain, &with]] {
+        let shared = scripts(ProducerLimits::default());
+        for case in order {
+            assert_eq!(
+                shape(through(&shared, case)),
+                shape(alone(case, ProducerLimits::default())),
+                "{}",
+                case.0
+            );
+        }
+    }
 }
 
 #[test]

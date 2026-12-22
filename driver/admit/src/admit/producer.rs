@@ -40,6 +40,10 @@ std::thread_local! {
     /// thread. Each such check covers the Prelude module as well.
     static HOST_CHECKS: core::cell::Cell<usize> =
         const { core::cell::Cell::new(0) };
+    /// How many times a Prelude type was compared on this thread. A kept
+    /// comparison, of a session line or of a `Scripts`, is not counted.
+    static BUILTIN_COMPARISONS: core::cell::Cell<usize> =
+        const { core::cell::Cell::new(0) };
 }
 
 struct Published {

@@ -195,7 +195,8 @@ fn measure_prepare() {
 /// - `prepare.shared/N`: one `Scripts` made from the declarations, then
 ///   `check` for each; both are inside the clock. These scripts have no
 ///   files and no error, so the Prelude is checked on its own once, and
-///   the host declarations, Prelude module included, once for all N.
+///   the host declarations, Prelude module included, once for all N, and
+///   each Prelude type is compared with them once.
 ///   Outside: the declarations (built beforehand) and the script texts.
 ///
 /// `prepare.alone/100` takes some tens of seconds a sample, so it has 3.
