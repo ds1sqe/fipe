@@ -174,7 +174,7 @@ run it:
   instance such as `B<Integer>` or at a value that is not data-only, such as
   a record holding a callable or a resource (written rows at data-only
   values are modelled, see below);
-- `len` that meets a written or host-declared row, and `sum` whose written
+- `len` that meets a written or host-declared row by its static type, and `sum` whose written
   `add` or `zero` row is generic, guarded or not data-only, or whose zero
   initializer has local checked entries. A `sum` over a host-declared `add`
   or `zero` row, or over a written `Items` collection, also stays refused.
@@ -248,6 +248,80 @@ types, including those below a written row. A free `read` into a concrete
 meaning with a written `read` row enters that row with the text. Admission
 also traces the rows' own calls and looks up an offer for each Host call.
 
+A place of a member limit, such as `x: Show` or the elements of a
+`Vec<Eq>`, holds a packed value: the walk selects the row by the tag of the
+value inside, which no static type names. When a traced `show`, `==`, `cmp`
+or `len` walk meets such a place, admission does not enter a row there. It
+reads the code of every written and host-declared row of the member instead,
+and finds each declared member that this code may call: directly, in the
+bodies, `where` tests and dispatched members it names, and in the walks it
+makes. The run needs an offer for each of them, so it is refused with
+`MissingMember` when one is absent, and with `UnsupportedTransport` when the
+offer cannot carry it. A row may also be generic, or belong to a type that
+holds a function.
+
+Such code names what it calls, except when it calls a function value:
+
+```fipe
+show = self => [1] | map (n => show n)  # a function this body made
+show = self => self.f 1                 # any function of the run
+```
+
+A function value counts as known only when the calling body itself made or
+named it, and only for as many arguments as it takes; what a call returns, a
+part of a value, a parameter, a capture and a global are not known. The same
+holds for the function that a native such as `map` or `fold` is given. An
+unknown function may be any one the run can hold. Then the code that the run
+refers to counts too, with the functions kept in the globals that code reads,
+the functions they capture and the `where` tests attached to them.
+
+An operator such as `+`, `<` or `==` in a function without a concrete type is
+a call of an unknown function: the function is generic and gets the code of the
+operator from its caller. Then every function of the run counts, though the
+row calls none of them. A written type removes the need:
+
+```fipe
+show = self => { f = n => n + self.n                      # `+` is unknown
+show (f 1) }
+show = self => { f: Integer -> Integer = n => n + self.n  # `+` is known
+show (f 1) }
+```
+
+So a run needs more offers than its calls. Code that does not run needs one
+in these cases:
+
+- the row of a type that is never packed, when the run walks a packed value
+  by that row's member, or by another member that has the same name;
+- each row of a member that read code walks or calls by its limit;
+- a branch, or a function made but not called, in code that is read;
+- every function the run refers to, when read code calls an unknown function,
+  an operator in a function without a concrete type among them;
+- every row of every member and every function the run refers to, when read
+  code uses `read` at a type parameter (`rd: Read a => ...`), because the row
+  is then not known.
+
+A function that neither the run nor a row refers to needs no offer, unless a
+global they read holds it.
+
+This work is charged to the run's `RunLimits`. The read code is paid for once,
+and so is the offer of each member it calls, for each line whose code calls it;
+a call that the trace has proved needs no second lookup. A run that almost
+reaches a limit without a packed value may therefore be refused with
+`LimitExceeded` when it walks one. This can also come at a Host reply, after
+the call was made, when the reply brings a function that walks a packed value.
+In a session of several hundred lines that each have a row with a Host call,
+such a reply costs clearly more, as each line counts on its own. The call then
+still waits, and the host can answer it again with a larger limit.
+
+A packed Host reply, and `==` called on two packed values rather than on
+what holds them, stay refused as `Incomplete`.
+
+A function in a Host reply is traced when the reply arrives, so a missing
+offer for its calls stops the run there with `MissingMember`. That trace does
+not take up the functions of earlier replies again. When such a function
+receives a later reply and calls a function from it, a call that is only
+reached this way stops the run with `InvalidContract`.
+
 A data-only local checked by an entry that is not a function contract, such
 as `n: I64 = round 2.5`, keeps its value: the entry tests it, entering any
 `where` test body, and never replaces it, so the local's source is the value
@@ -313,6 +387,7 @@ Sources: [`CheckedMachine::enter`](../driver/admit/src/admit/runtime.rs),
 [`Trace::data_only`](../driver/admit/src/admit/graph.rs),
 [`Trace::walk_rows`](../driver/admit/src/admit/graph.rs),
 [`walked_row`](../driver/admit/src/admit/machine/walked_rows.rs),
+[`row_calls`](../driver/admit/src/admit/machine/row_reach.rs),
 [`Trace::stored_by_main`](../driver/admit/src/admit/graph.rs),
 [`Trace::early_stored_read`](../driver/admit/src/admit/graph.rs),
 [`Trace::settle_admit`](../driver/admit/src/admit/graph.rs),

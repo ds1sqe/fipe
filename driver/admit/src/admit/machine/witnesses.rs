@@ -171,7 +171,7 @@ pub(super) fn predicate_references(
     visit_predicate_tests(predicate, tables, work, &mut |_, _, _| Ok(()))
 }
 
-fn visit_predicate_tests(
+pub(super) fn visit_predicate_tests(
     predicate: &hir::Predicate,
     tables: &hir::Tables,
     work: &typework::Work,

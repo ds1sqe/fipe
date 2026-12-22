@@ -25,7 +25,53 @@ fn host_opaque(program: &crate::mir::Program, ty: &hir::Type) -> bool {
     })
 }
 
+/// Whether `ty` is a prelude member limit used as a type (`Show`, `Eq`): its
+/// values are packed, so a walk selects a row by the tag of the value inside.
+fn packed_limit(
+    program: &crate::mir::Program,
+    ty: &hir::Type,
+    prelude: &crate::value::Prelude,
+) -> bool {
+    let hir::Type::Meaning { index, .. } = ty else {
+        return false;
+    };
+    let tables = program.tables.borrow();
+    ![prelude.vec, prelude.deque].contains(&Some(*index))
+        && tables.meanings.get(*index).is_some_and(|meaning| {
+            meaning.constructors.is_empty()
+                && Some(meaning.namespace) == tables.prelude_namespace
+        })
+}
+
 impl<'a> Trace<'a> {
+    /// The members walked at a position of a packed type while the program
+    /// has a written or host row of them. Any such row may run there, also
+    /// one below the value inside, and the trace enters none of them: the
+    /// proof covers their Host calls by [`machine::row_calls`].
+    pub(in super::super) fn packed(&self) -> &[&'static str] {
+        &self.packed
+    }
+
+    /// Note a walk of `labels` at `ty` when `ty` is packed.
+    fn packed_walk(
+        &mut self,
+        program: &crate::mir::Program,
+        labels: &[&'static str],
+        ty: &hir::Type,
+        meter: &RunMeter,
+    ) -> Result<(), RunError> {
+        if packed_limit(program, ty, &self.prelude) {
+            for label in labels {
+                meter.work(1)?;
+                if !self.packed.contains(label) {
+                    meter.edges(1)?;
+                    self.packed.push(label);
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// The value sources of sort keys, and whether every key is modeled.
     fn key_sources(
         &mut self,
@@ -520,11 +566,12 @@ impl<'a> Trace<'a> {
 
     /// Whether a structural walk over values of the `parameters` types can
     /// select no written row of the `labels` members at any position: no
-    /// position is a written receiver or a [`host_opaque`] type.
+    /// position is a written receiver or a [`host_opaque`] type. A packed
+    /// position is noted ([`Self::packed`]).
     fn walk_modeled(
-        &self,
+        &mut self,
         program: &crate::mir::Program,
-        labels: &[&str],
+        labels: &[&'static str],
         parameters: &[hir::Type],
         meter: &Rc<RunMeter>,
     ) -> Result<bool, RunError> {
@@ -561,6 +608,9 @@ impl<'a> Trace<'a> {
                 || host_opaque(program, &ty)
             {
                 return Ok(false);
+            }
+            if !written.is_empty() {
+                self.packed_walk(program, labels, &ty, meter)?;
             }
             if !self.queue_positions(program, &ty, &mut pending, meter)? {
                 return Ok(false);
@@ -623,8 +673,9 @@ impl<'a> Trace<'a> {
     /// each row is selected by the type at its position and its body entered
     /// with no argument sources, where a data-only parameter reads as
     /// `Data`. Positions below a written row are walked too, an
-    /// over-approximation. Any other member falls back to
-    /// [`Self::walk_modeled`]. A [`host_opaque`] position, a host row, a
+    /// over-approximation. At a packed position the tag is the value's own,
+    /// so the walk is noted instead ([`Self::packed`]). Any other member falls
+    /// back to [`Self::walk_modeled`]. A [`host_opaque`] position, a host row, a
     /// row at a generic instance or at a type that is not data-only, and a
     /// row that is not a plain function or that admits its input by a
     /// contract stay unmodelled.
@@ -632,7 +683,7 @@ impl<'a> Trace<'a> {
         &mut self,
         program: &crate::mir::Program,
         live: bool,
-        labels: &[&str],
+        labels: &[&'static str],
         parameters: &[hir::Type],
         meter: &Rc<RunMeter>,
     ) -> Result<(Vec<usize>, bool), RunError> {
@@ -678,6 +729,9 @@ impl<'a> Trace<'a> {
             seen.push(ty.clone());
             if host_opaque(program, &ty) {
                 return Ok((targets, false));
+            }
+            if !written.is_empty() {
+                self.packed_walk(program, labels, &ty, meter)?;
             }
             if let hir::Type::Meaning { index, .. } = &ty {
                 if written.contains(index)

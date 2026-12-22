@@ -78,6 +78,13 @@ fn mismatched_prelude_declarations_stay_uninstalled_and_refuse_when_used() {
         "{ran:?}"
     );
     assert!(calls.is_empty());
+    // A written row picked by the tag of a packed value uses it too.
+    let (ran, calls) = run("use methods\ntype T: Show { n: F64 }\nimpl T: Show { show = self => show (sqrt self.n) }\ng = methods.good 1\na: Show = T 4.0\nshow a");
+    assert!(
+        matches!(ran, Err(RunError::IncompatibleIntrinsic { .. })),
+        "{ran:?}"
+    );
+    assert!(calls.is_empty());
     let (ran, calls) =
         run("use methods\ng = methods.good 1\na: Show = 5\nshow a");
     assert_eq!(

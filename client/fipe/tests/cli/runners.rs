@@ -294,3 +294,53 @@ fn output_failure_stops_direct_native_and_llvm_before_the_next_effect() {
         assert_eq!(failed.status.code(), Some(1), "{failed:?}");
     }
 }
+
+/// A written row that asks the host runs where the value is packed, before
+/// and after another effect and for a generic type; rows that ask nothing
+/// need nothing.
+#[test]
+fn a_written_row_of_a_packed_value_reaches_the_host() {
+    let dir = scratch("packed-rows");
+    let show = "type T: Show { n: Integer }\nimpl T: Show { show = self => cat ./in.txt }\n";
+    let eq = "type E: Eq { n: Integer }\nimpl E: Eq { eq = other self => (cat ./in.txt) == \"in\" }\n";
+    let len = "type L: Len { n: Integer }\nsize: Integer -> Natural = n => len (cat ./in.txt)\nimpl L: Len { len = self => size self.n }\n";
+    let generic = "type G<A>: Show { v: A }\nimpl G<a>: Show { show = self => ";
+    // A generic function gives the row the function that asks the host.
+    let moved = "type G<A> { x: A }\nunwrap: G<a> -> a = g => g.x\ntype S: Show { g: G<Integer -> String> }\nimpl S: Show { show = self => (unwrap self.g) 1 }\ntype D: Read { s: String }\nimpl D: Read { read = t => Ok (D (cat ./in.txt)) }\nreads: Integer -> String = n => { r: Result<D, ParseError> = read \"1\"\nr | { Ok d => d.s, Err e => \"e\" } }\n";
+    let scripts = [
+        ("show.fipe", format!("{show}s: Show = T 1\nshow s\n"), "in\n"),
+        (
+            "after.fipe",
+            format!("{show}\"out\" | put ./out.txt\nxs: Vec<Show> = [T 1, 5]\nxs | map show | join \" \"\n"),
+            "in 5\n",
+        ),
+        ("eq.fipe", format!("{eq}xs: Vec<Eq> = [E 1]\nxs == xs\n"), "True\n"),
+        ("len.fipe", format!("{len}x: Len = L 1\nlen x\n"), "2\n"),
+        (
+            "generic.fipe",
+            format!("{generic}cat ./in.txt }}\nxs: Vec<Show> = [G 1, G \"x\"]\nxs | map show | join \" \"\n"),
+            "in in\n",
+        ),
+        (
+            "pure.fipe",
+            format!("{generic}\"G\" }}\nxs: Vec<Show> = [G 1, G \"x\"]\nxs | map show | join \" \"\n"),
+            "G G\n",
+        ),
+        (
+            "moved.fipe",
+            format!("{moved}\"out\" | put ./out.txt\nx: Show = S (G reads)\nshow x\n"),
+            "in\n",
+        ),
+    ];
+    fs::write(dir.join("in.txt"), "in").unwrap();
+    for (script, text, stdout) in scripts {
+        fs::write(dir.join(script), text).unwrap();
+        let expected = (stdout.into(), String::new(), 0);
+        let ran = shown(&fipe(&dir, &["run", script], b""));
+        assert_eq!(ran, expected, "{script} under run");
+        let exe = built(&dir, script);
+        let ran = shown(&run_exe(&dir, &exe, &[], b"", &[]));
+        assert_eq!(ran, expected, "{script} as an executable");
+    }
+    assert_eq!(fs::read_to_string(dir.join("out.txt")).unwrap(), "out");
+}

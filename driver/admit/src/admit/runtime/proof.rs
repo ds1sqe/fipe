@@ -16,6 +16,8 @@ use crate::{
 };
 use alloc::{rc::Rc, vec::Vec};
 
+mod packed_rows;
+
 /// Admitted host selectors, reachable natives and deferred transport checks.
 pub(super) type Proved = (Vec<(usize, usize)>, Vec<usize>, Vec<Deferred>);
 #[derive(Clone, Copy)]
@@ -131,16 +133,14 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
             if let Some(at) = trace.first_incomplete(program, meter)? {
                 return Err(RunError::Incomplete { at });
             }
-            let deferred = proved_calls
-                .deferred
-                .iter()
-                .map(|obligation| Deferred {
-                    declaration: obligation.declaration,
-                    place: obligation.place,
-                    required: obligation.required,
-                })
-                .collect();
-            Ok((proved_calls.hosts, proved_calls.natives, deferred))
+            Self::prove_rows(
+                offers,
+                prepared,
+                &trace,
+                &self.machine,
+                proved_calls,
+                meter,
+            )
         })()
         .map_err(|error| match error {
             RunError::InputMismatch { at }
@@ -242,16 +242,14 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
         if let Some(at) = incomplete {
             return Err(RunError::Incomplete { at });
         }
-        let deferred = proved_calls
-            .deferred
-            .iter()
-            .map(|obligation| Deferred {
-                declaration: obligation.declaration,
-                place: obligation.place,
-                required: obligation.required,
-            })
-            .collect();
-        Ok((proved_calls.hosts, proved_calls.natives, deferred))
+        Self::prove_rows(
+            offers,
+            prepared,
+            &trace,
+            &self.machine,
+            proved_calls,
+            meter,
+        )
     }
 }
 
@@ -349,7 +347,7 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
                     program,
                     &tables,
                     catalog,
-                    call,
+                    call.site,
                     declaration,
                     at,
                     meter,
@@ -665,13 +663,13 @@ fn direct_selector(
     program: &crate::mir::Program,
     tables: &Tables,
     catalog: &Catalog,
-    call: &Call,
+    site: (usize, usize),
     declaration: usize,
     at: Locator,
     meter: &Rc<RunMeter>,
 ) -> Result<usize, RunError> {
     let invalid = || RunError::InvalidContract { at };
-    let (_, source) = super::machine::call_contract(program, call.site, meter)?
+    let (_, source) = super::machine::call_contract(program, site, meter)?
         .ok_or_else(invalid)?;
     let mut authentic = false;
     for target in &HostTables::read(&tables.host).targets {
@@ -735,11 +733,7 @@ impl<'trace> ProvedCalls<'trace> {
         {
             meter.nodes(1)?;
             meter.work(1)?;
-            let prelude = prepared.prelude();
-            if matches!(
-                ty,
-                crate::hir::Type::Parameter(_) | crate::hir::Type::Session(_)
-            ) {
+            if open_type(ty) {
                 meter.nodes(1)?;
                 meter.edges(1)?;
                 let place = if position == shape.parameters().len() {
@@ -753,10 +747,7 @@ impl<'trace> ProvedCalls<'trace> {
                     declaration,
                     required,
                 });
-            } else if !matches!(ty, crate::hir::Type::Unit)
-                && !matches!(ty, crate::hir::Type::Meaning {index, arguments}
-                            if arguments.is_empty() && [prelude.bool, prelude.integer, prelude.f32, prelude.f64, prelude.string].contains(&Some(*index)))
-            {
+            } else if !scalar_type(ty, prepared.prelude()) {
                 return Err(RunError::UnsupportedTransport { required, at });
             }
         }
@@ -788,6 +779,21 @@ impl<'trace> ProvedCalls<'trace> {
         }
         Ok(())
     }
+}
+
+/// Whether the call's own types decide the transport of a place of type
+/// `ty`, when it is made.
+const fn open_type(ty: &crate::hir::Type) -> bool {
+    matches!(
+        ty,
+        crate::hir::Type::Parameter(_) | crate::hir::Type::Session(_)
+    )
+}
+
+fn scalar_type(ty: &crate::hir::Type, prelude: &crate::value::Prelude) -> bool {
+    matches!(ty, crate::hir::Type::Unit)
+        || matches!(ty, crate::hir::Type::Meaning {index, arguments}
+            if arguments.is_empty() && [prelude.bool, prelude.integer, prelude.f32, prelude.f64, prelude.string].contains(&Some(*index)))
 }
 
 fn same_origin(
