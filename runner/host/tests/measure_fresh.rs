@@ -1,9 +1,11 @@
 //! Release timings of the steps of `fipe run hello.fipe` with a warm
-//! cache, each taken once in a new process, in the order the command
-//! takes them: the first build of the host declarations, the open of the
-//! cache directory, the read of the script file, the script from the
-//! cache files on disk, the checked host declarations from disk, the
-//! offers, the machine, the gate and the run.
+//! cache, each taken once in a new process: the first build of the host
+//! declarations, the open of the cache directory, the read of the script
+//! file (with its lex and parse), the script from the cache files on disk,
+//! the checked host declarations from disk, the offers, the machine, the
+//! gate and the run. The order is the command's, except that in the
+//! command the first build of the host declarations happens inside the
+//! graph read, while the child takes it before the cache open.
 //!
 //! The other rows repeat their work in one process, after the host
 //! declarations were built and the heap was touched; these do not. Run by

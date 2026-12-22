@@ -545,9 +545,13 @@ what the clock covers.
 Which rows may be added together: only rows of one kind and one script.
 The in-process rows repeat their work in one process whose host
 declarations and heap are already built; the `fresh.*` rows take each step
-of `fipe run hello.fipe` once in a new process and add up to the command
-(see their test file); a `cli` row is a whole process. The script `short`
-is the text of `hello.fipe`, so `fresh.*` and `cli.*/hello` go together;
+of `fipe run hello.fipe` once in a new process. They cover every step of
+a warm run, and their sum is a little more than the command (about 5 ms
+of 70 in the runs taken), because the test runs the steps on a spawned
+thread and the command runs them on its main thread; a probe clock in
+the command gave 66.1 ms on the main thread and 74.0 ms on a spawned one.
+A `cli` row is a whole process. The script `short` is the text of
+`hello.fipe`, so `fresh.*` and `cli.*/hello` are of one script;
 `types-module` is `03-types.fipe` with one added `use geometry` line and a
 file module, not the `03-types` of the `cli.*/03-types` rows, so its rows
 are never summed with those.
@@ -556,7 +560,7 @@ are never summed with those.
 | --- | --- |
 | `prepare.*` | One script checked cold: guarded (`check_script`, on a new producer), over the prepared Standard library, unguarded (`check` and `compile` alone), and `prepare_bound` of a library. |
 | `warm.*` | The parts of a start from an in-memory store, repeated in one process: key, decode of each entry, the checked host declarations, `Host::offers`, `CheckedMachine::new`, `begin` on a new machine, the run to its result. |
-| `fresh.*` | The steps of a warm `fipe run hello.fipe`, each once in a new process: first build of the host declarations, cache directory open, script file read, script and checked declarations read from the cache files, offers, machine, `begin`, run, and the total. |
+| `fresh.*` | The steps of a warm `fipe run hello.fipe`, each once in a new process: first build of the host declarations, cache directory open, script file read (with its lex and parse), script and checked declarations read from the cache files, offers, machine, `begin`, run, and the total. |
 | `gate.begin-again` | `begin` of the same executable on a machine that has run it. |
 | `call.*`, `gate.begin-offers` | A retained function called with `run_root`; one host call inside a run with 10, 100 and 1,000 offers, to the first, middle and last offer: time and the least work quota; `begin` on a new machine with that many offers. |
 | `boot.*` | N prepared scripts loaded from the store: the whole and each. |
