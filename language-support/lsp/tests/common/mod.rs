@@ -14,6 +14,34 @@ pub fn root() -> PathBuf {
         .unwrap()
 }
 
+/// Writes a file in `dir` whose name is the given bytes. Gives `None`,
+/// after saying so, only where macOS refuses a name that is not UTF-8
+/// (os error 92, "Illegal byte sequence"); any other error stops the test.
+#[cfg(unix)]
+pub fn file_named_by_bytes(
+    dir: &Path,
+    name: &[u8],
+    text: &str,
+) -> Option<PathBuf> {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+
+    let path = dir.join(OsStr::from_bytes(name));
+    match std::fs::write(&path, text) {
+        Ok(()) => Some(path),
+        Err(refused)
+            if cfg!(target_os = "macos")
+                && refused.raw_os_error() == Some(92) =>
+        {
+            eprintln!(
+                "skipped: the file system refuses the name {}: {refused}",
+                path.display()
+            );
+            None
+        }
+        Err(refused) => panic!("{}: {refused}", path.display()),
+    }
+}
+
 pub fn uri(path: &Path) -> String {
     fipe_lsp::uri::of(path).as_str().to_string()
 }
