@@ -536,3 +536,25 @@ fn the_fault_frame_reads_its_own_module_value() {
     assert_eq!(value["body"]["result"], "9");
     assert_eq!(sent.last().unwrap()["event"], "terminated");
 }
+
+/// The debugger shows what the init of a module had stored when it stopped
+/// with a fault.
+#[test]
+fn a_fault_in_the_init_of_a_file_shows_the_values_stored_before_it() {
+    let dir = scratch("init-fault-globals");
+    let program = dir.join("owner.fipe");
+    std::fs::write(&program, "use data\ndata.answer\n").unwrap();
+    std::fs::write(
+        dir.join("data.fipe"),
+        "pub answer: Integer = 9\npub half: Integer = answer.div 0\n",
+    )
+    .unwrap();
+    let sent = drive(&[
+        json!({"seq":1,"type":"request","command":"launch","arguments":{"program":program}}),
+        json!({"seq":2,"type":"request","command":"configurationDone"}),
+        json!({"seq":3,"type":"request","command":"evaluate","arguments":{"expression":"answer","frameId":0}}),
+        json!({"seq":4,"type":"request","command":"continue"}),
+    ]);
+    let value = sent.iter().find(|m| m["command"] == "evaluate").unwrap();
+    assert_eq!(value["body"]["result"], "9");
+}

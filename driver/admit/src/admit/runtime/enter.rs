@@ -26,7 +26,9 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
         meter: &Rc<RunMeter>,
     ) -> Result<super::machine::PreparedProgram, RunError> {
         let code = code.in_latest(meter)?;
-        self.prepare_in_catalog(&code, meter)
+        Ok(self
+            .prepare_in_catalog(&code, meter)?
+            .starting(&self.machine))
     }
 
     /// The paused run's own code in the catalog it was admitted with: a
@@ -132,7 +134,8 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
             &installed.catalog,
             &modules,
             &meter,
-        )?;
+        )?
+        .starting(&self.machine);
 
         let roots = retained_roots(
             root,

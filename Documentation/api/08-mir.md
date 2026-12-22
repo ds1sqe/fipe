@@ -239,8 +239,10 @@ meaning, constructor and fields, in every part; limits and ordinary opaque
 data are the Host's; genuine resource identity and typed resource-bearing
 parts are independently admitted) Faults `Host` "the reply is not a T" there.
 A Fault ends the run where it happens, its span in its `namespace`'s source;
-the host's prior effects stand. `withdraw` forgets a withdrawn line's globals
-and module inits ([embedding](09-embed.md) §Session): given again, they rerun.
+the host's prior effects stand. A module init that a Fault ended runs again with
+the next run, which first forgets the values it stored. `withdraw` forgets a
+withdrawn line's globals and module inits ([embedding](09-embed.md) §Session):
+given again, they rerun.
 
 The budget is per run, `None` for an unbounded one; `charged` reports the units
 of the run in progress or of the last one, bounded or not. A block pays its
