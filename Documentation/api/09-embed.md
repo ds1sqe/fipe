@@ -582,15 +582,18 @@ A host that checks many scripts makes one `Scripts` from its declarations
 `check(source, home, files, options)` for each script. A report equals what
 `check_script` gives for the same inputs, with the same charges, in any order
 of checking. `Scripts::new` checks the limits of the host declarations and the
-Prelude on its own, once. The first script with no files of its own checks the
-host declarations, which covers the Prelude module again beside the host's
-modules, and the later ones reuse that check. A script that brings files has
-its declarations checked with them, the Prelude module included, as
-`check_script` does. Every script still pays for its own check, compile and
-publication and for comparing its types with the Prelude's. Each script has
-its own producer, so checking one never leaves the executable of another out
-of date, and an executable admitted after others were checked is not compiled
-again.
+Prelude on its own, once. The host declarations are then checked by the first
+script with no files of its own and no syntax, name or type error; that check
+covers the Prelude module again beside the host's modules, and later scripts
+with no files reuse it. A check that is refused is not kept, so the next such
+script checks again. A script that brings files has its declarations checked
+with them, the Prelude module included, as `check_script` does. Every script
+still pays for its own check, compile and publication and for comparing the
+Prelude types its tables name, as checked with the host declarations, with the
+Prelude checked on its own; types the script declares are not compared. Each
+script has its own producer, so checking one never leaves the executable of
+another out of date, and an executable admitted after others were checked is
+not compiled again.
 
 A handler may return any `R`; the driver turns it into a `Reply`. An admission
 refusal of a run, a dispatch or a reply returns a `RunError` before any effect

@@ -204,7 +204,7 @@ impl Producer {
     }
 
     /// As [`Self::new`], with the totals its own meter was charged.
-    pub(crate) fn charged(
+    fn charged(
         declarations: &crate::decl::Declarations,
         prepared: Option<&crate::library::Prepared>,
         declaration_limits: super::Limits,
@@ -260,8 +260,9 @@ impl Producer {
     }
 
     /// A fresh producer with nothing published, over a Prelude checked by
-    /// [`Self::prelude`], with the empty declarations it was checked from. Each producer publishes its own catalogs, so
-    /// producers around one Prelude never make each other's code stale.
+    /// [`Self::prelude`], with the empty declarations it was checked from.
+    /// Each producer publishes its own catalogs, so producers around one
+    /// Prelude never make each other's code stale.
     pub(crate) fn around(
         intrinsics: Rc<CheckedDeclarations>,
         canonical: crate::decl::Declarations,

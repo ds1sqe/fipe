@@ -21,6 +21,7 @@ effect.
 | --- | --- |
 | `CheckedSession` | Checks source lines like `Session` and publishes each accepted line as an `Executable`. |
 | `Executable` | Checked compiler output. One published by a `CheckedSession` is bound to that session. `Executable::check_script` produces one from a whole script, as `check::check_at` checks it; it belongs to no session. There is no conversion from a public `Unit` or `Program`. |
+| `Scripts` | Checks many whole scripts against one host's declarations, each as `Executable::check_script` does, sharing the work that is the same for them ([embedding API](api/09-embed.md)). |
 | `CheckedDeclarations` | The host declarations, checked independently of the script's session. |
 | `Offer`, `Offers` | Each offer pairs a checked declaration with its transport and handler. Together they describe what the host offers. |
 | `CheckedMachine` | Owns a VM `Machine` and runs `Executable`s with the host's offers. |

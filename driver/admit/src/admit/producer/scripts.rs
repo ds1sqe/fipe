@@ -52,8 +52,8 @@ enum Host {
     Prepared(Prepared),
 }
 
-/// A host's scripts, checked one after another against declarations that
-/// are checked once.
+/// A host's scripts, checked one after another, sharing the Prelude and,
+/// among scripts with no files, a check of the host declarations.
 ///
 /// [`Executable::check_script`](super::Executable::check_script) and
 /// [`Executable::check_prepared_script`](super::Executable::check_prepared_script)
@@ -62,15 +62,19 @@ enum Host {
 ///
 /// What is done once for the value, in [`Scripts::new`]: the limits of the
 /// host declarations are checked, and the Prelude is checked on its own
-/// and its text is parsed. What is done once for the first script with no
-/// files of its own, and kept for the others: the check of the host
-/// declarations. That check covers the Prelude module again together with
-/// the host's modules, so the Prelude module is checked a second time
-/// there. What is done for every script: its own check, its compile and
-/// its publication, the comparisons of its types with the Prelude's, and
-/// a copy of the Prelude's declarations. A script that brings files has
-/// its declarations checked with them, as `check_script` does, and so
-/// pays that check, Prelude module included, again.
+/// and its text is parsed. What is done once and kept: the check of the
+/// host declarations, made by the first script with no files of its own
+/// and no syntax, name or type error (a script with one does not reach
+/// it, and after a check that is refused the next script checks again).
+/// That check covers the Prelude module again together with the host's
+/// modules, so the Prelude module is checked a second time there. What is
+/// done for every script: its own check, its compile and its publication,
+/// a comparison of the Prelude types its tables name, as checked with the
+/// host declarations, with the Prelude checked on its own (types the
+/// script declares are not compared), and a copy of the Prelude's
+/// declarations. A script that brings files has its declarations checked
+/// with them, as `check_script` does, and so pays that check, Prelude
+/// module included, again.
 ///
 /// Each script is published by its own producer, so checking one script
 /// never leaves the executable of another out of date. A report equals

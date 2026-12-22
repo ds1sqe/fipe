@@ -1,5 +1,9 @@
 //! `Scripts`: many scripts through one value give what `check_script`
-//! gives for each, with the Prelude and the host declarations checked once.
+//! gives for each. The Prelude is checked on its own once for the value.
+//! Scripts with no files share the first check of the host declarations
+//! that passes, Prelude module included; a script with a syntax, name or
+//! type error does not reach that check, and each script that brings
+//! files makes its own.
 use super::*;
 use crate::admit::{
     CheckedMachine, Limits, Offer, OfferLimits, Offers, ProducerLimits,
