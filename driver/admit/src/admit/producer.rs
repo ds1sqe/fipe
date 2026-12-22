@@ -31,11 +31,13 @@ mod store;
 extern crate std;
 #[cfg(test)]
 std::thread_local! {
-    /// How many times the Prelude was checked on this thread.
+    /// How many times `Producer::prelude` ran on this thread: the check
+    /// of the Prelude alone. The check of host declarations includes the
+    /// Prelude module again and is counted by `HOST_CHECKS`.
     static PRELUDE_CHECKS: core::cell::Cell<usize> =
         const { core::cell::Cell::new(0) };
-    /// How many times host declarations were checked afresh by a script
-    /// on this thread.
+    /// How many times a script checked host declarations afresh on this
+    /// thread. Each such check covers the Prelude module as well.
     static HOST_CHECKS: core::cell::Cell<usize> =
         const { core::cell::Cell::new(0) };
 }
@@ -208,21 +210,32 @@ impl Producer {
         declaration_limits: super::Limits,
         limits: super::ProducerLimits,
     ) -> Result<(Rc<Self>, super::Charges), super::PrepareError> {
-        Self::prelude(declarations, prepared, declaration_limits, limits)
-            .map(|(intrinsics, charges)| (Self::around(intrinsics), charges))
+        Self::prelude(declarations, prepared, declaration_limits, limits).map(
+            |(intrinsics, canonical, charges)| {
+                (Self::around(intrinsics, canonical), charges)
+            },
+        )
     }
 
-    /// Check the host `declarations` for their limits and the Prelude.
-    /// The result is the same for every script of one host, so a caller
-    /// with many scripts makes it once and builds each producer with
-    /// [`Self::around`]. The totals are what the check charged its meter.
+    /// Check the host `declarations` for their limits and the Prelude
+    /// alone, and return the checked Prelude with the empty declarations
+    /// it was checked from (parsed once) and the totals the check
+    /// charged its meter. The result is the same for every script of one
+    /// host, so a caller with many scripts makes it once and builds each
+    /// producer with [`Self::around`].
     pub(crate) fn prelude(
         declarations: &crate::decl::Declarations,
         prepared: Option<&crate::library::Prepared>,
         declaration_limits: super::Limits,
         limits: super::ProducerLimits,
-    ) -> Result<(Rc<CheckedDeclarations>, super::Charges), super::PrepareError>
-    {
+    ) -> Result<
+        (
+            Rc<CheckedDeclarations>,
+            crate::decl::Declarations,
+            super::Charges,
+        ),
+        super::PrepareError,
+    > {
         let meter = Rc::new(RunMeter::new(limits));
         if let Some(prepared) = prepared {
             charge_prepared(prepared, &meter)?;
@@ -235,20 +248,24 @@ impl Producer {
         .map_err(|error| prepare_error(error, &meter))?;
         #[cfg(test)]
         PRELUDE_CHECKS.with(|n| n.set(n.get() + 1));
+        let canonical = crate::decl::Declarations::new();
         crate::infer::declarations::check_context_bounded(
-            &crate::decl::Declarations::new(),
+            &canonical,
             SourceContext::raw(&[]),
             declaration_limits,
             Rc::clone(&meter),
         )
-        .map(|intrinsics| (Rc::new(intrinsics), meter.charges()))
+        .map(|intrinsics| (Rc::new(intrinsics), canonical, meter.charges()))
         .map_err(|error| prepare_error(error, &meter))
     }
 
     /// A fresh producer with nothing published, over a Prelude checked by
-    /// [`Self::prelude`]. Each producer publishes its own catalogs, so
+    /// [`Self::prelude`], with the empty declarations it was checked from. Each producer publishes its own catalogs, so
     /// producers around one Prelude never make each other's code stale.
-    pub(crate) fn around(intrinsics: Rc<CheckedDeclarations>) -> Rc<Self> {
+    pub(crate) fn around(
+        intrinsics: Rc<CheckedDeclarations>,
+        canonical: crate::decl::Declarations,
+    ) -> Rc<Self> {
         Rc::new(Self {
             published: RefCell::new(Published {
                 latest: None,
@@ -256,7 +273,7 @@ impl Producer {
                 next_generation: 1,
             }),
             intrinsics,
-            canonical: crate::decl::Declarations::new(),
+            canonical,
             remembered: RefCell::new(None),
             transfer_owner: RefCell::new(None),
             #[cfg(test)]

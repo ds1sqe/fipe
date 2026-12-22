@@ -581,11 +581,16 @@ A host that checks many scripts makes one `Scripts` from its declarations
 (`Scripts::new`, or `Scripts::with_prepared` for a prepared library) and calls
 `check(source, home, files, options)` for each script. A report equals what
 `check_script` gives for the same inputs, with the same charges, in any order
-of checking. The Prelude is checked once, and so are the host declarations for
-scripts that bring no files of their own; a script that brings files has its
-declarations checked with them. Each script has its own producer, so checking
-one never leaves the executable of another out of date, and an executable
-admitted after others were checked is not compiled again.
+of checking. `Scripts::new` checks the limits of the host declarations and the
+Prelude on its own, once. The first script with no files of its own checks the
+host declarations, which covers the Prelude module again beside the host's
+modules, and the later ones reuse that check. A script that brings files has
+its declarations checked with them, the Prelude module included, as
+`check_script` does. Every script still pays for its own check, compile and
+publication and for comparing its types with the Prelude's. Each script has
+its own producer, so checking one never leaves the executable of another out
+of date, and an executable admitted after others were checked is not compiled
+again.
 
 A handler may return any `R`; the driver turns it into a `Reply`. An admission
 refusal of a run, a dispatch or a reply returns a `RunError` before any effect

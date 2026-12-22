@@ -23,7 +23,7 @@ fn script(owner: &Rc<Producer>, source: &str) -> Executable {
 }
 
 #[test]
-fn producers_around_one_prelude_check_it_once_and_publish_apart() {
+fn producers_around_one_prelude_make_one_prelude_check_and_publish_apart() {
     let before = prelude_checks();
     let prelude = Producer::prelude(
         &crate::decl::Declarations::new(),
@@ -31,10 +31,11 @@ fn producers_around_one_prelude_check_it_once_and_publish_apart() {
         Limits::default(),
         ProducerLimits::default(),
     )
-    .unwrap()
-    .0;
-    let (first, second) =
-        (Producer::around(prelude.clone()), Producer::around(prelude));
+    .unwrap();
+    let (first, second) = (
+        Producer::around(prelude.0.clone(), prelude.1.clone()),
+        Producer::around(prelude.0, prelude.1),
+    );
     assert_eq!(prelude_checks() - before, 1);
     assert!(Rc::ptr_eq(&first.intrinsics, &second.intrinsics));
     let code = script(&first, "1");
@@ -50,7 +51,7 @@ fn producers_around_one_prelude_check_it_once_and_publish_apart() {
 }
 
 #[test]
-fn a_new_producer_checks_the_prelude_each_time() {
+fn a_new_producer_makes_a_prelude_check_each_time() {
     let before = prelude_checks();
     for _ in 0..3 {
         Producer::new(

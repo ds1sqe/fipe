@@ -57,12 +57,20 @@ enum Host {
 ///
 /// [`Executable::check_script`](super::Executable::check_script) and
 /// [`Executable::check_prepared_script`](super::Executable::check_prepared_script)
-/// check the Prelude and the host's declarations for every script. A host
-/// that checks many scripts makes one `Scripts` and calls
-/// [`check`](Self::check) for each. The Prelude is checked once, and so
-/// are the host declarations for the scripts that bring no files of
-/// their own. A script that brings files has its declarations checked
-/// with them, as `check_script` does.
+/// do the same work for every script. A host that checks many scripts
+/// makes one `Scripts` and calls [`check`](Self::check) for each.
+///
+/// What is done once for the value, in [`Scripts::new`]: the limits of the
+/// host declarations are checked, and the Prelude is checked on its own
+/// and its text is parsed. What is done once for the first script with no
+/// files of its own, and kept for the others: the check of the host
+/// declarations. That check covers the Prelude module again together with
+/// the host's modules, so the Prelude module is checked a second time
+/// there. What is done for every script: its own check, its compile and
+/// its publication, the comparisons of its types with the Prelude's, and
+/// a copy of the Prelude's declarations. A script that brings files has
+/// its declarations checked with them, as `check_script` does, and so
+/// pays that check, Prelude module included, again.
 ///
 /// Each script is published by its own producer, so checking one script
 /// never leaves the executable of another out of date. A report equals
@@ -90,6 +98,9 @@ enum Host {
 pub struct Scripts {
     host: Host,
     intrinsics: Rc<CheckedDeclarations>,
+    /// The empty declarations the Prelude was checked from, copied into
+    /// each producer in place of parsing the Prelude text again.
+    canonical: Declarations,
     shared: Rc<SharedDeclarations>,
     declaration_limits: super::super::Limits,
     limits: super::super::ProducerLimits,
@@ -97,7 +108,7 @@ pub struct Scripts {
 
 impl Scripts {
     /// Scripts over the host `declarations`, which are checked for their
-    /// limits here, with the Prelude.
+    /// limits here, with the Prelude on its own.
     ///
     /// # Errors
     ///
@@ -121,7 +132,11 @@ impl Scripts {
     ///
     /// # Errors
     ///
-    /// As [`Self::new`].
+    /// As [`Self::new`]. The Prelude is checked here, before any script
+    /// is seen, so with limits too small for it a script that brings a
+    /// file named like a prepared source is not refused for that name:
+    /// the limit error is given, where `check_prepared_script` gives
+    /// `InvalidSource` for the name first.
     ///
     /// # Examples
     ///
@@ -152,11 +167,12 @@ impl Scripts {
             Host::Declarations(declarations) => declarations,
             Host::Prepared(prepared) => prepared.declarations(),
         };
-        let (intrinsics, _) =
+        let (intrinsics, canonical, _) =
             Producer::prelude(declarations, None, declaration_limits, limits)?;
         Ok(Self {
             host,
             intrinsics,
+            canonical,
             shared: Rc::default(),
             declaration_limits,
             limits,
@@ -186,7 +202,10 @@ impl Scripts {
             }
         };
         let shared = files_text.is_empty().then(|| Rc::clone(&self.shared));
-        let owner = Producer::around(Rc::clone(&self.intrinsics));
+        let owner = Producer::around(
+            Rc::clone(&self.intrinsics),
+            self.canonical.clone(),
+        );
         super::Executable::script_sharing(
             &owner,
             shared,

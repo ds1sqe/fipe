@@ -122,7 +122,7 @@ fn limits_refuse_a_script_as_when_checked_alone() {
         ProducerLimits::default(),
     )
     .unwrap()
-    .1
+    .2
     .work;
     for work in [needed - 1, needed] {
         let limits = ProducerLimits {
@@ -173,7 +173,10 @@ fn kept_declarations_charge_a_script_what_checking_them_charged() {
 }
 
 #[test]
-fn many_scripts_check_the_prelude_once_and_the_host_declarations_once() {
+/// Counts `Producer::prelude` calls (the Prelude checked on its own) and
+/// the checks of host declarations by scripts (each covers the Prelude
+/// module again).
+fn many_scripts_make_one_prelude_check_and_one_host_declarations_check() {
     let (prelude, declarations) = counts();
     let shared = scripts(ProducerLimits::default());
     for source in ["1", "2", "use io\nio.read ()", "missing_name", "3 +", "4"] {
@@ -201,7 +204,7 @@ fn a_script_with_files_checks_its_declarations_with_them() {
 }
 
 #[test]
-fn separate_calls_check_the_prelude_and_declarations_each_time() {
+fn separate_calls_make_a_prelude_check_and_a_declarations_check_each_time() {
     let (prelude, declarations) = counts();
     for _ in 0..3 {
         alone(&("1", vec![]), ProducerLimits::default()).unwrap();
