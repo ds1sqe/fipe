@@ -2,11 +2,12 @@
 
 use super::machine::{
     begin_retained_call, prepare_root, queue_retained_data, root_application,
-    transfer_shapes, transfer_value_generations, PreparedProgram,
+    transfer_shapes, transfer_value_generations, PreparedProgram, ReadyProgram,
 };
 use super::{
     external::external_sites, proof::RetainedProof, Catalog, CheckedMachine,
-    Executable, Installed, RetainedEntry, RunError, RunMeter, Value,
+    Deferred, Executable, ExternalSite, Installed, RetainedEntry, RunError,
+    RunMeter, Value,
 };
 use crate::{
     admit::{AcquireError, InputDescriptor},
@@ -15,6 +16,18 @@ use crate::{
     vm::shape::InvocationShape,
 };
 use alloc::{rc::Rc, vec::Vec};
+
+/// What the gate proved for one entry, ready to be installed.
+pub(super) struct Entered {
+    ready: ReadyProgram,
+    facts: Rc<super::graph::EntryFacts>,
+    hosts: Vec<(usize, usize)>,
+    natives: Vec<usize>,
+    deferred: Vec<Deferred>,
+    external: Option<Vec<ExternalSite>>,
+    ordinary: bool,
+    coverage: Option<Rc<super::super::transfer::source::Coverage>>,
+}
 
 impl<'handler, H, R> CheckedMachine<'handler, H, R> {
     /// Authenticate source and index reuse before the original scratch join.
@@ -303,11 +316,27 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
         limits: super::RunLimits,
         external_run: bool,
     ) -> Result<(), RunError> {
+        let entered =
+            self.prove_entry(code, input.as_ref(), limits, external_run)?;
+        self.install_entry(entered, input, external_run);
+        Ok(())
+    }
+
+    /// The part of `enter` that proves: prepare the code, check the input
+    /// against its spot, collect the entry facts and prove the graph, up to
+    /// the last charge of the entry. Nothing of the Machine changes.
+    pub(super) fn prove_entry(
+        &self,
+        code: &Executable,
+        input: Option<&crate::value::Value>,
+        limits: super::RunLimits,
+        external_run: bool,
+    ) -> Result<Entered, RunError> {
         // C9: each execution-entry attempt pays a fresh, independent meter.
         let meter = Rc::new(RunMeter::new(limits));
         let prepared = self.prepare_code(code, &meter)?;
         let program = prepared.program();
-        let roots = match &input {
+        let roots = match input {
             Some(value) => {
                 super::machine::input_spot(program, &meter, |spot, tables| {
                     super::graph::InputRoots::collect(
@@ -333,7 +362,7 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
             &self.offers,
             &prepared,
             roots,
-            input.as_ref(),
+            input,
             Some(&facts),
             &meter,
         )?;
@@ -367,6 +396,36 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
             None
         };
         self.spent(&meter);
+        Ok(Entered {
+            ready,
+            facts,
+            hosts,
+            natives,
+            deferred,
+            external,
+            ordinary,
+            coverage,
+        })
+    }
+
+    /// The part of `enter` that installs what `prove_entry` proved and
+    /// begins the run (unless it is external).
+    pub(super) fn install_entry(
+        &mut self,
+        entered: Entered,
+        input: Option<crate::value::Value>,
+        external_run: bool,
+    ) {
+        let Entered {
+            ready,
+            facts,
+            hosts,
+            natives,
+            deferred,
+            external,
+            ordinary,
+            coverage,
+        } = entered;
         let (_program, bodies, code) = ready.install(&mut self.machine);
         self.machine.ordinary_resources = ordinary;
         let epoch = match &self.installed {
@@ -401,7 +460,6 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
                 input,
             );
         }
-        Ok(())
     }
 
     /// Begin a stepped run of `code` applied to host input that `read`

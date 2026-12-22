@@ -87,7 +87,7 @@ pub use prepared_programs::{begin_installed, run_installed};
 pub use prepared_programs::{
     begin_installed_with_input, begin_retained_call, input_spot,
     prepare_program, prepare_root, queue_retained_data, take_retained_data,
-    PreparedProgram,
+    PreparedProgram, ReadyProgram,
 };
 use references::GenerationReferences;
 pub use references::ReferenceOrigins;
