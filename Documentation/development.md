@@ -524,6 +524,32 @@ Native equivalence tests also run against LLVM with
 `FIPE_BACKEND=llvm cargo test -p fipe-codegen-x64-elf --test equivalence --locked --offline`.
 The editor packages document their own editor-dependent smoke checks.
 
+### Measure the hot path
+
+`scripts/measure.sh` builds in release, runs the ignored measuring tests
+and times the release tools, then prints one tab-separated table on
+standard output (progress and Cargo output go to standard error). Set the
+build variables of [Build rules](#build-rules) and a `TMPDIR` outside
+`/tmp`; the script writes only below the target directory and `TMPDIR`,
+needs no network, and takes some minutes. The figures are of one machine
+at one time: read them beside the `info` lines (commit, compiler, CPU,
+load before and after), compare only runs of one machine, and run the
+script twice before trusting a difference. A `measure` line is
+`row, samples, median, least, most, unit`, per operation. The measuring
+tests are `#[ignore]` and stop with an error in a debug build; each test
+file says, for each row, what the clock covers.
+
+| Rows | What they time |
+| --- | --- |
+| `prepare.*` | One script checked cold: guarded (`check_script`, on a new producer), over the prepared Standard library, unguarded (`check` and `compile` alone), and `prepare_bound` of a library. |
+| `warm.*` | The parts of a start from an in-memory store: key, decode of each entry, the checked host declarations, `Host::offers`, `CheckedMachine::new`, `begin` on a new machine, the run to its result. |
+| `gate.begin-again` | `begin` of the same executable on a machine that has run it. |
+| `call.*` | A retained function called with `run_root`; one host call inside a run with 10, 100 and 1,000 offers: time and the least work quota. |
+| `boot.*` | N prepared scripts loaded from the store: the whole and each. |
+| `session.*` | `CheckedSession::new` and the unguarded `Session::new`. |
+| `cli.*` | Wall time of one `fipe` process from the shell, start and exit included, ten runs: `run` cold, warm and with the cache off, `run` and `check` for each host profile, `--version`. |
+| `existing` | Output of the older ignored tests, kept as printed. |
+
 ## Worktrees with a warm cache
 
 The detached root worktree caches a build of the integration branch

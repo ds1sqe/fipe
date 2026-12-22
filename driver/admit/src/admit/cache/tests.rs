@@ -334,4 +334,5 @@ mod corruption;
 mod encoding;
 mod hits;
 mod keys;
+mod measure_warm;
 mod measurement;
