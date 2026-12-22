@@ -25,6 +25,15 @@ mod code;
 mod preparation;
 mod store;
 
+#[cfg(test)]
+extern crate std;
+#[cfg(test)]
+std::thread_local! {
+    /// How many times the Prelude was checked on this thread.
+    static PRELUDE_CHECKS: core::cell::Cell<usize> =
+        const { core::cell::Cell::new(0) };
+}
+
 struct Published {
     latest: Option<Rc<Catalog>>,
     next_revision: u64,
@@ -187,12 +196,27 @@ impl Producer {
     }
 
     /// As [`Self::new`], with the totals its own meter was charged.
-    fn charged(
+    pub(crate) fn charged(
         declarations: &crate::decl::Declarations,
         prepared: Option<&crate::library::Prepared>,
         declaration_limits: super::Limits,
         limits: super::ProducerLimits,
     ) -> Result<(Rc<Self>, super::Charges), super::PrepareError> {
+        Self::prelude(declarations, prepared, declaration_limits, limits)
+            .map(|(intrinsics, charges)| (Self::around(intrinsics), charges))
+    }
+
+    /// Check the host `declarations` for their limits and the Prelude.
+    /// The result is the same for every script of one host, so a caller
+    /// with many scripts makes it once and builds each producer with
+    /// [`Self::around`]. The totals are what the check charged its meter.
+    pub(crate) fn prelude(
+        declarations: &crate::decl::Declarations,
+        prepared: Option<&crate::library::Prepared>,
+        declaration_limits: super::Limits,
+        limits: super::ProducerLimits,
+    ) -> Result<(Rc<CheckedDeclarations>, super::Charges), super::PrepareError>
+    {
         let meter = Rc::new(RunMeter::new(limits));
         if let Some(prepared) = prepared {
             charge_prepared(prepared, &meter)?;
@@ -203,28 +227,35 @@ impl Producer {
             Rc::clone(&meter),
         )
         .map_err(|error| prepare_error(error, &meter))?;
-        let canonical = crate::decl::Declarations::new();
-        let intrinsics = crate::infer::declarations::check_context_bounded(
-            &canonical,
+        #[cfg(test)]
+        PRELUDE_CHECKS.with(|n| n.set(n.get() + 1));
+        crate::infer::declarations::check_context_bounded(
+            &crate::decl::Declarations::new(),
             SourceContext::raw(&[]),
             declaration_limits,
             Rc::clone(&meter),
         )
-        .map_err(|error| prepare_error(error, &meter))?;
-        let producer = Rc::new(Self {
+        .map(|intrinsics| (Rc::new(intrinsics), meter.charges()))
+        .map_err(|error| prepare_error(error, &meter))
+    }
+
+    /// A fresh producer with nothing published, over a Prelude checked by
+    /// [`Self::prelude`]. Each producer publishes its own catalogs, so
+    /// producers around one Prelude never make each other's code stale.
+    pub(crate) fn around(intrinsics: Rc<CheckedDeclarations>) -> Rc<Self> {
+        Rc::new(Self {
             published: RefCell::new(Published {
                 latest: None,
                 next_revision: 1,
                 next_generation: 1,
             }),
-            intrinsics: Rc::new(intrinsics),
-            canonical,
+            intrinsics,
+            canonical: crate::decl::Declarations::new(),
             remembered: RefCell::new(None),
             transfer_owner: RefCell::new(None),
             #[cfg(test)]
             reuse: core::cell::Cell::new(true),
-        });
-        Ok((producer, meter.charges()))
+        })
     }
 
     /// The checked declarations committed for these exact inputs, if any.
@@ -346,6 +377,10 @@ fn charge_prepared(
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "producer_shared_tests.rs"]
+mod shared_tests;
 
 #[cfg(test)]
 #[path = "producer_session_tests.rs"]
