@@ -3,8 +3,11 @@
 //! two scripts every row of a script uses.
 //!
 //! A row is one line, fields separated by a tab:
-//! `measure<TAB>name<TAB>samples<TAB>median<TAB>least<TAB>most<TAB>unit`.
-//! The three figures are per operation, in the unit named last.
+//! `measure<TAB>name<TAB>samples<TAB>median<TAB>least<TAB>most<TAB>unit<TAB>first`.
+//! The four figures are per operation, in the unit; `first` is the first
+//! timed sample, before sorting, so a cost of the first run is seen.
+//! Every timed loop makes one untimed pass first, so `first` is not the
+//! first run of the work in the process.
 
 use fipe_admit::admit::Store;
 use std::{
@@ -20,27 +23,29 @@ pub struct Script {
     pub files: Vec<(String, String)>,
 }
 
-/// The one-line script and the 3 KB script with one file module. The
-/// text of `short` is the same as in the cache tests of `fipe-admit`
-/// (`measure_warm.rs`); `big` is `Documentation/examples/03-types.fipe`
-/// importing `geometry`, the file `geometry.fipe`, in both.
+/// The two scripts of the in-process rows, the same in the cache tests of
+/// `fipe-admit` (`measure_warm.rs`). `short` is the text of
+/// `Documentation/examples/hello.fipe`, the script of the `cli.*/hello`
+/// rows. `types-module` is NOT the `03-types` of the `cli.*/03-types`
+/// rows: it is that text with one added line `use geometry` and the file
+/// module `geometry.fipe` beside it, so no row of it adds to a `cli` row.
 pub fn scripts() -> [Script; 2] {
     let examples = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../Documentation/examples");
     let text = |name: &str| fs::read_to_string(examples.join(name)).unwrap();
     // The import sits after the module documentation, which must come first.
-    let big =
+    let types_module =
         text("03-types.fipe").replacen("##\n\n", "##\n\nuse geometry\n\n", 1);
     [
         Script {
             label: "short",
-            text: "[1, 2, 3] | map (n => n * 2) | fold 0 (a b => a + b)".into(),
+            text: text("hello.fipe"),
             home: "root",
             files: vec![],
         },
         Script {
-            label: "big",
-            text: big,
+            label: "types-module",
+            text: types_module,
             home: "root",
             files: vec![("geometry".into(), text("geometry.fipe"))],
         },
@@ -67,22 +72,24 @@ pub fn timed<T>(work: impl FnOnce() -> T) -> f64 {
 }
 
 /// Print a row from `samples` given in microseconds (unit `us` or `ms`),
-/// or already in the unit when it is not a time.
-pub fn print(name: &str, unit: &str, mut samples: Vec<f64>) {
+/// or already in the unit when it is not a time, in the order taken.
+pub fn print(name: &str, unit: &str, samples: Vec<f64>) {
     let scale = if unit == "ms" { 1e-3 } else { 1.0 };
-    samples.sort_by(f64::total_cmp);
-    let at = |index: usize| samples[index] * scale;
+    let first = samples[0] * scale;
+    let mut sorted = samples;
+    sorted.sort_by(f64::total_cmp);
+    let at = |index: usize| sorted[index] * scale;
     println!(
-        "measure\t{name}\t{}\t{:.3}\t{:.3}\t{:.3}\t{unit}",
-        samples.len(),
-        at(samples.len() / 2),
+        "measure\t{name}\t{}\t{:.3}\t{:.3}\t{:.3}\t{unit}\t{first:.3}",
+        sorted.len(),
+        at(sorted.len() / 2),
         at(0),
-        at(samples.len() - 1),
+        at(sorted.len() - 1),
     );
 }
 
-/// `samples` samples of one run of `work` each, after `setup` made its
-/// input outside the clock.
+/// One untimed pass, then `samples` samples of one run of `work` each,
+/// after `setup` made its input outside the clock.
 pub fn row_with<S, T>(
     name: &str,
     unit: &str,
@@ -90,6 +97,7 @@ pub fn row_with<S, T>(
     mut setup: impl FnMut() -> S,
     mut work: impl FnMut(S) -> T,
 ) {
+    drop(work(setup()));
     let figures = (0..samples)
         .map(|_| {
             let input = setup();
@@ -99,13 +107,15 @@ pub fn row_with<S, T>(
     print(name, unit, figures);
 }
 
-/// `samples` samples, each the mean of `batch` runs of `work`.
+/// One untimed pass, then `samples` samples, each the mean of `batch`
+/// runs of `work`.
 pub fn row_batch<T>(
     name: &str,
     unit: &str,
     (samples, batch): (usize, usize),
     mut work: impl FnMut() -> T,
 ) {
+    black_box(work());
     let figures = (0..samples)
         .map(|_| {
             timed(|| {
@@ -113,6 +123,28 @@ pub fn row_batch<T>(
                     black_box(work());
                 }
             }) / f64::from(u32::try_from(batch).unwrap())
+        })
+        .collect();
+    print(name, unit, figures);
+}
+
+/// One untimed pass, then `samples` samples, each the mean of `batch`
+/// runs of `work`, for work too short for one clock reading. The inputs
+/// of a batch are made before its clock starts, and the results of a
+/// batch are dropped after it; the work of one run is inside.
+pub fn row_each<S, T>(
+    name: &str,
+    unit: &str,
+    (samples, batch): (usize, usize),
+    mut setup: impl FnMut() -> S,
+    mut work: impl FnMut(S) -> T,
+) {
+    drop(work(setup()));
+    let figures = (0..samples)
+        .map(|_| {
+            let inputs: Vec<S> = (0..batch).map(|_| setup()).collect();
+            timed(|| inputs.into_iter().map(&mut work).collect::<Vec<T>>())
+                / f64::from(u32::try_from(batch).unwrap())
         })
         .collect();
     print(name, unit, figures);

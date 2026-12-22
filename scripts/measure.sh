@@ -5,7 +5,7 @@
 #
 # Standard output is one table of tab-separated lines, nothing else:
 #   info     NAME  VALUE                      the machine, the commit, the load
-#   measure  ROW   SAMPLES MEDIAN LEAST MOST UNIT
+#   measure  ROW   SAMPLES MEDIAN LEAST MOST UNIT FIRST   (FIRST: first timed sample)
 #   existing TEST  LINE                       output of an older measuring test
 # Progress and the output of Cargo go to standard error.
 # Needs: TMPDIR (outside /tmp, and RAM-disk-free), and the build variables of
@@ -50,6 +50,7 @@ cargo_ci build --release --locked --offline -p fipe >&2
 inprocess -p fipe-admit --lib admit::cache::tests::measure_warm
 inprocess -p fipe-host-runner --test measure_start
 inprocess -p fipe-host-runner --test measure_call
+inprocess -p fipe-host-runner --test measure_fresh
 
 # Command line: wall time around one process of the release tool, from the
 # shell's own clock, with the process start and exit included. The cache
@@ -59,7 +60,8 @@ cli_row() { # name mode(cold|warm|off|none) command...
     local name=$1 mode=$2 cache=$work/cache-${1//\//-} start end samples=() i
     shift 2
     [[ $mode == off ]] && cache=
-    if [[ $mode == warm ]]; then FIPE_CACHE_DIR=$cache "$@" > /dev/null 2>&1 < /dev/null; fi
+    # One untimed run first for every row (it also fills the cache of `warm`).
+    FIPE_CACHE_DIR=$cache "$@" > /dev/null 2>&1 < /dev/null
     for ((i = 0; i < runs; i++)); do
         [[ $mode == cold ]] && rm -rf "$cache"
         start=${EPOCHREALTIME/./}
@@ -67,10 +69,11 @@ cli_row() { # name mode(cold|warm|off|none) command...
         end=${EPOCHREALTIME/./}
         samples+=($((end - start)))
     done
-    printf '%s\n' "${samples[@]}" | sort -n | awk -v name="$name" '
+    printf '%s\n' "${samples[@]}" | sort -n | awk -v name="$name" -v first="${samples[0]}" '
         { us[NR] = $1 }
-        END { printf "measure\t%s\t%d\t%.3f\t%.3f\t%.3f\tms\n",
-              name, NR, us[int(NR / 2) + 1] / 1000, us[1] / 1000, us[NR] / 1000 }' >> "$rows"
+        END { printf "measure\t%s\t%d\t%.3f\t%.3f\t%.3f\tms\t%.3f\n",
+              name, NR, us[int(NR / 2) + 1] / 1000, us[1] / 1000, us[NR] / 1000,
+              first / 1000 }' >> "$rows"
 }
 say "command line"
 cli_row cli.version none "$fipe" --version
@@ -103,16 +106,34 @@ older env-timings -p fipe-host-runner --test env_qualification timings
 older parity -p fipe-host-runner --test parity
 older codegen-speed -p fipe-codegen-x64-elf --test speed
 
-# Every row the plan names must be there.
-for need in prepare.guarded-cold prepare.guarded-prepared prepare.unguarded-check \
-    prepare.library-bound warm.key warm.decode-producer warm.decode-context \
-    warm.decode-script warm.checked-declarations warm.offers warm.machine-new \
-    warm.begin-fresh warm.run gate.begin-again call.root-identity \
-    call.root-onehost call.in-run/10 call.in-run/100 call.in-run/1000 \
-    call.work-quota/1000 boot.whole/1 boot.whole/10 boot.whole/100 \
-    session.checked-new session.unguarded-new cli.version cli.run-cold \
-    cli.run-warm cli.run-off cli.check cli.run/standard cli.run/none; do
-    grep -q "^measure"$'\t'"$need" "$rows" || { say "no row $need"; exit 1; }
+# Every row must be there: the script stops at the first one that is missing.
+required=()
+for label in short types-module; do
+    for row in warm.key warm.decode-producer warm.decode-context \
+        warm.decode-script warm.load-entries prepare.guarded-cold \
+        prepare.guarded-prepared prepare.unguarded-check \
+        prepare.unguarded-compile warm.hit-whole warm.begin-fresh warm.run \
+        gate.begin-again; do
+        required+=("$row/$label")
+    done
+done
+required+=(prepare.library-bound/{standard,none} warm.checked-declarations
+    warm.offers warm.machine-new session.{checked,unguarded}-new/{legacy,standard}
+    call.root-{identity,plus,onehost}
+    fresh.{host-declarations,cache-open,graph-read,script-from-disk}
+    fresh.{checked-declarations-disk,host-offers,machine-new,begin,run,total}
+    cli.version)
+for n in 1 10 100; do required+=(boot.whole/$n boot.per-script/$n); done
+for n in 10 100 1000; do
+    required+=(call.in-run/{first,middle,last}/$n call.work-quota/{first,middle,last}/$n
+        call.work-quota-nocall/$n gate.begin-offers/{nocall,first,last}/$n)
+done
+for program in hello 03-types; do
+    required+=(cli.run-{cold,warm,off}/legacy/$program cli.check/legacy/$program
+        cli.{run,check}/{standard,none}/$program)
+done
+for need in "${required[@]}"; do
+    grep -qF "measure"$'\t'"$need"$'\t' "$rows" || { say "no row $need"; exit 1; }
 done
 info load-after "$(load)"
 printf '%s\n' "${lines[@]}"

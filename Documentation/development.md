@@ -535,16 +535,30 @@ needs no network, and takes some minutes. The figures are of one machine
 at one time: read them beside the `info` lines (commit, compiler, CPU,
 load before and after), compare only runs of one machine, and run the
 script twice before trusting a difference. A `measure` line is
-`row, samples, median, least, most, unit`, per operation. The measuring
-tests are `#[ignore]` and stop with an error in a debug build; each test
-file says, for each row, what the clock covers.
+`row, samples, median, least, most, unit, first`, per operation, where
+`first` is the first timed sample (every loop makes one untimed pass
+before it). The script also runs the four older measuring tests and keeps
+their output as `existing` lines. The measuring tests are `#[ignore]` and
+stop with an error in a debug build; each test file says, for each row,
+what the clock covers.
+
+Which rows may be added together: only rows of one kind and one script.
+The in-process rows repeat their work in one process whose host
+declarations and heap are already built; the `fresh.*` rows take each step
+of `fipe run hello.fipe` once in a new process and add up to the command
+(see their test file); a `cli` row is a whole process. The script `short`
+is the text of `hello.fipe`, so `fresh.*` and `cli.*/hello` go together;
+`types-module` is `03-types.fipe` with one added `use geometry` line and a
+file module, not the `03-types` of the `cli.*/03-types` rows, so its rows
+are never summed with those.
 
 | Rows | What they time |
 | --- | --- |
 | `prepare.*` | One script checked cold: guarded (`check_script`, on a new producer), over the prepared Standard library, unguarded (`check` and `compile` alone), and `prepare_bound` of a library. |
-| `warm.*` | The parts of a start from an in-memory store: key, decode of each entry, the checked host declarations, `Host::offers`, `CheckedMachine::new`, `begin` on a new machine, the run to its result. |
+| `warm.*` | The parts of a start from an in-memory store, repeated in one process: key, decode of each entry, the checked host declarations, `Host::offers`, `CheckedMachine::new`, `begin` on a new machine, the run to its result. |
+| `fresh.*` | The steps of a warm `fipe run hello.fipe`, each once in a new process: first build of the host declarations, cache directory open, script file read, script and checked declarations read from the cache files, offers, machine, `begin`, run, and the total. |
 | `gate.begin-again` | `begin` of the same executable on a machine that has run it. |
-| `call.*` | A retained function called with `run_root`; one host call inside a run with 10, 100 and 1,000 offers: time and the least work quota. |
+| `call.*`, `gate.begin-offers` | A retained function called with `run_root`; one host call inside a run with 10, 100 and 1,000 offers, to the first, middle and last offer: time and the least work quota; `begin` on a new machine with that many offers. |
 | `boot.*` | N prepared scripts loaded from the store: the whole and each. |
 | `session.*` | `CheckedSession::new` and the unguarded `Session::new`. |
 | `cli.*` | Wall time of one `fipe` process from the shell, start and exit included, ten runs: `run` cold, warm and with the cache off, `run` and `check` for each host profile, `--version`. |

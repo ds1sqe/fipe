@@ -4,14 +4,17 @@
 //! Run by `scripts/measure.sh`, or by hand in release:
 //! `cargo test --release -p fipe-admit --lib -- --ignored --nocapture
 //! admit::cache::tests::measure_warm`. Each row is one line
-//! `measure<TAB>name<TAB>samples<TAB>median<TAB>least<TAB>most<TAB>unit`.
+//! `measure<TAB>name<TAB>samples<TAB>median<TAB>least<TAB>most<TAB>unit<TAB>first`
+//! (`first` is the first timed sample, before sorting; one untimed pass
+//! precedes every row).
 //!
 //! The declarations are the std host's legacy declarations (the files of
 //! `adaptor/host/host/decl` and the time texts), the ones `fipe run` uses
-//! by default. The two scripts are `short` (one line) and `big` (the text
-//! of `Documentation/examples/03-types.fipe`, 3 KB, with one file module,
-//! `Documentation/examples/geometry.fipe`); the same texts as in
-//! `runner/host/tests/measure_start.rs`.
+//! by default. The two scripts are `short` (the text of
+//! `Documentation/examples/hello.fipe`) and `types-module` (the text of
+//! `03-types.fipe`, 3 KB, with an added `use geometry` line and the file
+//! module `geometry.fipe`; not the `03-types` of the `cli` rows); the same
+//! texts as in `runner/host/tests/measure_start.rs`.
 //!
 //! Inside each timed region: only the named call. Outside: building the
 //! declarations, the cold check that fills the store, copying the
@@ -21,7 +24,6 @@ use super::*;
 use std::{format, fs, hint::black_box, path::Path, println, time::Instant};
 
 const SAMPLES: usize = 21;
-const SHORT: &str = "[1, 2, 3] | map (n => n * 2) | fold 0 (a b => a + b)";
 
 /// One timed call: microseconds from the start of `work` to its result;
 /// the result is dropped after the clock is read.
@@ -33,18 +35,21 @@ fn timed<T>(work: impl FnOnce() -> T) -> f64 {
     microseconds
 }
 
-/// Time `work` `SAMPLES` times and print the row.
+/// One untimed pass, then `work` `SAMPLES` times; print the row.
 fn row<T>(name: &str, unit: &str, work: impl Fn() -> T) {
-    let mut samples: Vec<f64> = (0..SAMPLES).map(|_| timed(&work)).collect();
+    black_box(work());
+    let samples: Vec<f64> = (0..SAMPLES).map(|_| timed(&work)).collect();
     let scale = if unit == "ms" { 1e-3 } else { 1.0 };
-    samples.sort_by(f64::total_cmp);
-    let at = |index: usize| samples[index] * scale;
+    let first = samples[0] * scale;
+    let mut sorted = samples;
+    sorted.sort_by(f64::total_cmp);
+    let at = |index: usize| sorted[index] * scale;
     println!(
-        "measure\t{name}\t{}\t{:.3}\t{:.3}\t{:.3}\t{unit}",
-        samples.len(),
-        at(samples.len() / 2),
+        "measure\t{name}\t{}\t{:.3}\t{:.3}\t{:.3}\t{unit}\t{first:.3}",
+        sorted.len(),
+        at(sorted.len() / 2),
         at(0),
-        at(samples.len() - 1),
+        at(sorted.len() - 1),
     );
 }
 
@@ -74,14 +79,14 @@ fn scripts() -> [(&'static str, Script); 2] {
         .join("../../Documentation/examples");
     let text = |name: &str| fs::read_to_string(examples.join(name)).unwrap();
     // The file module is named after the module documentation of the text.
-    let big =
+    let types_module =
         text("03-types.fipe").replacen("##\n\n", "##\n\nuse geometry\n\n", 1);
     [
-        ("short", (String::from(SHORT), "root", Vec::new())),
+        ("short", (text("hello.fipe"), "root", Vec::new())),
         (
-            "big",
+            "types-module",
             (
-                big,
+                types_module,
                 "root",
                 vec![(String::from("geometry"), text("geometry.fipe"))],
             ),

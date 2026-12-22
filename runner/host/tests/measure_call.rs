@@ -14,7 +14,7 @@
 //! call path, not of any host function.
 mod common;
 
-use common::measure::{print, release_only, row_batch};
+use common::measure::{print, release_only, row_batch, row_with};
 use fipe_admit::admit::{
     CheckedDeclarations, CheckedMachine, CheckedSession, Executable, HostCall,
     Limits, Offer, OfferLimits, Offers, ProducerLimits, RunBound, RunError,
@@ -208,64 +208,123 @@ fn least_work(offers: &Calls, executable: &Executable) -> u64 {
     low
 }
 
-/// Row 5: one host call inside a run, with N offers installed.
+/// The members a call is made to: the first, the middle and the last of
+/// the N offers. `Offers::offer` walks the rows from the start, so the
+/// first is its cheapest place and the last its dearest.
+const fn positions(count: usize) -> [(&'static str, usize); 3] {
+    [("first", 0), ("middle", count / 2), ("last", count - 1)]
+}
+
+/// The time of one call of member `member`: `((with1000 - with1) -
+/// (loop1000 - loop1)) / 999` over four scripts on new machines.
+fn in_run(
+    declarations: &Declarations,
+    offers: &Calls,
+    member: usize,
+) -> Vec<f64> {
+    let steps = 1000;
+    let call = format!("host.m{member} 1");
+    let scripts = [(&*call, steps), (&*call, 1), ("1", steps), ("1", 1)]
+        .map(|(body, times)| looped(declarations, body, times));
+    let run = |executable: &Executable| {
+        let mut machine = CheckedMachine::new(Rc::clone(offers), None);
+        let mut calls = 0;
+        let start = std::time::Instant::now();
+        let outcome = machine
+            .run(black_box(executable), RunLimits::default())
+            .unwrap();
+        black_box(answer(&mut machine, outcome, &mut calls));
+        start.elapsed().as_secs_f64() * 1e6
+    };
+    let sample = || {
+        let [with, with1, base, base1] = scripts.each_ref().map(run);
+        ((with - with1) - (base - base1))
+            / f64::from(u32::try_from(steps - 1).unwrap())
+    };
+    sample();
+    (0..11).map(|_| sample()).collect()
+}
+
+/// Row 5: one host call inside a run, with N offers installed, to the
+/// first, the middle and the last of them.
 ///
-/// - `call.in-run/N`: the time of one call. A sample runs four scripts on
-///   new machines: a fold of 1,000 steps whose step calls `host.m0`, the
-///   same fold of one step, and the two folds without the call. The
-///   figure is `((with1000 - with1) - (loop1000 - loop1)) / 999`:
-///   the gate, the join and the fold's own steps cancel, what is left
-///   is the call: the VM's stop, the lookup among the N offers,
-///   `dispatch`, the handler, `reply` and its checks. Inside each clock:
-///   `run` and the loop of `dispatch` and `reply` to the result.
-///   Outside: the checks of the scripts, the offers, the new machines.
-/// - `call.work-quota/N` and `call.work-quota-nocall/N`: the least
-///   `RunLimits::work` under which the script of one call, and the
-///   same script without the call, run to their result (every entry of
-///   a run has its own meter, so this is the largest entry, not a sum).
-///   The difference is what the call and its proof add.
+/// - `call.in-run/P/N`: the time of one call to the member at position
+///   P. A sample runs four scripts on new machines: a fold of 1,000 steps
+///   whose step calls the member, the same fold of one step, and the two
+///   folds without the call. The figure is `((with1000 - with1) -
+///   (loop1000 - loop1)) / 999`: the gate, the join and the fold's own
+///   steps cancel, what is left is the call: the VM's stop, the lookup
+///   of the offer, `dispatch`, the handler, `reply` and its checks.
+///   Inside each clock: `run` and the loop of `dispatch` and `reply` to
+///   the result. Outside: the checks of the scripts, the offers, the new
+///   machines. One sample is made first and dropped.
+/// - `call.work-quota/P/N` and `call.work-quota-nocall/N`: the least
+///   `RunLimits::work` under which the script of one call to the member
+///   at P, and the same script without the call, run to their result
+///   (every entry of a run has its own meter, so this is the largest
+///   entry, not a sum). The difference is what the call and its proof
+///   add.
 #[test]
 #[ignore = "release timings of a host call inside a run"]
 fn measure_host_call() {
     release_only();
     for count in [10, 100, 1000] {
         let (declarations, offers) = host(count);
-        let steps = 1000;
-        let scripts = [
-            ("host.m0 1", steps),
-            ("host.m0 1", 1),
-            ("1", steps),
-            ("1", 1),
-        ]
-        .map(|(body, times)| looped(&declarations, body, times));
-        let run = |executable: &Executable| {
-            let mut machine = CheckedMachine::new(Rc::clone(&offers), None);
-            let mut calls = 0;
-            let start = std::time::Instant::now();
-            let outcome = machine
-                .run(black_box(executable), RunLimits::default())
-                .unwrap();
-            black_box(answer(&mut machine, outcome, &mut calls));
-            start.elapsed().as_secs_f64() * 1e6
-        };
-        let figures = (0..11)
-            .map(|_| {
-                let [with, with1, base, base1] = scripts.each_ref().map(run);
-                ((with - with1) - (base - base1))
-                    / f64::from(u32::try_from(steps - 1).unwrap())
-            })
-            .collect();
-        print(&format!("call.in-run/{count}"), "us", figures);
-        let single = looped(&declarations, "host.m0 1", 1);
-        let none = looped(&declarations, "1", 1);
-        for (name, executable) in [
-            ("call.work-quota", &single),
-            ("call.work-quota-nocall", &none),
-        ] {
-            let work = f64::from(
-                u32::try_from(least_work(&offers, executable)).unwrap(),
+        for (position, member) in positions(count) {
+            let figures = in_run(&declarations, &offers, member);
+            print(&format!("call.in-run/{position}/{count}"), "us", figures);
+        }
+        for (position, member) in positions(count) {
+            let single = looped(&declarations, &format!("host.m{member} 1"), 1);
+            let work =
+                f64::from(u32::try_from(least_work(&offers, &single)).unwrap());
+            print(
+                &format!("call.work-quota/{position}/{count}"),
+                "work",
+                vec![work],
             );
-            print(&format!("{name}/{count}"), "work", vec![work]);
+        }
+        let none = looped(&declarations, "1", 1);
+        let work =
+            f64::from(u32::try_from(least_work(&offers, &none)).unwrap());
+        print(
+            &format!("call.work-quota-nocall/{count}"),
+            "work",
+            vec![work],
+        );
+    }
+}
+
+/// Row 5, the gate: `begin` on a new machine with N offers installed.
+///
+/// - `gate.begin-offers/nocall/N`: the script of one step without a host
+///   call; `gate.begin-offers/first/N` and `/last/N`: the same with one
+///   call to the first and to the last offer. Inside the clock: `begin`
+///   alone. Outside: the checks, the offers, the new machine, and the
+///   dropping of the machine. One run is made first and dropped.
+#[test]
+#[ignore = "release timings of the gate against the number of offers"]
+fn measure_gate_offers() {
+    release_only();
+    for count in [10, 100, 1000] {
+        let (declarations, offers) = host(count);
+        let last = format!("host.m{} 1", count - 1);
+        for (name, body) in
+            [("nocall", "1"), ("first", "host.m0 1"), ("last", &last)]
+        {
+            let executable = looped(&declarations, body, 1);
+            row_with(
+                &format!("gate.begin-offers/{name}/{count}"),
+                "ms",
+                21,
+                || CheckedMachine::new(Rc::clone(&offers), None),
+                |mut machine| {
+                    machine
+                        .begin(black_box(&executable), RunLimits::default())
+                        .unwrap();
+                    machine
+                },
+            );
         }
     }
 }

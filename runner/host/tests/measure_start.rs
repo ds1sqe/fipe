@@ -5,11 +5,13 @@
 //! Run by `scripts/measure.sh`, or by hand in release:
 //! `cargo test --release -p fipe-host-runner --test measure_start --
 //! --ignored --nocapture`. Each row is one line
-//! `measure<TAB>name<TAB>samples<TAB>median<TAB>least<TAB>most<TAB>unit`.
+//! `measure<TAB>name<TAB>samples<TAB>median<TAB>least<TAB>most<TAB>unit<TAB>first`
+//! (`first` is the first timed sample; see `common/measure.rs`).
 //! A debug build stops with an error message.
 //!
-//! The scripts are `short` (one line) and `big` (3 KB with one file
-//! module); see `common/measure.rs`. The host declarations are the std
+//! The scripts are `short` (the text of `hello.fipe`) and `types-module`
+//! (3 KB with one file module, not the `03-types` of the `cli` rows); see
+//! `common/measure.rs`. The host declarations are the std
 //! host's Legacy ones, which `fipe run` uses by default, unless a row
 //! says Standard. Every row says what its clock covers: the work named,
 //! and nothing made before it (inputs, clones, machines) or after it
@@ -20,7 +22,7 @@
 mod common;
 
 use common::measure::{
-    print, release_only, row_with, scripts, timed, Memory, Script,
+    print, release_only, row_each, row_with, scripts, timed, Memory, Script,
 };
 use fipe_admit::admit::{
     CheckedMachine, CheckedSession, Executable, Limits, Offers, ProducerLimits,
@@ -76,8 +78,10 @@ fn cold(
 ///
 /// - `prepare.guarded-cold`: `Executable::check_script` on a new
 ///   producer: the producer (prelude and host declarations checked), the
-///   check, the compile and the publish. Outside: the declarations
-///   (cloned beforehand), the file texts, the dropping of the result.
+///   check, the compile and the publish. Outside: the file texts
+///   (cloned beforehand) and the dropping of the result. The declarations
+///   are built once beforehand and passed by reference; any copy that
+///   `check_script` makes of them is inside the clock.
 /// - `prepare.guarded-prepared`: `Executable::check_prepared_script`
 ///   over the Standard library prepared beforehand, with the Standard
 ///   host declarations. The preparation of the library is outside.
@@ -168,13 +172,13 @@ fn measure_prepare() {
         ("none", SourceProfile::None),
     ] {
         drop(profile.declarations());
-        let figures = (0..SLOW)
-            .map(|_| {
-                thread::spawn(move || timed(|| profile.prepared()))
-                    .join()
-                    .unwrap()
-            })
-            .collect();
+        let on_new_thread = move || {
+            thread::spawn(move || timed(|| profile.prepared()))
+                .join()
+                .unwrap()
+        };
+        on_new_thread();
+        let figures = (0..SLOW).map(|_| on_new_thread()).collect();
         print(&format!("prepare.library-bound/{label}"), "ms", figures);
     }
 }
@@ -233,6 +237,8 @@ fn cached(
 ///
 /// - `warm.hit-whole`: `check_script_cached` on a hit: key, three
 ///   entries read and decoded, checked against the limits, the report.
+///   The clone of the file list and the assertion on the diagnostics, a
+///   few microseconds, are inside (so too in `boot.*`).
 ///   The sum of the parts, with `warm.key` and `warm.decode-*` of the
 ///   cache test, is below it by what the validation and the report take.
 /// - `warm.checked-declarations`: the host declarations from the store
@@ -240,8 +246,10 @@ fn cached(
 ///   decode. Same for both scripts.
 /// - `warm.offers`: `Host::offers` of the checked declarations: one
 ///   offer per member and the comparison of each with its member. The
-///   clone of the declarations is outside.
-/// - `warm.machine-new`: `CheckedMachine::new` over the offers.
+///   clone of the checked declarations is outside.
+/// - `warm.machine-new`: `CheckedMachine::new` over the offers; a sample
+///   is the mean of 1,000 (the inputs are made first, the machines dropped
+///   after the clock).
 /// - `warm.begin-fresh`: `begin` of the executable on a new machine:
 ///   the whole gate and the join of the program. The machine is made
 ///   outside the clock.
@@ -274,10 +282,10 @@ fn measure_warm_start() {
     );
     let offers: Rc<Offers<'static, Host, Reply>> =
         Rc::new(Host::offers(checked).unwrap());
-    row_with(
+    row_each(
         "warm.machine-new",
         "us",
-        SAMPLES,
+        (SAMPLES, 1000),
         || Rc::clone(&offers),
         |offers| CheckedMachine::new(offers, None),
     );
@@ -364,6 +372,10 @@ fn measure_boot() {
         drop(cached(&store, &declarations, script));
     }
     for count in [1, 10, 100] {
+        // One untimed pass of this loop first.
+        for script in &scripts[..count] {
+            drop(cached(&store, &declarations, script));
+        }
         let figures: Vec<f64> = (0..SLOW)
             .map(|_| {
                 timed(|| {
@@ -388,9 +400,11 @@ fn measure_boot() {
 /// - `session.checked-new`: `CheckedSession::new` over the declarations
 ///   of the profile: the producer, with the prelude and the declarations
 ///   checked.
-/// - `session.unguarded-new`: `Session::new` over the same declarations.
+/// - `session.unguarded-new`: `Session::new` over the same declarations;
+///   a sample is the mean of 1,000 (inputs made first, sessions dropped
+///   after the clock).
 ///
-/// Outside: the declarations (built once, cloned beforehand) and the
+/// Outside: the declarations (made by the setup of each run) and the
 /// dropping of the session.
 #[test]
 #[ignore = "release timings of the start of a session"]
@@ -415,10 +429,10 @@ fn measure_session() {
                 .unwrap()
             },
         );
-        row_with(
+        row_each(
             &format!("session.unguarded-new/{label}"),
             "us",
-            SAMPLES,
+            (SAMPLES, 1000),
             || profile.declarations(),
             Session::new,
         );
