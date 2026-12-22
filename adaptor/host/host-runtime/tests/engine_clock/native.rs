@@ -30,8 +30,7 @@ fn file_terminal_outcomes_never_count_as_published_reads() {
         ("cancel", Terminal::Cancelled),
         ("fault", Terminal::ClockFault(Error::Provider)),
     ] {
-        let dir = std::env::var_os("TMPDIR").expect("disk-backed TMPDIR");
-        let dir = std::path::PathBuf::from(dir)
+        let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
             .join(format!("clock-file-{tag}-{}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();
         let fifo = dir.join("fifo");
@@ -99,10 +98,8 @@ fn file_terminal_outcomes_never_count_as_published_reads() {
 
 #[test]
 fn scope_join_waits_for_file_debt_after_reset() {
-    let dir = std::path::PathBuf::from(
-        std::env::var_os("TMPDIR").expect("disk-backed TMPDIR"),
-    )
-    .join(format!("scope-file-debt-{}", std::process::id()));
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("scope-file-debt-{}", std::process::id()));
     std::fs::create_dir(&dir).unwrap();
     let fifo = dir.join("fifo");
     assert!(Command::new("mkfifo")
