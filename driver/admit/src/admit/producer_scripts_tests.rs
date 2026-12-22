@@ -54,13 +54,18 @@ fn shape(report: Result<CheckedReport, PrepareError>) -> String {
         |error| format!("{error:?}"),
         |report| {
             format!(
-                "{:?} {} {:?} {:?} {:?} {:?}",
+                "{:?} {} {:?} {:?} {:?} {:?} {:?}",
                 report.source(),
                 report.offset(),
                 report.warnings(),
                 report.diagnostics(),
                 report.entries(),
                 report.executable().map(Executable::preparation_charges),
+                report.executable().map(|code| (
+                    code.0.catalog.revision,
+                    &code.0.catalog.generations.spaces,
+                    &code.0.catalog.generations.rows,
+                )),
             )
         },
     )
@@ -110,36 +115,312 @@ fn every_script_gives_what_check_script_gives_in_any_order() {
     }
 }
 
-#[test]
-fn limits_refuse_a_script_as_when_checked_alone() {
-    let case = ("use io\nio.write 3", vec![]);
-    // The Prelude is the largest charge of a check; limits just under
-    // and at what it needs.
-    let needed = Producer::prelude(
+/// One input of the table: everything `check_script` takes.
+struct Case {
+    source: &'static str,
+    home: &'static str,
+    files: Vec<(String, String)>,
+    options: check::Options,
+    limits: ProducerLimits,
+    declaration_limits: Limits,
+}
+fn case(source: &'static str) -> Case {
+    Case {
+        source,
+        home: "main",
+        files: vec![],
+        options: check::Options::default(),
+        limits: ProducerLimits::default(),
+        declaration_limits: Limits::default(),
+    }
+}
+fn prepared_library() -> crate::library::Prepared {
+    use crate::library::{self, Source};
+    library::prepare_bound(
+        &[Source {
+            name: "lib",
+            text: "pub value = 7",
+            dependencies: &[],
+        }],
+        &["lib"],
         &host(),
-        None,
+        library::Limits {
+            modules: 1,
+            source_bytes: 100,
+        },
+        &[],
+    )
+    .unwrap()
+}
+/// Both entry points of one host: what `check_script` or
+/// `check_prepared_script` gives, and what a `Scripts` made for the case's
+/// limits gives for the same inputs.
+fn both_ways(prepared: Option<&crate::library::Prepared>, case: &Case) {
+    let given = || {
+        let files = case.files.clone();
+        match prepared {
+            None => Executable::check_script(
+                case.source,
+                case.home,
+                files,
+                &host(),
+                case.options,
+                case.declaration_limits,
+                case.limits,
+            ),
+            Some(prepared) => Executable::check_prepared_script(
+                case.source,
+                case.home,
+                files,
+                prepared,
+                case.options,
+                case.declaration_limits,
+                case.limits,
+            ),
+        }
+    };
+    let expected = shape(given());
+    let made = prepared.map_or_else(
+        || Scripts::new(host(), case.declaration_limits, case.limits),
+        |prepared| {
+            Scripts::with_prepared(
+                prepared.clone(),
+                case.declaration_limits,
+                case.limits,
+            )
+        },
+    );
+    let check = |scripts: &Scripts, source, files| {
+        shape(scripts.check(source, case.home, files, case.options))
+    };
+    let name = format!(
+        "{:?} {} prepared {}",
+        case.source,
+        case.home,
+        prepared.is_some()
+    );
+    let Ok(scripts) = made else {
+        // Refused for the Prelude: `check_script` is refused the same way.
+        assert_eq!(expected, format!("{:?}", made.err().unwrap()), "{name}");
+        return;
+    };
+    // A script with no files first, so the kept declarations are there
+    // for the second and third call.
+    let _ = check(&scripts, "1", vec![]);
+    for _ in 0..3 {
+        assert_eq!(
+            check(&scripts, case.source, case.files.clone()),
+            expected,
+            "{name}"
+        );
+    }
+}
+
+/// The cases that bring their own options, home, files or declaration limits.
+fn own_cases() -> Vec<Case> {
+    let script = SCRIPT;
+    vec![
+        case("1"),
+        case("use io\nio.write 3"),
+        case("missing_name"),
+        case("1 +"),
+        // A script that warns.
+        case("g = x (y = 0) => x\ng(1, 2)"),
+        // The options of the check.
+        Case {
+            options: check::Options {
+                strict: true,
+                ..check::Options::default()
+            },
+            ..case(
+                "f: Integer -> Integer -> Integer = (a, b) => a + b\n1 | f(2)",
+            )
+        },
+        Case {
+            options: check::Options {
+                compile_budget: 3,
+                ..check::Options::default()
+            },
+            ..case("[1, 2] | fold(0)(a b => a + b)")
+        },
+        Case {
+            options: check::Options {
+                compile_budget: 0,
+                ..check::Options::default()
+            },
+            ..case("Compile (1 + 2)")
+        },
+        Case {
+            options: check::Options {
+                strict: true,
+                ..check::Options::default()
+            },
+            ..case("x => x")
+        },
+        // A script that does not parse never reaches the host
+        // declarations, so only the value's own check of the Prelude
+        // can refuse it.
+        Case {
+            declaration_limits: Limits {
+                nodes: 1000,
+                ..Limits::default()
+            },
+            ..case("1 +")
+        },
+        // Another home, with a file beside it.
+        Case {
+            home: "base",
+            files: files("base.child", "pub value = 7"),
+            ..case("use self.child\nchild.value")
+        },
+        // An empty file, and a file the script does not use.
+        Case {
+            files: files("extra", ""),
+            ..case("1")
+        },
+        Case {
+            files: files("extra", "pub value = 7"),
+            ..case("use io\nio.read ()")
+        },
+        // Declaration limits other than the default.
+        Case {
+            declaration_limits: Limits {
+                modules: 0,
+                ..Limits::default()
+            },
+            ..case(script)
+        },
+        Case {
+            declaration_limits: Limits {
+                modules: 1,
+                ..Limits::default()
+            },
+            files: files("extra", "pub value = 7"),
+            ..case("use extra\nextra.value")
+        },
+        Case {
+            declaration_limits: Limits {
+                nodes: 1000,
+                ..Limits::default()
+            },
+            ..case(script)
+        },
+    ]
+}
+
+const SCRIPT: &str = "use io\nio.write 3";
+
+#[test]
+fn a_table_of_cases_gives_what_the_single_entry_points_give() {
+    let prepared = prepared_library();
+    let need = |prepared: Option<&crate::library::Prepared>| {
+        let declarations =
+            prepared.map_or_else(host, |p| p.declarations().clone());
+        Producer::prelude(
+            &declarations,
+            None,
+            Limits::default(),
+            ProducerLimits::default(),
+        )
+        .unwrap()
+        .2
+    };
+    let mut cases = own_cases();
+    let script = SCRIPT;
+    // Limits on the producer: each counter at what the Prelude needs, so
+    // the value is made. The script is then refused inside `check` for
+    // nodes, edges and members, and passes for work, of which the
+    // Prelude needs more than the script. Work and nodes one under the
+    // need refuse the value.
+    for needed in [need(None), need(Some(&prepared))] {
+        for limits in [
+            ProducerLimits {
+                nodes: needed.nodes,
+                ..Default::default()
+            },
+            ProducerLimits {
+                edges: needed.edges,
+                ..Default::default()
+            },
+            ProducerLimits {
+                members: needed.members,
+                ..Default::default()
+            },
+            ProducerLimits {
+                work: needed.work,
+                ..Default::default()
+            },
+            ProducerLimits {
+                work: needed.work - 1,
+                ..Default::default()
+            },
+            ProducerLimits {
+                nodes: needed.nodes - 1,
+                ..Default::default()
+            },
+        ] {
+            cases.push(Case {
+                limits,
+                ..case(script)
+            });
+        }
+    }
+    for case in &cases {
+        both_ways(None, case);
+        both_ways(Some(&prepared), case);
+    }
+    // A file with the name of a prepared source is refused by both.
+    let clash = Case {
+        files: files("lib", "pub value = 1"),
+        ..case("use lib\nlib.value")
+    };
+    both_ways(Some(&prepared), &clash);
+}
+
+/// Lowering a generic use charges nodes before the host declarations are
+/// asked for, so kept charges can fail to fit a meter for nodes. The
+/// script then checks the declarations itself and names that bound.
+#[test]
+fn kept_charges_that_do_not_fit_name_the_bound_of_a_single_check() {
+    let mut wide = host();
+    for module in 0..40 {
+        let text = ["f0", "f1", "f2", "f3"]
+            .map(|name| format!("pub {name}: Integer -> Integer\n"))
+            .concat();
+        wide.module(&format!("m{module}"), &text).unwrap();
+    }
+    let alone = |source, limits| {
+        Executable::check_script(
+            source,
+            "main",
+            vec![],
+            &wide,
+            check::Options::default(),
+            Limits::default(),
+            limits,
+        )
+    };
+    // What checking these declarations charges, as a value keeps it.
+    let measured = Scripts::new(
+        wide.clone(),
         Limits::default(),
         ProducerLimits::default(),
     )
-    .unwrap()
-    .2
-    .work;
-    for work in [needed - 1, needed] {
-        let limits = ProducerLimits {
-            work,
-            ..ProducerLimits::default()
-        };
-        let expected = shape(alone(&case, limits));
-        let shared = Scripts::new(host(), Limits::default(), limits);
-        for _ in 0..2 {
-            let given = shared.as_ref().map_or_else(
-                |error| format!("{error:?}"),
-                |shared| shape(through(shared, &case)),
-            );
-            assert_eq!(given, expected, "work limit {work}");
-        }
-        assert_eq!(shared.is_ok(), work == needed);
-    }
+    .unwrap();
+    through(&measured, &("1", vec![])).unwrap();
+    // Just enough nodes for that check: it passes and is kept, and any
+    // node charged before it leaves no room for the kept charges.
+    let limits = ProducerLimits {
+        nodes: measured.kept_charges().unwrap().nodes,
+        ..ProducerLimits::default()
+    };
+    let shared = Scripts::new(wide.clone(), Limits::default(), limits).unwrap();
+    let _ = through(&shared, &("1", vec![]));
+    assert!(shared.kept_charges().is_some(), "`1` leaves them kept");
+    let generic = "f = x => x\nf 1";
+    let expected = shape(alone(generic, limits));
+    assert_eq!(expected, "LimitExceeded { bound: Nodes }");
+    assert_eq!(shape(through(&shared, &(generic, vec![]))), expected);
 }
 
 #[test]

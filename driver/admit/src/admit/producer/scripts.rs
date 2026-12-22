@@ -107,6 +107,12 @@ pub struct Scripts {
 }
 
 impl Scripts {
+    /// What checking the kept host declarations charged.
+    #[cfg(test)]
+    pub(super) fn kept_charges(&self) -> Option<Charges> {
+        self.shared.0.get().map(|(_, charges)| *charges)
+    }
+
     /// Scripts over the host `declarations`, which are checked for their
     /// limits here, with the Prelude on its own.
     ///
