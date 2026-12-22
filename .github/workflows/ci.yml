@@ -15,7 +15,7 @@ jobs:
   checks:
     name: ${{ matrix.mode }} / ${{ matrix.runner }} / ${{ matrix.profile }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: ${{ matrix.mode == 'linux' && 60 || 30 }}
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
