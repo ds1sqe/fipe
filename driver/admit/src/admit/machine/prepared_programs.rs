@@ -27,6 +27,9 @@ pub struct PreparedProgram {
     prelude: Rc<crate::value::Prelude>,
     retained_catalog: Option<Rc<crate::admit::producer::Catalog>>,
     retained_modules: Option<alloc::vec::Vec<bool>>,
+    /// For a run to start: the modules whose init has not ended, by
+    /// namespace. The machine forgets their values as the run starts.
+    unfinished: alloc::vec::Vec<usize>,
 }
 #[expect(
     clippy::large_enum_variant,
@@ -108,6 +111,7 @@ impl SharedProgram {
                 prelude: Rc::clone(&self.prelude),
                 retained_catalog: None,
                 retained_modules: None,
+                unfinished: alloc::vec::Vec::new(),
             },
             natives: Rc::clone(&self.natives),
         }
@@ -119,6 +123,12 @@ impl PreparedProgram {
         code: &crate::admit::Executable,
     ) -> bool {
         Rc::ptr_eq(&self.code.0.owner, &code.0.owner)
+    }
+    /// This program, prepared to start a new run in `machine` and not to go
+    /// on with the one it holds.
+    pub(crate) fn starting(mut self, machine: &super::Machine) -> Self {
+        self.unfinished = machine.unfinished_modules();
+        self
     }
     pub(crate) const fn retained(&self) -> bool {
         self.retained_catalog.is_some()
@@ -352,6 +362,17 @@ impl PreparedProgram {
                 at: Locator::default(),
             });
         }
+        if !self.unfinished.is_empty() {
+            meter.work(
+                u64::try_from(self.unfinished.len())
+                    .map_err(|_| meter.refuse(RunBound::Work))?,
+            )?;
+            let tables = program.tables.borrow();
+            let of = tables.definitions.get(definition).ok_or_else(invalid)?;
+            if self.unfinished.contains(&of.namespace) {
+                return Ok(None);
+            }
+        }
         Ok(machine.globals.get(definition).and_then(Option::as_ref))
     }
     pub(crate) fn finish(
@@ -383,6 +404,7 @@ impl ReadyProgram {
             prelude,
             retained_catalog: _,
             retained_modules: _,
+            unfinished: _,
         } = self.prepared;
         debug_assert!(kept.is_none() && joined.fresh());
         let (program, _) = joined.install();
@@ -414,6 +436,7 @@ impl ReadyProgram {
             prelude,
             retained_catalog: _,
             retained_modules: _,
+            unfinished: _,
         } = self.prepared;
         let (program, fresh) = joined.install();
         machine.install_prepared(
@@ -510,6 +533,7 @@ pub fn prepare_program(
         prelude,
         retained_catalog: None,
         retained_modules: None,
+        unfinished: alloc::vec::Vec::new(),
     })
 }
 
@@ -648,6 +672,7 @@ pub fn prepare_root(
         prelude,
         retained_catalog: Some(Rc::clone(catalog)),
         retained_modules: Some(modules.to_vec()),
+        unfinished: alloc::vec::Vec::new(),
     })
 }
 

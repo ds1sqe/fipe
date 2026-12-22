@@ -344,3 +344,38 @@ fn a_written_row_of_a_packed_value_reaches_the_host() {
     }
     assert_eq!(fs::read_to_string(dir.join("out.txt")).unwrap(), "out");
 }
+
+/// A script reads values two helper files store, one of which reads the
+/// other's, in either order of `use`.
+#[test]
+fn values_other_modules_store_are_read_under_run_and_build() {
+    let dir = scratch("module-values");
+    fs::write(
+        dir.join("one.fipe"),
+        "use two\npub n: Integer = 3\npub a = two.b + 1\nplus = a b => a + b\npub k: Integer -> Integer = plus two.b\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("two.fipe"),
+        "k = 4\npub f: Integer -> Integer = x => x + k\npub b = len \"abc\"\npub xs: Vec<Integer> = [1, 2]\npub go: () -> Integer = () => xs | map (x => x + 1) | sum\npub s: Show = 4\n",
+    )
+    .unwrap();
+    let line = "(one.n + 1, two.f 3, one.a, one.k 1, two.xs | map (x => x + 1), two.xs | sum, len two.xs, two.go (), two.s.show)\n";
+    let expected = "(4, 7, 4, 4, [2, 3], 3, 2, 5, \"4\")\n";
+    for (script, uses) in [
+        ("first.fipe", "use one\nuse two\n"),
+        ("second.fipe", "use two\nuse one\n"),
+    ] {
+        fs::write(dir.join(script), format!("{uses}{line}")).unwrap();
+        for profile in ["legacy", "standard"] {
+            let more = ["--host-profile", profile];
+            let expected = (expected.into(), String::new(), 0);
+            let args = ["run", more[0], more[1], script];
+            let ran = shown(&fipe(&dir, &args, b""));
+            assert_eq!(ran, expected, "{script} under run {profile}");
+            let exe = built_with(&dir, script, &more);
+            let ran = shown(&run_exe(&dir, &exe, &[], b"", &[]));
+            assert_eq!(ran, expected, "{script} as an executable {profile}");
+        }
+    }
+}

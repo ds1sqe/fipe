@@ -223,36 +223,27 @@ impl<'a> SourceRun<'a, '_> {
                         break;
                     }
                 }
-                // Any value a data-only global holds is
-                // data-only: `Data`, and the read goes on
-                // to the slot as the call found it, which
-                // still must be set.
                 if !safe
-                    && !trace.data_global(
-                        program,
-                        index,
-                        &item.fields,
-                        meter,
+                    && !Self::read_past_other_code(
+                        trace,
+                        (item, index, goal),
+                        (program, meter),
+                        pending,
                     )?
                 {
                     results[goal].complete = false;
                     continue;
                 }
-                if !safe {
-                    SourceWork::emit(
-                        pending,
-                        ValueSource::Data,
-                        &[],
-                        goal,
-                        meter,
-                    )?;
-                }
-            } else if matches!(prior.terminator, Terminator::Test { .. }) {
-                if !trace.data_global(program, index, &item.fields, meter)? {
-                    results[goal].complete = false;
-                    continue;
-                }
-                SourceWork::emit(pending, ValueSource::Data, &[], goal, meter)?;
+            } else if matches!(prior.terminator, Terminator::Test { .. })
+                && !Self::read_past_other_code(
+                    trace,
+                    (item, index, goal),
+                    (program, meter),
+                    pending,
+                )?
+            {
+                results[goal].complete = false;
+                continue;
             }
             let default = if item.default.is_some()
                 && crate::admit::machine::reads_global(
@@ -283,6 +274,23 @@ impl<'a> SourceRun<'a, '_> {
             results[goal].complete = false;
         }
         Ok(())
+    }
+
+    /// Whether a read after a call or a test goes on to the slot as it was
+    /// before, which still must be set. What that code may store in a
+    /// data-only global is data-only: `Data`. Any other global must be one
+    /// that only the init of a module stores.
+    fn read_past_other_code(
+        trace: &super::Trace<'a>,
+        (item, index, goal): (&OperandUse, usize, usize),
+        (program, meter): (&'a crate::mir::Program, &Rc<super::RunMeter>),
+        pending: &mut Vec<SourceWork<'a>>,
+    ) -> Result<bool, RunError> {
+        if trace.data_global(program, index, &item.fields, meter)? {
+            SourceWork::emit(pending, ValueSource::Data, &[], goal, meter)?;
+            return Ok(true);
+        }
+        Ok(super::Trace::module_init(program, index, meter)?.is_some())
     }
 
     fn read_entry_global(
@@ -355,7 +363,12 @@ impl<'a> SourceRun<'a, '_> {
         } else if let Some((main, stores)) =
             trace.stored_by_main(program, index, meter)?
         {
-            self.read_global_main_stores(item, index, goal, (main, stores))?;
+            self.note_main_read(item, index)?;
+            self.read_global_stores(item, goal, (main, stores))?;
+        } else if let Some(stores) =
+            trace.stored_by_module(program, index, meter)?
+        {
+            self.read_global_stores(item, goal, stores)?;
         } else {
             self.results[goal].complete = false;
         }
@@ -419,12 +432,10 @@ impl<'a> SourceRun<'a, '_> {
         Ok(())
     }
 
-    fn read_global_main_stores(
+    fn note_main_read(
         &mut self,
         item: &OperandUse,
         index: usize,
-        goal: usize,
-        (main, stores): super::super::globals::MainStores,
     ) -> Result<(), RunError> {
         let trace = &mut *self.trace;
         let program = self.program;
@@ -446,10 +457,20 @@ impl<'a> SourceRun<'a, '_> {
                 trace.stored_reads.push(item.context);
             }
         }
+        Ok(())
+    }
+
+    fn read_global_stores(
+        &mut self,
+        item: &OperandUse,
+        goal: usize,
+        (entry, stores): super::super::globals::MainStores,
+    ) -> Result<(), RunError> {
+        let meter = self.meter;
         for (block, statement, value) in stores {
             SourceWork::read(
                 &mut self.pending,
-                main,
+                entry,
                 (block, statement),
                 value,
                 Demand {

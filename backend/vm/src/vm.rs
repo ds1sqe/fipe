@@ -233,6 +233,43 @@ impl Machine {
             crate::value::resource::Values::drain(value);
         }
     }
+    /// The namespaces of the modules whose init has not ended. The next run
+    /// starts these inits again.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn unfinished_modules(&self) -> Vec<usize> {
+        let Some(program) = &self.program else {
+            return Vec::new();
+        };
+        let tables = program.tables.borrow();
+        let modules = tables.modules.iter().zip(&self.initialized);
+        modules
+            .filter(|(_, ended)| !**ended)
+            .map(|(module, _)| module.namespace)
+            .collect()
+    }
+
+    /// Forget the values that inits which did not end have stored, so that
+    /// no read of the run to come sees a value of an earlier attempt. Until
+    /// that run the values stay, for a debugger to show at a Fault.
+    fn forget_unfinished(&mut self) {
+        let unfinished = self.unfinished_modules();
+        if unfinished.is_empty() {
+            return;
+        }
+        let program = self.joined();
+        let tables = program.tables.borrow();
+        for (slot, definition) in
+            self.globals.iter_mut().zip(&tables.definitions)
+        {
+            if slot.is_some() && unfinished.contains(&definition.namespace) {
+                slot.take()
+                    .into_iter()
+                    .for_each(crate::value::resource::Values::drain);
+            }
+        }
+    }
+
     fn store_global(&mut self, definition: usize, value: Value) {
         if let Some(old) = self.globals[definition].take() {
             crate::value::resource::Values::drain(old);
@@ -482,6 +519,7 @@ impl Machine {
         let program = self.joined();
         prepare(self, &program, &mapping)?;
         self.prepare(&program);
+        self.forget_unfinished();
         self.reset_run();
         Ok(program)
     }

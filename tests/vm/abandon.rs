@@ -224,3 +224,30 @@ fn withdrawal_after_abandoned_module_init_keeps_prior_initialization() {
     let third = program(&checked(&mut session, "use prior\nprior.value"));
     assert_eq!(machine.run(&third), Outcome::Done(Ok(Value::Int(10))));
 }
+
+/// Another run in place of one that waits in the init of a module: what that
+/// init stored goes, also when the other program does not hold the module.
+#[test]
+fn a_run_begun_in_place_of_an_init_forgets_what_it_stored() {
+    for again in [true, false] {
+        let mut session = Session::new(host::declarations());
+        let first = program(&checked(&mut session, "1"));
+        let Outcome::Request(Request::File { .. }) = session.line("use one\n2")
+        else {
+            panic!("a file is asked for")
+        };
+        let text = "pub a = 1 + 1\npub b = cli.port";
+        let Outcome::Done(report) =
+            session.reply(Reply::File(Some(text.into())))
+        else {
+            panic!("one file is asked for")
+        };
+        let second = program(&report);
+        let mut machine = Machine::new(None);
+        assert!(matches!(machine.run(&first), Outcome::Done(Ok(_))));
+        assert!(matches!(machine.run(&second), Outcome::Request(_)));
+        assert_eq!(machine.globals().count(), 1);
+        machine.begin(if again { &second } else { &first });
+        assert_eq!(machine.globals().count(), 0, "{again}");
+    }
+}

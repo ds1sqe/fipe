@@ -42,7 +42,8 @@ impl super::Machine {
     /// the program and caches, disable ordinary resources, install shapes and
     /// clear the meter. Then grow the globals and initialization flags to the
     /// tables, rebuild the natives if their dispatch count differs from the
-    /// tables', and reset the run to init zero.
+    /// tables', forget what inits that did not end stored, and reset the run
+    /// to init zero.
     #[doc(hidden)]
     pub fn install_prepared(
         &mut self,
@@ -65,6 +66,7 @@ impl super::Machine {
         self.admission_shapes = shapes;
         self.admission_meter = None;
         self.prepare(program);
+        self.forget_unfinished();
         self.reset_run();
     }
 

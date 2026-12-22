@@ -448,8 +448,9 @@ pub fn merge_with_map(
     (fresh, mapping)
 }
 
-/// Forget the definitions and tests from `definitions` and `tests` on:
-/// a withdrawn line's, whose indices the next line may take again.
+/// Forget the definitions and tests from `definitions` and `tests` on, and
+/// the inits of modules that are gone: a withdrawn line's, whose indices the
+/// next line may take again.
 pub(super) fn forget(program: &mut Program, definitions: usize, tests: usize) {
     // Session rollback truncates rows before Machine::withdraw. Retained
     // callable bodies can still perform new bound reads of the live prefix.
@@ -484,6 +485,9 @@ pub(super) fn forget(program: &mut Program, definitions: usize, tests: usize) {
     if let Some(contracts) = program.host_contracts.take() {
         program.host_contracts = Some(contracts.retain_rows(&tables));
     }
+    program
+        .inits
+        .retain(|&(module, _)| tables.modules.get(module).is_some());
     drop(tables);
     program.definitions.truncate(definitions);
     program.globals.truncate(definitions);

@@ -196,11 +196,11 @@ run it:
 - a read through a switch on a native's result that is not data-only (see
   below), and the elements of such a result, such as
   `fs | enumerate | map ((i, f) => f 1)` over callables;
-- a read of a global callable after a call the graph cannot prove leaves the
-  global unchanged, such as a `map` or a `sort --by` over written-row keys
-  initializing another global of the same line. A complete native with no
-  callback or member use preserves globals; its argument initializers and
-  the selected guards are still traced;
+- a read of a global callable that a line stores, not a module, after a call
+  the graph cannot prove leaves the global unchanged, such as a `map` or a
+  `sort --by` over written-row keys initializing another global of the same
+  line. A complete native with no callback or member use preserves globals;
+  its argument initializers and the selected guards are still traced;
 - a read, not data-only, of a global this run's main stores, by code that
   may run before main returns: code main, a module init or a callable root
   can reach, such as a function main itself calls that returns a stored
@@ -338,6 +338,35 @@ data-only read is not: it holds no code whenever it runs, and a global
 without an initializer body runs none when read. So after `k = 6`, a
 function main calls may return `k`.
 
+A global of another module, such as `helper.n`, is stored by the init of that
+module and by nothing else. A read of it in a run that starts this init takes
+the init's stores as its sources, so `helper.n + 1`, `helper.xs | map f` and a
+call of a function that `helper` stored are followed, and the Host members
+such a function calls must be offered. A call or a test before the read does
+not change the value. When the init ended with an earlier run, the read sees
+the value in the slot.
+
+No such read is refused for coming too early. A row or a function of the
+module may run before the line that stores the value; the read then ends the
+run with the fault "`x` has no value". The trace has named every member the
+run can call before and after it.
+
+This needs a slot to be empty until the init of this run stores it. An init that
+did not end (a fault, `abandon`, or another run begun in its place) runs again
+with the next run, so as a run starts the machine forgets the values of every
+module whose init has not ended. Until then they can still be inspected. The
+proof of a new run comes before that and leaves these values out of account.
+Such an init may have stored a function or a packed value from a Host reply.
+The Host may give another one this time, so the next run is refused as
+`Incomplete` before the start if it needs that value to follow a call.
+
+A function of another module that main lists, returns or passes on, such as
+`helper.k` as the last line, may be called later. It is followed in full, also
+when nothing in this run calls it: the members it calls must be offered, and
+its code counts against the `RunLimits`, as in one file. What counts is the
+code of all these functions together, long or short: with the default limits
+it may hold some 70 to 90 lines like `[1, 2] | map f | filter g | sum`.
+
 An `Admit`, the step that binds one argument to a callee and runs that
 spot's input guards, needs every source of its callee. The callee may be
 the result of a call whose own calls are traced later, as in `f = mk 2`
@@ -390,6 +419,8 @@ Sources: [`CheckedMachine::enter`](../driver/admit/src/admit/runtime.rs),
 [`row_calls`](../driver/admit/src/admit/machine/row_reach.rs),
 [`Trace::stored_by_main`](../driver/admit/src/admit/graph.rs),
 [`Trace::early_stored_read`](../driver/admit/src/admit/graph.rs),
+[`Trace::stored_by_module`](../driver/admit/src/admit/graph/globals.rs),
+[`Machine::forget_unfinished`](../backend/vm/src/vm.rs),
 [`Trace::settle_admit`](../driver/admit/src/admit/graph.rs),
 [`native_members`](../driver/admit/src/admit/machine/native_members.rs),
 [`statement_code`](../driver/admit/src/admit/machine/native_members.rs),

@@ -40,41 +40,52 @@ impl Trace<'_> {
             }
         }
         let Some(main) = main else {
-            return self.stored_by_initializer(program, definition, meter);
+            return Ok(None);
         };
         self.stores_in_entry(program, main, definition, meter)
     }
 
-    fn stored_by_initializer(
+    /// The run context of the module init that stores global `definition`,
+    /// and its stores there, as [`Self::stored_by_main`] gives main's, when
+    /// that init runs in this run. The slot is empty until then, as the
+    /// machine forgets what an init that did not end stored, and a read of
+    /// an empty slot ends the run.
+    pub(super) fn stored_by_module(
         &self,
         program: &crate::mir::Program,
         definition: usize,
         meter: &RunMeter,
     ) -> Result<Option<MainStores>, RunError> {
-        if !self
-            .prepared
-            .is_some_and(machine::PreparedProgram::retained)
-        {
+        let Some(init) = Self::module_init(program, definition, meter)? else {
             return Ok(None);
-        }
+        };
         for (index, context) in self.contexts.iter().enumerate() {
             meter.work(1)?;
-            if context.entered_by != Some(EnteredBy::Run)
-                || context.origin.is_some()
-                || !context.arguments.is_empty()
-            {
-                continue;
+            if context.body == init {
+                return self.stores_in_entry(program, index, definition, meter);
             }
-            meter.work(
-                u64::try_from(program.inits.len())
-                    .map_err(|_| meter.refuse(RunBound::Work))?,
-            )?;
-            if program.inits.iter().any(|(_, body)| *body == context.body) {
-                if let Some(stores) =
-                    self.stores_in_entry(program, index, definition, meter)?
-                {
-                    return Ok(Some(stores));
-                }
+        }
+        Ok(None)
+    }
+
+    /// The init body of the module that holds global `definition`, if a
+    /// module does. No other code stores such a global.
+    pub(super) fn module_init(
+        program: &crate::mir::Program,
+        definition: usize,
+        meter: &RunMeter,
+    ) -> Result<Option<usize>, RunError> {
+        let tables = program.tables.borrow();
+        let holder = tables
+            .definitions
+            .get(definition)
+            .ok_or_else(invalid)?
+            .namespace;
+        for &(module, init) in &program.inits {
+            meter.work(1)?;
+            let module = tables.modules.get(module).ok_or_else(invalid)?;
+            if module.namespace == holder {
+                return Ok(Some(init));
             }
         }
         Ok(None)
@@ -189,18 +200,6 @@ impl Trace<'_> {
             meter.work(1)?;
             if !retained_roots {
                 continue;
-            }
-            if self
-                .prepared
-                .is_some_and(machine::PreparedProgram::retained)
-            {
-                meter.work(
-                    u64::try_from(self.applied.len())
-                        .map_err(|_| meter.refuse(RunBound::Work))?,
-                )?;
-                if self.applied.contains(&root) {
-                    continue;
-                }
             }
             early[root] = true;
         }

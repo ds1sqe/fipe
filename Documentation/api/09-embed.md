@@ -461,9 +461,11 @@ environment, pending reply and stepping stops without calling the Host. First
 invalidate the driver's pending-call association. On `true`, the driver can revoke
 that run's newly created resources, then pair `Session::withdraw(accepted)` with
 `Machine::withdraw(&withdrawn)` before accepting a replacement line. Earlier
-committed globals and module initialization remain. Abandonment alone does not
-roll back partial bindings, output, writes, explicit closes or any other effect;
-line values and charges remain available for inspection, not as a resource ledger.
+committed globals and module initialization remain. The init of a module that
+did not end runs again with the next run, which first forgets the values it
+stored. Abandonment alone does not roll back partial bindings, output, writes,
+explicit closes or any other effect; line values and charges remain available
+for inspection, not as a resource ledger.
 
 `false` changes nothing. If a stepped terminal is still pending, drain its
 remaining stops to `Stop::Done` and handle the actual success/Fault;
