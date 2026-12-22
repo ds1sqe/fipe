@@ -460,18 +460,19 @@ Admitted::start(&self, fuel: Option<u64>, RunLimits) -> Result<CheckedMachine<'p
 `admit` refuses with the error `begin` gives on a new machine with the same
 offers, and its proof is the one `begin` makes: a run with no input, also for a
 program whose last line takes an input. `start` makes a new machine with those
-offers and the run begun, so the proof holds by construction and nothing needs to
-be refused: the machines of one value share no globals, module initializers,
-owed calls or faults. A start pays a fresh meter for what it does, which is a
-check that the producer has published and withdrawn nothing since the admission;
-if it has, `start` refuses with `StaleContext`. A script's own producer
-publishes once; the check concerns session lines. `begin` of the same code still
-selects the newest catalog.
+offers and the run begun, so the proof holds by construction and no check of the
+machine or its offers is needed: the machines of one value share no globals,
+module initializers, owed calls or faults. A start pays a fresh meter for what it
+does, which is a check that the producer has published and withdrawn nothing
+since the admission; `start` refuses with `StaleContext` if it has, and with
+`LimitExceeded` if the limits are too small for the check. A script's own
+producer publishes once; the check for a newer source concerns session lines.
+`begin` of the same code still selects the newest catalog.
 
 A run with an input is proved each time, by `begin_with_input` on a machine from
 `CheckedMachine::new`: the value is part of what the trace reads, since it enters
-a callback over the items of a sequence only for the items that exist. The empty
-input that `input_gate` proves before a reader runs is an early refusal only.
+a callback over the items of a sequence only for the items that exist. The pure gate
+of [delayed input](#delayed-input) is an early refusal only.
 
 The tables of the program are shared and writable. A native engine that writes
 them through `external_program` after `admit` makes a change the proof does not

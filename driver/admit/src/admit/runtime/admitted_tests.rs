@@ -424,3 +424,35 @@ fn globals_of_a_machine_that_ended_do_not_reach_the_next() {
     assert_eq!(drive_checked(&mut second, &mut next).0, Ok(Value::Int(2)));
     assert_eq!(next.reads, 1, "the initializer ran again");
 }
+
+#[test]
+fn a_start_installs_the_natives_and_facts_that_begin_installs() {
+    let mut source = session(ALL);
+    let code = checked(&mut source, "use io\n[1, 2] | map (x => x + 1) | sum");
+    let offers = offers(ALL, &[], None);
+    let admitted = code.admit(&offers, limits()).unwrap();
+    let installed = |machine: Owner| {
+        let installed = machine.installed.as_ref().unwrap();
+        (installed.natives.clone(), installed.facts.is_some())
+    };
+    let theirs = installed(begun(&offers, &code).unwrap());
+    let mine = installed(admitted.start(None, limits()).unwrap());
+    assert!(!theirs.0.is_empty(), "the program calls natives");
+    assert_eq!(mine, theirs);
+}
+
+#[test]
+fn a_start_refuses_limits_too_small_for_the_start() {
+    let mut source = session(ALL);
+    let code = checked(&mut source, "use io\n1 + 2");
+    let offers = offers(ALL, &[], None);
+    let admitted = code.admit(&offers, limits()).unwrap();
+    let none = RunLimits {
+        work: 0,
+        ..limits()
+    };
+    assert!(matches!(
+        admitted.start(None, none),
+        Err(RunError::LimitExceeded { .. })
+    ));
+}

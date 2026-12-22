@@ -64,7 +64,7 @@ use alloc::rc::Rc;
 pub struct Admitted<'handler, H, R> {
     offers: Rc<Offers<'handler, H, R>>,
     /// The proof of a run that takes no input.
-    plain: SharedEntry,
+    no_input: SharedEntry,
 }
 
 impl Executable {
@@ -91,10 +91,10 @@ impl Executable {
         limits: RunLimits,
     ) -> Result<Admitted<'handler, H, R>, RunError> {
         let machine = CheckedMachine::new(Rc::clone(offers), None);
-        let plain = machine.prove_entry(self, None, limits, false)?.shared();
+        let no_input = machine.prove_entry(self, None, limits, false)?.shared();
         Ok(Admitted {
             offers: Rc::clone(offers),
-            plain,
+            no_input,
         })
     }
 }
@@ -108,7 +108,8 @@ impl<'handler, H, R> Admitted<'handler, H, R> {
     ///
     /// # Errors
     /// `StaleContext` when the producer published or withdrew a source
-    /// since the admission; `MissingProducer` when it holds none.
+    /// since the admission; `MissingProducer` when it holds none;
+    /// `LimitExceeded` when `limits` are too small for the start.
     pub fn start(
         &self,
         fuel: Option<u64>,
@@ -116,7 +117,7 @@ impl<'handler, H, R> Admitted<'handler, H, R> {
     ) -> Result<CheckedMachine<'handler, H, R>, RunError> {
         let meter = self.current(limits)?;
         let mut machine = CheckedMachine::new(Rc::clone(&self.offers), fuel);
-        machine.install_entry(self.plain.entered(), None, false);
+        machine.install_entry(self.no_input.entered(), None, false);
         machine.spent(&meter);
         Ok(machine)
     }
@@ -126,14 +127,14 @@ impl<'handler, H, R> Admitted<'handler, H, R> {
     fn current(&self, limits: RunLimits) -> Result<Rc<RunMeter>, RunError> {
         let meter = Rc::new(RunMeter::new(limits));
         let latest = self
-            .plain
+            .no_input
             .program()
             .code()
             .0
             .owner
             .latest(&meter)?
             .ok_or(RunError::MissingProducer)?;
-        if !Rc::ptr_eq(&latest, &self.plain.program().code().0.catalog) {
+        if !Rc::ptr_eq(&latest, &self.no_input.program().code().0.catalog) {
             return Err(RunError::StaleContext {
                 at: Locator::default(),
             });
