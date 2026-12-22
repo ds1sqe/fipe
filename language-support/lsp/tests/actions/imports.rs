@@ -22,6 +22,24 @@ fn file(folder: &Path, name: &str, text: &str) -> PathBuf {
     path
 }
 
+/// Writes a file whose name is the given bytes. A file system that refuses
+/// names that are not UTF-8 (APFS) gives `None`, after saying so.
+#[cfg(unix)]
+fn file_named_by_bytes(dir: &Path, name: &[u8], text: &str) -> Option<PathBuf> {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+
+    fs::create_dir_all(dir).unwrap();
+    let path = dir.join(OsStr::from_bytes(name));
+    let Err(refused) = fs::write(&path, text) else {
+        return Some(path);
+    };
+    // An ordinary name must still work, or the error is not about the name.
+    fs::write(dir.join("ordinary.fipe"), text).unwrap();
+    fs::remove_file(dir.join("ordinary.fipe")).unwrap();
+    eprintln!("skipped: the file system refuses {name:?}: {refused}");
+    None
+}
+
 fn changes(replies: &[Value], id: u64) -> &Value {
     let response = message(replies, id);
     assert!(response.get("error").is_none(), "{response}");
@@ -227,15 +245,17 @@ fn only_script_roots_contribute_other_edits_or_conflicts() {
 #[cfg(unix)]
 #[test]
 fn a_path_needing_an_edit_must_have_its_own_file_uri() {
-    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
-
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("path-bytes");
     let lib = uri(&file(&dir, "lib.fipe", "pub total = 4\npub other = 9\n"));
     let entry = uri(&file(&dir, "entry.fipe", "use lib.total\ntotal\n"));
-    let name = b"letter \xc3\xa9\\\t\n\xff.fipe";
-    let path = dir.join(OsStr::from_bytes(name));
+    let Some(path) = file_named_by_bytes(
+        &dir,
+        b"letter \xc3\xa9\\\t\n\xff.fipe",
+        "use lib.total\nscore = 7\ntotal\n",
+    ) else {
+        return;
+    };
     let peer = uri(&file(&dir, "letter é\\\t\n�.fipe", "unrelated = 4\n"));
-    fs::write(&path, "use lib.total\nscore = 7\ntotal\n").unwrap();
     let replies = exchange(&[
         open(&lib, "pub total = 4\npub other = 9\n"),
         open(&entry, "use lib.total\ntotal\n"),
@@ -729,11 +749,12 @@ fn a_public_import_can_export_the_module_for_both_clients() {
 #[cfg(unix)]
 #[test]
 fn only_the_role_needing_an_edit_requires_a_file_address() {
-    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("import-address");
     let lib = uri(&file(&dir, "lib.fipe", LIGHT));
-    let peer = dir.join(OsStr::from_bytes(b"client-\xff.fipe"));
-    fs::write(&peer, "use lib.Light\np = Light\n4\n").unwrap();
+    let text = "use lib.Light\np = Light\n4\n";
+    if file_named_by_bytes(&dir, b"client-\xff.fipe", text).is_none() {
+        return;
+    }
     file(&dir, "client-�.fipe", "unrelated = 4\n");
     let replies = exchange(&[
         open(&lib, LIGHT),
