@@ -35,18 +35,31 @@ pub struct PreparedProgram {
 enum PreparedJoin {
     Compiled(super::merge::Prepared),
     Retained(Rc<crate::mir::Program>),
+    Shared(SharedJoin),
+}
+/// The joined program an admitted value hands to each machine it starts.
+struct SharedJoin(Option<Rc<crate::mir::Program>>);
+impl Drop for SharedJoin {
+    fn drop(&mut self) {
+        super::release_program(&mut self.0);
+    }
 }
 impl PreparedJoin {
     fn program(&self) -> &crate::mir::Program {
         match self {
             Self::Compiled(joined) => joined.program(),
             Self::Retained(program) => program,
+            Self::Shared(shared) => shared
+                .0
+                .as_deref()
+                .expect("a shared program until installed"),
         }
     }
     const fn fresh(&self) -> bool {
         match self {
             Self::Compiled(joined) => joined.fresh,
             Self::Retained(_) => false,
+            Self::Shared(_) => true,
         }
     }
     fn install(self) -> (Rc<crate::mir::Program>, bool) {
@@ -56,12 +69,49 @@ impl PreparedJoin {
                 (program, fresh)
             }
             Self::Retained(program) => (program, false),
+            Self::Shared(mut shared) => (
+                shared.0.take().expect("a shared program until installed"),
+                true,
+            ),
         }
     }
 }
 pub struct ReadyProgram {
     pub(super) prepared: PreparedProgram,
     natives: Rc<super::Natives>,
+}
+/// A checked program of a fresh machine that is installed in any number of
+/// machines in turn. Each install shares the one joined program.
+pub struct SharedProgram {
+    program: SharedJoin,
+    shapes: alloc::vec::Vec<Option<Rc<crate::mir::shape::BodyShape>>>,
+    owners: alloc::vec::Vec<Rc<crate::admit::producer::Catalog>>,
+    code: crate::admit::producer::Executable,
+    prelude: Rc<crate::value::Prelude>,
+    natives: Rc<super::Natives>,
+}
+impl SharedProgram {
+    pub(crate) const fn code(&self) -> &crate::admit::producer::Executable {
+        &self.code
+    }
+    /// A program that installs as `self` did, in a fresh machine.
+    pub(crate) fn ready(&self) -> ReadyProgram {
+        ReadyProgram {
+            prepared: PreparedProgram {
+                kept: None,
+                joined: PreparedJoin::Shared(SharedJoin(
+                    self.program.0.as_ref().map(Rc::clone),
+                )),
+                shapes: self.shapes.clone(),
+                owners: self.owners.clone(),
+                code: self.code.clone(),
+                prelude: Rc::clone(&self.prelude),
+                retained_catalog: None,
+                retained_modules: None,
+            },
+            natives: Rc::clone(&self.natives),
+        }
+    }
 }
 impl PreparedProgram {
     pub(crate) fn same_producer(
@@ -321,6 +371,30 @@ impl PreparedProgram {
     }
 }
 impl ReadyProgram {
+    /// Keep the join of a program prepared for a fresh machine, to install
+    /// in many machines.
+    pub(crate) fn shared(self) -> SharedProgram {
+        let PreparedProgram {
+            kept,
+            joined,
+            shapes,
+            owners,
+            code,
+            prelude,
+            retained_catalog: _,
+            retained_modules: _,
+        } = self.prepared;
+        debug_assert!(kept.is_none() && joined.fresh());
+        let (program, _) = joined.install();
+        SharedProgram {
+            program: SharedJoin(Some(program)),
+            shapes,
+            owners,
+            code,
+            prelude,
+            natives: self.natives,
+        }
+    }
     /// Commit the exact scratch join after every caller gate accepted. No join,
     /// selection, quota check or unchecked cache construction occurs here.
     pub(crate) fn install(

@@ -3,6 +3,7 @@
 use super::machine::{
     begin_retained_call, prepare_root, queue_retained_data, root_application,
     transfer_shapes, transfer_value_generations, PreparedProgram, ReadyProgram,
+    SharedProgram,
 };
 use super::{
     external::external_sites, proof::RetainedProof, Catalog, CheckedMachine,
@@ -27,6 +28,48 @@ pub(super) struct Entered {
     external: Option<Vec<ExternalSite>>,
     ordinary: bool,
     coverage: Option<Rc<super::super::transfer::source::Coverage>>,
+}
+
+/// An entry proved for a fresh machine, kept to install in many.
+pub(super) struct SharedEntry {
+    program: SharedProgram,
+    hosts: Vec<(usize, usize)>,
+    natives: Vec<usize>,
+    deferred: Vec<Deferred>,
+    ordinary: bool,
+}
+impl Entered {
+    /// Keep an entry proved on a machine with no run, begun as no external
+    /// run, so that a new machine installs the same proof.
+    pub(super) fn shared(self) -> SharedEntry {
+        debug_assert!(self.external.is_none() && self.coverage.is_none());
+        SharedEntry {
+            program: self.ready.shared(),
+            hosts: self.hosts,
+            natives: self.natives,
+            deferred: self.deferred,
+            ordinary: self.ordinary,
+        }
+    }
+}
+impl SharedEntry {
+    pub(super) const fn program(&self) -> &SharedProgram {
+        &self.program
+    }
+    pub(super) fn entered(&self) -> Entered {
+        Entered {
+            ready: self.program.ready(),
+            // The machine of an admission has no globals, so its facts are
+            // empty (`EntryFacts::collect`): nothing to keep.
+            facts: Rc::new(super::graph::EntryFacts::default()),
+            hosts: self.hosts.clone(),
+            natives: self.natives.clone(),
+            deferred: self.deferred.clone(),
+            external: None,
+            ordinary: self.ordinary,
+            coverage: None,
+        }
+    }
 }
 
 impl<'handler, H, R> CheckedMachine<'handler, H, R> {
@@ -504,8 +547,10 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
             Err(RunError::InputArity { spots: 0 }) => return Ok(None),
             other => other?,
         };
-        // Text and bytes carry no code; an empty one stands for any, so the
-        // graph the input is applied to is proved before it is read.
+        // Text and bytes carry no code, so an empty one lets the graph it is
+        // applied to be traced before the reader runs. It is a stand-in for
+        // an early refusal only: the value that is read is proved again, and
+        // may reach members this trace did not (a callback over its items).
         let placeholder = match descriptor {
             InputDescriptor::Text => Some(Value::text("")),
             InputDescriptor::Bytes => Some(Value::bytes(&[])),

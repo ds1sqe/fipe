@@ -567,6 +567,10 @@ while let Outcome::Request(_) = outcome {
 assert!(matches!(outcome, Outcome::Done(Ok(Value::Int(3)))));
 ```
 
+A program that starts many times proves its run once: `Executable::admit`
+returns an `Admitted` value, and each `Admitted::start` makes a new machine
+with the run begun and no proof ([runtime admission](../runtime-admission.md#admitted)).
+
 A script read from files is checked with `Executable::check_script` (the
 semantics of `check::check_at`), and stream input is read only after the gate
 with `run_with_input_from`. Each handler receives a `HostCall` with the

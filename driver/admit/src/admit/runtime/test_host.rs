@@ -19,6 +19,13 @@ use alloc::{format, rc::Rc, string::String, vec::Vec};
 
 use super::{CallId, CheckedMachine};
 
+extern crate std;
+std::thread_local! {
+    /// How many times `prove` began on this thread.
+    pub(super) static PROOFS: core::cell::Cell<usize> =
+        const { core::cell::Cell::new(0) };
+}
+
 /// Source header shared by the producer and every set of test offers.
 pub(super) const IO: &str = "pub type resource File\npub read: () -> Integer\npub write: Integer -> ()\npub open: () -> File";
 pub(super) const NET: &str = "pub tcp: Integer -> Integer";

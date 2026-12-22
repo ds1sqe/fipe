@@ -446,6 +446,38 @@ describes; it admits nothing.
 Executable::input_descriptor(&self, RunLimits) -> Result<Option<InputDescriptor>, RunError>
 ~~~
 
+### Admitted
+
+`begin` proves the run again on every start. A host that starts the same
+program many times makes the proof once with `Executable::admit` and starts
+each run from the value it gets:
+
+~~~text
+Executable::admit(&self, &Rc<Offers<'p, H, R>>, RunLimits) -> Result<Admitted<'p, H, R>, RunError>
+Admitted::start(&self, fuel: Option<u64>, RunLimits) -> Result<CheckedMachine<'p, H, R>, RunError>
+~~~
+
+`admit` refuses with the error `begin` gives on a new machine with the same
+offers, and its proof is the one `begin` makes: a run with no input, also for a
+program whose last line takes an input. `start` makes a new machine with those
+offers and the run begun, so the proof holds by construction and nothing needs to
+be refused: the machines of one value share no globals, module initializers,
+owed calls or faults. A start pays a fresh meter for what it does, which is a
+check that the producer has published and withdrawn nothing since the admission;
+if it has, `start` refuses with `StaleContext`. A script's own producer
+publishes once; the check concerns session lines. `begin` of the same code still
+selects the newest catalog.
+
+A run with an input is proved each time, by `begin_with_input` on a machine from
+`CheckedMachine::new`: the value is part of what the trace reads, since it enters
+a callback over the items of a sequence only for the items that exist. The empty
+input that `input_gate` proves before a reader runs is an early refusal only.
+
+The tables of the program are shared and writable. A native engine that writes
+them through `external_program` after `admit` makes a change the proof does not
+cover, and no start proves it again. [`examples/custom_host_checked.rs`](../examples/custom_host_checked.rs)
+runs one script through `begin` and twice from one admitted value.
+
 ### next_stop
 
 `next_stop` steps from the current state. On a Host request it finds the

@@ -71,6 +71,8 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
         facts: Option<&Rc<super::graph::EntryFacts>>,
         meter: &Rc<RunMeter>,
     ) -> Result<Proved, RunError> {
+        #[cfg(test)]
+        super::test_host::PROOFS.with(|proofs| proofs.set(proofs.get() + 1));
         if let Some(installed) = self
             .installed
             .as_ref()

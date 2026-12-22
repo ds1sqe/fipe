@@ -259,6 +259,12 @@ fn cached(
 /// - `gate.begin-again`: `begin` of the same executable on the machine
 ///   that has just run it, after its run ended. The run between two
 ///   samples is outside the clock.
+/// - `gate.start-admitted`: `Admitted::start` of the value that
+///   `Executable::admit` made once, outside the clock: the new machine
+///   with the run begun, and no proof; a sample is the mean of 1,000
+///   (the machines are dropped after the clock). Compare
+///   `warm.begin-fresh`, which proves and joins the program on a
+///   machine made outside the clock, in ms.
 #[test]
 #[ignore = "release timings of the parts of a warm start"]
 fn measure_warm_start() {
@@ -339,6 +345,14 @@ fn measure_warm_start() {
             })
             .collect();
         print(&format!("gate.begin-again/{label}"), "ms", figures);
+        let admitted = executable.admit(&offers, limits).unwrap();
+        row_each(
+            &format!("gate.start-admitted/{label}"),
+            "us",
+            (SAMPLES, 1000),
+            || (),
+            |()| admitted.start(None, limits).unwrap(),
+        );
     }
 }
 

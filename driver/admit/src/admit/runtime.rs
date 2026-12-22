@@ -14,10 +14,12 @@ use crate::{
     meter::{RunError, RunMeter},
     value::Value,
 };
+pub use admitted::Admitted;
 use alloc::{rc::Rc, vec::Vec};
 pub use external::ExternalCall;
 use external::ExternalSite;
 
+mod admitted;
 mod drive;
 mod enter;
 mod external;
@@ -297,6 +299,8 @@ enum TransportPlace {
     Result,
 }
 
+#[cfg(test)]
+mod admitted_tests;
 #[cfg(test)]
 mod bounds_tests;
 #[cfg(test)]

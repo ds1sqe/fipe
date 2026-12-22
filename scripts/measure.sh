@@ -113,7 +113,7 @@ for label in short types-module; do
         warm.decode-script warm.load-entries prepare.guarded-cold \
         prepare.guarded-prepared prepare.unguarded-check \
         prepare.unguarded-compile warm.hit-whole warm.begin-fresh warm.run \
-        gate.begin-again; do
+        gate.begin-again gate.start-admitted; do
         required+=("$row/$label")
     done
 done

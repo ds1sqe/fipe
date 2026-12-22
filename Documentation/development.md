@@ -562,6 +562,7 @@ are never summed with those.
 | `warm.*` | The parts of a start from an in-memory store, repeated in one process: key, decode of each entry, the checked host declarations, `Host::offers`, `CheckedMachine::new`, `begin` on a new machine, the run to its result. |
 | `fresh.*` | The steps of a warm `fipe run hello.fipe`, each once in a new process: first build of the host declarations, cache directory open, script file read (with its lex and parse), script and checked declarations read from the cache files, offers, machine, `begin`, run, and the total. |
 | `gate.begin-again` | `begin` of the same executable on a machine that has run it. |
+| `gate.start-admitted` | `Admitted::start` of the value `admit` made, which proves nothing and makes the machine. |
 | `call.*`, `gate.begin-offers` | A retained function called with `run_root`; one host call inside a run with 10, 100 and 1,000 offers, to the first, middle and last offer: time and the least work quota; `begin` on a new machine with that many offers. |
 | `boot.*` | N prepared scripts loaded from the store: the whole and each. |
 | `session.*` | `CheckedSession::new` and the unguarded `Session::new`. |

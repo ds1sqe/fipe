@@ -10,6 +10,7 @@ use fipe::{
     decl::Declarations,
     embed::{Outcome, Reply},
     value::Value,
+    vm::{Fault, Stop},
 };
 
 fn main() {
@@ -81,8 +82,8 @@ fn main() {
         Offers::new(checked_declarations, offer_rows, OfferLimits::default())
             .unwrap(),
     );
-    let mut machine = CheckedMachine::new(offers, Some(10_000));
-    let mut outcome = match machine.run(&code, limits) {
+    let mut machine = CheckedMachine::new(Rc::clone(&offers), Some(10_000));
+    let outcome = match machine.run(&code, limits) {
         Ok(outcome) => outcome,
         Err(error) => {
             assert_eq!(calls, 0);
@@ -93,9 +94,42 @@ fn main() {
             return;
         }
     };
+    let value = serve(&mut machine, outcome, &mut calls, limits);
+    assert_eq!(calls, 1);
+    assert_eq!(value, Value::text("Hello, Fipe!"));
+    println!("{value:?}");
+
+    // The gate's proof made once: two machines start from it and prove
+    // nothing again.
+    let admitted = code.admit(&offers, limits).expect("admitted once");
+    for round in 2..=3 {
+        let mut machine = admitted
+            .start(Some(10_000), limits)
+            .expect("a machine with the run begun");
+        let outcome = loop {
+            match machine.next_stop(limits).expect("a stop") {
+                Stop::Request(request) => break Outcome::Request(request),
+                Stop::Done(result) => break Outcome::Done(result),
+                Stop::Before(_) | Stop::After(..) => (),
+            }
+        };
+        let value = serve(&mut machine, outcome, &mut calls, limits);
+        assert_eq!(calls, round);
+        assert_eq!(value, Value::text("Hello, Fipe!"));
+    }
+}
+
+/// Answer each host call of a run with the example's handler and return
+/// the value it ends with.
+fn serve(
+    machine: &mut CheckedMachine<'_, usize, Reply>,
+    mut outcome: Outcome<Result<Value, Fault>>,
+    calls: &mut usize,
+    limits: RunLimits,
+) -> Value {
     while let Outcome::Request(_) = outcome {
         let (call, reply) = machine
-            .dispatch(&mut calls, limits)
+            .dispatch(calls, limits)
             .expect("current bound call")
             .into_parts();
         outcome = machine.reply(&call, reply, limits).expect("valid reply");
@@ -103,8 +137,5 @@ fn main() {
     let Outcome::Done(result) = outcome else {
         unreachable!("all requests were answered");
     };
-    let value = result.expect("successful host call");
-    assert_eq!(calls, 1);
-    assert_eq!(value, Value::text("Hello, Fipe!"));
-    println!("{value:?}");
+    result.expect("successful host call")
 }
