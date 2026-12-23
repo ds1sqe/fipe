@@ -62,8 +62,74 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
         )
     }
 
-    /// Validate the callable roots' parts, trace the complete graph from the
-    /// prepared entries and the roots, and bind every reached requirement.
+    /// The checks of a run from main that need no trace: the parts of the
+    /// callable `roots`, and the generations of what main refers to, which
+    /// are returned for the trace.
+    fn check_entry(
+        prepared: &PreparedProgram,
+        roots: &mut super::graph::InputRoots<'_>,
+        meter: &Rc<RunMeter>,
+    ) -> Result<Vec<(usize, usize)>, RunError> {
+        let program = prepared.program();
+        roots.closure_parts(
+            program,
+            prepared.shapes(),
+            prepared.prelude(),
+            meter,
+        )?;
+        super::machine::program_generation_references(
+            program,
+            prepared.shapes(),
+            &[program.main],
+            super::machine::ReferenceOrigins::Bodies(prepared.owners()),
+            prepared.target_catalog(),
+            meter,
+        )
+        .map_err(internal_value)
+    }
+
+    /// The checks of [`Self::check_entry`] for a retained run, which has no
+    /// main: the generations are of what the `roots` and the pending module
+    /// inits refer to. Those bodies are added to `bodies`.
+    fn check_retained(
+        &self,
+        prepared: &PreparedProgram,
+        roots: &mut super::graph::InputRoots<'_>,
+        target: &Catalog,
+        bodies: &mut Vec<usize>,
+        meter: &Rc<RunMeter>,
+    ) -> Result<Vec<(usize, usize)>, RunError> {
+        let program = prepared.program();
+        roots.closure_parts(
+            program,
+            prepared.shapes(),
+            prepared.prelude(),
+            meter,
+        )?;
+        for root in &roots.callables {
+            meter.work(1)?;
+            if let Value::Function(function) = root.value {
+                meter.edges(1)?;
+                bodies.push(function.body);
+            }
+        }
+        prepared.visit_entries(&self.machine, meter, |body, _| {
+            meter.edges(1)?;
+            bodies.push(body);
+            Ok(())
+        })?;
+        super::machine::program_generation_references(
+            program,
+            prepared.shapes(),
+            bodies,
+            super::machine::ReferenceOrigins::Bodies(prepared.owners()),
+            target,
+            meter,
+        )
+    }
+
+    /// Make the checks that need no trace, then trace the complete graph from
+    /// the prepared entries and the roots, and bind every reached requirement.
     pub(super) fn prove<'a>(
         &'a self,
         offers: &Offers<'handler, H, R>,
@@ -102,21 +168,8 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
             );
         }
         let program = prepared.program();
-        roots.closure_parts(
-            program,
-            prepared.shapes(),
-            prepared.prelude(),
-            meter,
-        )?;
+        let references = Self::check_entry(prepared, &mut roots, meter)?;
         (|| {
-            let references = super::machine::program_generation_references(
-                program,
-                prepared.shapes(),
-                &[program.main],
-                super::machine::ReferenceOrigins::Bodies(prepared.owners()),
-                prepared.target_catalog(),
-                meter,
-            )?;
             let trace = roots.calls_applied(
                 prepared,
                 &references,
@@ -142,32 +195,7 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
                 meter,
             )
         })()
-        .map_err(|error| match error {
-            RunError::InputMismatch { at }
-            | RunError::InvalidInputReference { at } => {
-                RunError::ValueProof { at }
-            }
-            RunError::MissingProducer
-            | RunError::StaleContext { .. }
-            | RunError::InvalidContract { .. }
-            | RunError::InvalidReference { .. }
-            | RunError::InputArity { .. }
-            | RunError::ValueProof { .. }
-            | RunError::MissingMember { .. }
-            | RunError::IncompatibleDeclaration { .. }
-            | RunError::MissingIntrinsic { .. }
-            | RunError::IncompatibleIntrinsic { .. }
-            | RunError::UnsupportedTransport { .. }
-            | RunError::Incomplete { .. }
-            | RunError::InvalidOffer { .. }
-            | RunError::DuplicateOffer { .. }
-            | RunError::InvalidCall
-            | RunError::AlreadyDispatched
-            | RunError::InvalidReply
-            | RunError::InvalidWithdrawal
-            | RunError::RunPaused
-            | RunError::LimitExceeded { .. } => error,
-        })
+        .map_err(internal_value)
     }
 
     pub(super) fn prove_retained<'a>(
@@ -184,31 +212,12 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
             ReferenceOrigins,
         };
         let program = prepared.program();
-        roots.closure_parts(
-            program,
-            prepared.shapes(),
-            prepared.prelude(),
-            meter,
-        )?;
         let mut bodies = Vec::new();
-        for root in &roots.callables {
-            meter.work(1)?;
-            if let Value::Function(function) = root.value {
-                meter.edges(1)?;
-                bodies.push(function.body);
-            }
-        }
-        prepared.visit_entries(&self.machine, meter, |body, _| {
-            meter.edges(1)?;
-            bodies.push(body);
-            Ok(())
-        })?;
-        let references = program_generation_references(
-            program,
-            prepared.shapes(),
-            &bodies,
-            ReferenceOrigins::Bodies(prepared.owners()),
+        let references = self.check_retained(
+            prepared,
+            &mut roots,
             proof.target,
+            &mut bodies,
             meter,
         )?;
         let trace = roots.calls_root(
@@ -250,6 +259,34 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
             proved_calls,
             meter,
         )
+    }
+}
+
+/// A value of the program itself that does not fit is no fault of the input.
+const fn internal_value(error: RunError) -> RunError {
+    match error {
+        RunError::InputMismatch { at }
+        | RunError::InvalidInputReference { at } => RunError::ValueProof { at },
+        RunError::MissingProducer
+        | RunError::StaleContext { .. }
+        | RunError::InvalidContract { .. }
+        | RunError::InvalidReference { .. }
+        | RunError::InputArity { .. }
+        | RunError::ValueProof { .. }
+        | RunError::MissingMember { .. }
+        | RunError::IncompatibleDeclaration { .. }
+        | RunError::MissingIntrinsic { .. }
+        | RunError::IncompatibleIntrinsic { .. }
+        | RunError::UnsupportedTransport { .. }
+        | RunError::Incomplete { .. }
+        | RunError::InvalidOffer { .. }
+        | RunError::DuplicateOffer { .. }
+        | RunError::InvalidCall
+        | RunError::AlreadyDispatched
+        | RunError::InvalidReply
+        | RunError::InvalidWithdrawal
+        | RunError::RunPaused
+        | RunError::LimitExceeded { .. } => error,
     }
 }
 
@@ -438,6 +475,38 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
         natives: &mut Vec<usize>,
         meter: &Rc<RunMeter>,
     ) -> Result<(), RunError> {
+        let skipped = Self::collect_natives(prepared, tables, natives, meter)?;
+        if skipped.is_empty() {
+            return Ok(());
+        }
+        for (declaration, at) in
+            Self::routed_rows(prepared.program(), trace, tables, meter)?
+        {
+            meter.work(
+                u64::try_from(skipped.len())
+                    .map_err(|_| meter.refuse(super::RunBound::Work))?,
+            )?;
+            if skipped.contains(&declaration) {
+                prepared.target_catalog().prove_intrinsic(
+                    declaration,
+                    prepared.intrinsics(),
+                    meter,
+                    at,
+                )?;
+                return Err(RunError::MissingIntrinsic { declaration, at });
+            }
+        }
+        Ok(())
+    }
+
+    /// Add to `natives` every valid Prelude native it lacks, and return the
+    /// Prelude declarations that stay uninstalled.
+    fn collect_natives(
+        prepared: &super::machine::PreparedProgram,
+        tables: &crate::hir::Tables,
+        natives: &mut Vec<usize>,
+        meter: &Rc<RunMeter>,
+    ) -> Result<Vec<usize>, RunError> {
         meter.nodes(tables.declarations.len())?;
         let mut installed = alloc::vec![false; tables.declarations.len()];
         for &declaration in natives.iter() {
@@ -477,27 +546,7 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
                 skipped.push(declaration);
             }
         }
-        if skipped.is_empty() {
-            return Ok(());
-        }
-        for (declaration, at) in
-            Self::routed_rows(prepared.program(), trace, tables, meter)?
-        {
-            meter.work(
-                u64::try_from(skipped.len())
-                    .map_err(|_| meter.refuse(super::RunBound::Work))?,
-            )?;
-            if skipped.contains(&declaration) {
-                prepared.target_catalog().prove_intrinsic(
-                    declaration,
-                    prepared.intrinsics(),
-                    meter,
-                    at,
-                )?;
-                return Err(RunError::MissingIntrinsic { declaration, at });
-            }
-        }
-        Ok(())
+        Ok(skipped)
     }
 
     /// The declared rows of the members the traced calls walk by tag, each
