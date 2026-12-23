@@ -6,7 +6,7 @@ an RTOS port. Call `SharedRecord::attach` and register the resulting native
 Each original `work::Context` imports that module as `data`. Its pending Machine call
 supplies the original Record, Field or Schema witness. Names and metadata grant no access.
 `work::Context` and `work::Progress` need `fipe-host-runtime`'s `runner` feature:
-`fipe-host-runtime = { version = "=0.2.6-dev", features = ["runner"] }`.
+`fipe-host-runtime = { version = "=0.2.7-dev", features = ["runner"] }`.
 
 ```fipe
 data.fetch_add (data.record "shared") 1
