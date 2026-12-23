@@ -1,9 +1,13 @@
 //! Frozen expectation fitting copied from `backend/vm/src/vm/resource/fits.rs`.
 use super::{
-    allocation, copy, data_only, equal_bindings, equal_current, resource_value,
-    Frozen,
+    allocation, copy, data_only, equal_bindings, equal_current, receiver,
+    resource_value, Frozen,
 };
-use crate::ops::{dispatch::Types, pay, Faulted};
+use crate::ops::{
+    dispatch::Types,
+    fits::{host_built, Hosted},
+    pay, Faulted,
+};
 use fipe_hir::hir::{self, Type};
 use fipe_value::value::{Packed, Value};
 use std::collections::BTreeMap;
@@ -103,7 +107,16 @@ impl Frozen {
                     | Type::Sum(_),
                     _,
                 ) => {
-                    if !data_only(value, node)? {
+                    if !data_only(value, node)?
+                        || !receiver::parts_fit(
+                            value,
+                            ty,
+                            Hosted::new(),
+                            tables,
+                            &self.prelude,
+                            node,
+                        )?
+                    {
                         return Ok(false);
                     }
                 }
@@ -177,11 +190,16 @@ impl Frozen {
                     _ => Ok(false),
                 };
             }
-            if !crate::ops::fits::host_built(value, ty, tables, &mut |units| {
-                pay(units, node)
-            })? {
-                return Ok(false);
-            }
+            let mut hosted = Hosted::new();
+            return Ok(host_built(
+                value,
+                ty,
+                (tables, true),
+                &mut hosted,
+                &mut |units| pay(units, node),
+            )? && receiver::parts_fit(
+                value, ty, hosted, tables, prelude, node,
+            )?);
         } else {
             let Value::Record(record) = value else {
                 return Ok(false);

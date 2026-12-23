@@ -208,10 +208,11 @@ fn opaque_shared_data_echo_keeps_native_aliases_and_all_budget_observations() {
             );
         }
     }
-    // The data walk's visit and edge, and `host_built`'s visit.
+    // The data walk's visit and edge, and `host_built`'s visit, less the
+    // comparison with the type that the shared child was fitted to before.
     assert_eq!(
         whole[1] - whole[0],
-        3,
+        2,
         "expanded control still has distinct allocation work"
     );
     assert_eq!(

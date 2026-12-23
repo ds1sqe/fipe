@@ -235,9 +235,11 @@ arguments in spot order and the `with` environment open at the call; `reply`
 with the same program continues it, a value going where the call wanted it and
 a failure Faulting `Host` at the call. A value without the shape of the call's
 result type (a primitive's kind, a tuple's or array's length, a record's
-meaning, constructor and fields, in every part; limits and ordinary opaque
-data are the Host's; genuine resource identity and typed resource-bearing
-parts are independently admitted) Faults `Host` "the reply is not a T" there.
+meaning, constructor and fields, in every part, a packed value's content at
+the type it states included; limits and ordinary opaque data, with the fields
+its records declare, are the Host's; genuine resource identity and typed
+resource-bearing parts are independently admitted) Faults `Host` "the reply is
+not a T" there.
 A Fault ends the run where it happens, its span in its `namespace`'s source;
 the host's prior effects stand. A module init that a Fault ended runs again with
 the next run, which first forgets the values it stored. `withdraw` forgets a

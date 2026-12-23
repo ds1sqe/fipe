@@ -3,21 +3,26 @@ use crate::value::{current, typework};
 
 /// The original domain matcher transfers owned, projected expectations. This
 /// collects evidence only: the caller must discard it if any later part fails.
+///
+/// `typed` is the type, and whether `value` is from outside. Only then is the
+/// content of opaque types compared, not for a value that a function holds.
 pub fn visit_typed<'a>(
     value: &'a crate::value::Value,
-    ty: &Type,
+    typed: (&Type, bool),
     tables: &hir::Tables,
     prelude: &crate::value::Prelude,
     meter: &Rc<RunMeter>,
     visit: impl FnMut(&'a crate::value::Value, Forest) -> Result<(), RunBound>,
 ) -> Result<bool, crate::admit::RunError> {
-    inspect_typed(value, ty, tables, prelude, meter, visit, |_, _, _| Ok(None))
-        .map(|(valid, _)| valid)
+    inspect_typed(value, typed, tables, prelude, meter, visit, |_, _, _| {
+        Ok(None)
+    })
+    .map(|(valid, _)| valid)
 }
 
 pub fn inspect_typed<'a>(
     value: &'a crate::value::Value,
-    ty: &Type,
+    typed: (&Type, bool),
     tables: &hir::Tables,
     prelude: &crate::value::Prelude,
     meter: &Rc<RunMeter>,
@@ -33,7 +38,7 @@ pub fn inspect_typed<'a>(
     let mut failure = None;
     let result = super::fits::inspect(
         value,
-        ty,
+        typed,
         tables,
         prelude,
         &work,

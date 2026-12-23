@@ -257,7 +257,7 @@ fn constructed_callback_receiver(known: bool) {
         };
         let mut admitted = InputRoots::typed(
             &values[1],
-            parameter,
+            (parameter, false),
             &program.tables.borrow(),
             &prelude,
             &Rc::new(RunMeter::new(RunLimits::default())),

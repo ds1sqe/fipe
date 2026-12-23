@@ -32,10 +32,22 @@ fn matches<'a>(
     bindings: &mut Vec<(usize, &'a Type)>,
     node: usize,
 ) -> Result<bool, Faulted> {
+    compare(pattern, actual, bindings, None, node)
+}
+
+/// `matches::compare`.
+fn compare<'a>(
+    pattern: &Type,
+    actual: &'a Type,
+    bindings: &mut Vec<(usize, &'a Type)>,
+    mut again: Option<&mut Vec<(&'a Type, &'a Type)>>,
+    node: usize,
+) -> Result<bool, Faulted> {
     let mut nodes = vec![(pattern, actual)];
     while let Some((pattern, actual)) = nodes.pop() {
         pay(1, node)?;
         match (pattern, actual) {
+            (Type::Sum(_), _) | (_, Type::Sum(_)) if again.is_some() => {}
             (Type::Parameter(parameter), actual) => {
                 let mut bound = None;
                 for (known, value) in bindings.iter() {
@@ -46,7 +58,9 @@ fn matches<'a>(
                     }
                 }
                 if let Some(bound) = bound {
-                    if !equal_current(bound, actual, node)? {
+                    if let Some(again) = &mut again {
+                        again.push((bound, actual));
+                    } else if !equal_current(bound, actual, node)? {
                         return Ok(false);
                     }
                 } else {
@@ -114,6 +128,24 @@ fn matches<'a>(
             (Type::Session(a), Type::Session(b)) if a == b => {}
             _ => return Ok(false),
         }
+    }
+    Ok(true)
+}
+
+/// `resource::instance`.
+pub(super) fn instance(
+    pattern: &Type,
+    actual: &Type,
+    node: usize,
+) -> Result<bool, Faulted> {
+    let mut pairs = Vec::new();
+    let mut next = Some((pattern, actual));
+    while let Some((pattern, actual)) = next {
+        let bindings = &mut Vec::new();
+        if !compare(pattern, actual, bindings, Some(&mut pairs), node)? {
+            return Ok(false);
+        }
+        next = pairs.pop();
     }
     Ok(true)
 }

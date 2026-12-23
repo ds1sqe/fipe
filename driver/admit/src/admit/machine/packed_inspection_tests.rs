@@ -37,7 +37,7 @@ fn deferred_domain_inspection_never_omits_strict_membership_or_payload() {
     let meter = Rc::new(RunMeter::new(RunLimits::default()));
     assert!(!visit_typed(
         &packed,
-        &symbolic,
+        (&symbolic, true),
         &tables,
         &prelude,
         &meter,
@@ -55,7 +55,7 @@ fn deferred_domain_inspection_never_omits_strict_membership_or_payload() {
             symbolic.clone()
         };
         let mut seen = 0;
-        let actual=inspect_typed(&packed,&ty,&tables,&prelude,&meter,|value,ty|{if matches!(value,Value::Function(_)) {seen+=1;assert!(matches!(&ty.0[0],Type::Function {result,..} if matches!(&**result,Type::Array {length,..} if matches!(&**length,Type::Number(n) if n.to_u64()==Some(5)))));}Ok(())},|_,_,packed|Ok(Some((copy_type(packed.source_type(),&meter).map_err(RunError::from)?,defer)))).unwrap();
+        let actual=inspect_typed(&packed,(&ty,false),&tables,&prelude,&meter,|value,ty|{if matches!(value,Value::Function(_)) {seen+=1;assert!(matches!(&ty.0[0],Type::Function {result,..} if matches!(&**result,Type::Array {length,..} if matches!(&**length,Type::Number(n) if n.to_u64()==Some(5)))));}Ok(())},|_,_,packed|Ok(Some((copy_type(packed.source_type(),&meter).map_err(RunError::from)?,defer)))).unwrap();
         assert_eq!(actual, expected);
         assert_eq!(seen, usize::from(expected.0));
     }
@@ -65,7 +65,7 @@ fn deferred_domain_inspection_never_omits_strict_membership_or_payload() {
     assert_eq!(
         inspect_typed(
             &wrong,
-            &symbolic,
+            (&symbolic, false),
             &tables,
             &prelude,
             &meter,
@@ -86,7 +86,7 @@ fn deferred_domain_inspection_never_omits_strict_membership_or_payload() {
     assert!(matches!(
         inspect_typed(
             &packed,
-            &symbolic,
+            (&symbolic, false),
             &tables,
             &prelude,
             &meter,

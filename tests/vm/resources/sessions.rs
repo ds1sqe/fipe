@@ -228,6 +228,7 @@ fn subsequent_session_host_call_accepts_a_saved_resource_packed_as_eq() {
         machine.reply(&consumer, Reply::Value(Ok(saved.clone()))),
         Outcome::Done(Ok(saved))
     );
-    // The reply fit's lookup of the saved pack's allocation included.
-    assert_eq!(machine.charged(), 36);
+    // The reply fit's lookup of the saved pack's allocation and the look at
+    // its content included.
+    assert_eq!(machine.charged(), 46);
 }

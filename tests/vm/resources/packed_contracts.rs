@@ -109,6 +109,152 @@ fn resource_derived_record_and_structural_array_packs_preserve_full_sources() {
     }
 }
 
+/// A pack that holds a resource is compared with what it states as well, on
+/// every layer.
+#[test]
+fn a_resource_pack_holds_what_it_states() {
+    use fipe::value::{Packed, Reason, Record};
+    let header = "pub type resource Rd<T>\npub open: Rd<()>\npub echo: Eq -> Eq\nimpl Rd<a>: Eq { eq: Self -> (self: Self) -> Bool }";
+    let source = "use csv\ntype Pair<T: Eq>: Eq { value: T }\nx: Eq = Pair csv.open\ncsv.echo (Pair x)";
+    let program = program(header, source);
+    let ends = |change: &dyn Fn(&Value) -> Value| {
+        let mut machine = Machine::new(None);
+        assert!(matches!(machine.run(&program), Outcome::Request(_)));
+        let alias = ResourceDomain::new().issue(
+            &machine.pending_resource_type().unwrap(),
+            Rc::from(&b"entry"[..]),
+        );
+        let Outcome::Request(fipe::embed::Request::Call { arguments, .. }) =
+            machine.reply(&program, Reply::Value(Ok(alias)))
+        else {
+            panic!("echo")
+        };
+        let changed = change(&arguments[0]);
+        let before = machine.charged();
+        let outcome = machine.reply(&program, Reply::Value(Ok(changed)));
+        (outcome, machine.charged() - before)
+    };
+    let holding = |like: &Value, content: Value| {
+        let Value::Packed(like) = like else {
+            panic!("a packed value")
+        };
+        let (pack, _) = Packed::pack_current(
+            like.source_type().clone(),
+            like.target_type().clone(),
+            content,
+            &program.tables.borrow(),
+            None,
+        );
+        Value::Packed(Rc::new(pack.unwrap()))
+    };
+    let field = |pack: &Value| {
+        let Value::Packed(pack) = pack else {
+            panic!("a packed value")
+        };
+        let Value::Record(record) = pack.value() else {
+            panic!("a Pair")
+        };
+        (record.meaning, record.fields[0].clone())
+    };
+    let pair = |meaning, fields| {
+        Value::Record(Rc::new(Record {
+            meaning,
+            constructor: 0,
+            fields,
+        }))
+    };
+    let (right, charged) = ends(&|value| {
+        let (meaning, inner) = field(value);
+        holding(value, pair(meaning, vec![inner]))
+    });
+    assert!(matches!(right, Outcome::Done(Ok(_))), "{right:?}");
+    // The references of the inner layer are checked with the outer one.
+    assert_eq!(charged, 118);
+    let two = |value: &Value| {
+        let (meaning, inner) = field(value);
+        holding(value, pair(meaning, vec![inner.clone(), inner]))
+    };
+    let below = |value: &Value| {
+        let (meaning, inner) = field(value);
+        let alias = field(&inner).1;
+        let inner = holding(&inner, Value::seq(vec![alias]));
+        holding(value, pair(meaning, vec![inner]))
+    };
+    for change in [&two as &dyn Fn(&Value) -> Value, &below] {
+        let (Outcome::Done(Err(fault)), _) = ends(change) else {
+            panic!("the content is of another type")
+        };
+        assert_eq!(fault.reason, Reason::Host("the reply is not an Eq".into()));
+    }
+}
+
+/// Data beside a resource, below one pack, and a resource below many: each
+/// part is looked at by its own kind, and once.
+#[test]
+fn the_layers_beside_and_above_a_resource_are_looked_at_once() {
+    use fipe::{
+        value::{typework::Work, Prelude},
+        vm::fits,
+    };
+    let header = "pub type resource Rd<T>\npub open: Rd<()>\npub echo: Eq -> Eq\nimpl Rd<a>: Eq { eq: Self -> (self: Self) -> Bool }";
+    let charge = |depth: usize, first: &str, both: &str| {
+        let layers: Vec<_> = (0..depth)
+            .map(|layer| format!("x{}: Eq = Pair x{layer}\n", layer + 1))
+            .collect();
+        let source = format!(
+            "use csv\ntype Pair<T: Eq>: Eq {{ value: T }}\ntype Two: Eq {{ one: Eq, two: Eq }}\nx0: Eq = {first}\n{}x: Eq = x{depth}\ncsv.echo ({both})",
+            layers.concat()
+        );
+        let program = program(header, &source);
+        let mut machine = Machine::new(None);
+        assert!(matches!(machine.run(&program), Outcome::Request(_)));
+        let alias = ResourceDomain::new().issue(
+            &machine.pending_resource_type().unwrap(),
+            Rc::from(&b"entry"[..]),
+        );
+        let Outcome::Request(fipe::embed::Request::Call { arguments, .. }) =
+            machine.reply(&program, Reply::Value(Ok(alias)))
+        else {
+            panic!("echo")
+        };
+        // The same check in a proof, which pays for it on its own meter.
+        let Value::Packed(pack) = &arguments[0] else {
+            panic!("a packed value")
+        };
+        let tables = program.tables.borrow();
+        let work = Work::new(None);
+        let entered = fits::inspect(
+            &arguments[0],
+            (pack.target_type(), true),
+            &tables,
+            &Prelude::new(&tables),
+            &work,
+            |_, _| Ok(()),
+            |_, _, _| Ok(None),
+        );
+        assert_eq!(entered, Ok((true, false)));
+        drop(tables);
+        let before = machine.charged();
+        let same = Reply::Value(Ok(arguments[0].clone()));
+        let outcome = machine.reply(&program, same);
+        assert!(matches!(outcome, Outcome::Done(Ok(_))), "{outcome:?}");
+        [machine.charged() - before, work.spent()]
+    };
+    for (first, both) in [
+        ("Pair 1", "Two x (Pair csv.open)"),
+        ("Pair 1", "Two (Pair csv.open) x"),
+        ("Pair csv.open", "x"),
+        ("Pair csv.open", "Two x (Pair 1)"),
+    ] {
+        let [few, more, most] =
+            [10, 20, 40].map(|depth| charge(depth, first, both));
+        for price in 0..2 {
+            let steps = [more[price] - few[price], most[price] - more[price]];
+            assert_eq!(steps[1], 2 * steps[0], "{first}, {both}: {price}");
+        }
+    }
+}
+
 #[test]
 fn resource_packed_phantom_indices_are_checked_before_static_wrapper_priority()
 {
@@ -472,8 +618,27 @@ fn descriptive_reply_can_have_inconsistent_packed_layers() {
     else {
         panic!("the inner target differs from the outer source")
     };
-    assert_eq!(
-        fault.reason,
-        Reason::Host("packed layers do not agree".into())
+    assert_eq!(fault.reason, Reason::Host("the reply is not an Eq".into()));
+}
+
+/// A value of the run itself was compared where it came in, so a claim that
+/// has a length as a sum costs no more inside a run.
+#[test]
+fn a_claim_with_a_sum_costs_nothing_more_inside_a_run() {
+    let program = program(
+        "pub type Key<T>: Show\npub type resource Rd<T>",
+        "use csv
+type R: csv.Key<[Integer; 3]> & Show { r: Integer }
+impl R: Show { show = self => \"r\" }
+type H<n>: Show { h: csv.Key<[Integer; n + 1]>, v: [Integer; n] }
+impl H<n>: Show { show = self => show self.h }
+mk: csv.Key<[Integer; n + 1]> -> [Integer; n] -> H<n> = k v => H k v
+k: csv.Key<[Integer; 3]> = R 5
+x: Show = mk k [1, 2]
+show x",
     );
+    let mut machine = Machine::new(None);
+    let ended = machine.run(&program);
+    assert_eq!(ended, Outcome::Done(Ok(Value::text("r"))));
+    assert_eq!(machine.charged(), 1108);
 }

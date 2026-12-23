@@ -104,9 +104,13 @@ run while part of its graph is unchecked. The gate checks, in this order:
 2. **Input arity.** For an input entry, the last line must make a function with
    exactly one open spot, before the supplied value is looked at. Otherwise
    `InputArity { spots }`.
-3. **Input value.** The value must fit the spot's type and domain. Callbacks
-   inside it must have well-formed parts. Otherwise `InputMismatch` or
-   `InvalidInputReference`.
+3. **Input value.** The value must fit the spot's type and domain. A packed
+   value fits a type such as `Show` when its content has the type it states.
+   Since its parts are compared, a value from outside at such a type uses more
+   of the limits than one at a type that names its parts. Callbacks inside it
+   must have well-formed parts; a packed value that a callback holds is
+   compared by its stated type only, not by its content. Otherwise
+   `InputMismatch` or `InvalidInputReference`.
 4. **Graph.** The complete call graph is traced from the run's entries and the
    callbacks in its input, including dispatch rows and native callbacks. Code
    that runs at a site other than a call is entered as well: the `where` test
@@ -624,7 +628,8 @@ Both take the call's `CallId` and run the same preflight first:
    undispatched or already replied id is `InvalidCall`.
 2. `Reply::File` is `InvalidReply`. `Reply::Value(Err(message))` is accepted and
    becomes the ordinary runtime Fault (`Reason::Host`) at the call.
-3. A value must fit the owed result's frozen shape and domain; otherwise
+3. A value must fit the owed result's frozen shape and domain, a packed
+   value's content included, unless a function holds it; otherwise
    `InvalidReply`. A resource issued for another session is refused here.
 4. When the value carries a function, admission traces its graph against
    the current offers. The same `Incomplete` refusal applies. The run keeps

@@ -38,7 +38,7 @@ source is still hashed, and the drift fixtures of the backend
 | `src/ops/calls/values.rs` | `backend/vm/src/vm/calls/values.rs` | `d4aef8cc6c4727a5` | receiver admission, eval/apply and ordered guard admission, partial/beyond transfers |
 | `src/ops/calls/values.rs` | `backend/vm/src/vm/pending.rs` | `55798254b9a27036` | lazy source-owner/index guard selection and ordered current-argument updates; synchronous instead of resumed frames |
 | `src/ops/calls/callables.rs` | `program/value/src/value/typework.rs` | `4a3503c6079b451d` | charged iterative semantic C/closure meanings and raw predicate Type materialization: Read/Finish, substitution, limbs, Session modes and guarded partial roots |
-| `src/ops/calls/callables.rs` | `backend/vm/src/vm/resource.rs` | `c915f930a34a9ee2` | guarded closure copies and the choice of how to copy each closure meaning |
+| `src/ops/calls/callables.rs` | `backend/vm/src/vm/resource.rs` | `ed49c695f5022805` | guarded closure copies and the choice of how to copy each closure meaning |
 | `src/ops/mod.rs` | `backend/vm/src/vm.rs` | `bd5896e2e7b98cb4` | a Fault at a node; a frame's witnesses substituted in a type |
 | `src/ops/mod.rs` | `backend/vm/src/vm/step.rs` | `cea863f5f78a0191` | the `Line`, `Store`, `Push` and `Pop` statements; the excluded-block `Defect` |
 | `src/ops/mod.rs` | `program/value/src/value/typework.rs` | `4a3503c6079b451d` | the test for charging the full resource price |
@@ -54,30 +54,30 @@ source is still hashed, and the drift fixtures of the backend
 | `src/ops/predicates.rs` | `backend/vm/src/vm/predicates.rs` | `9f3455907aaecbe4` | *rewritten*: root snapshot and per-component preparation, immediate leaf payment, creator-bound witnesses; branch and checked conversion verdicts |
 | `src/ops/predicates.rs` | `program/value/src/value/typework.rs` | `4a3503c6079b451d` | charged raw Predicate snapshot/preparation traversal; Type events delegate to the existing `calls.rs` engine |
 | `src/ops/predicates.rs` | `program/hir/src/hir/owned.rs` | `8a2b316b4a4fa597` | iterative owned Predicate forest cleanup; Test meanings drain through the existing Type forest |
-| `src/ops/predicates.rs` | `backend/vm/src/vm/resource.rs` | `c915f930a34a9ee2` | predicate witness snapshots and copies of guards and guard lists |
+| `src/ops/predicates.rs` | `backend/vm/src/vm/resource.rs` | `ed49c695f5022805` | predicate witness snapshots and copies of guards and guard lists |
 | `src/ops/predicates.rs` | `backend/vm/src/vm/step.rs` | `cea863f5f78a0191` | witness capture and root snapshot before running a Test terminator |
 | `src/ops/predicates.rs` | `backend/vm/src/vm/assign.rs` | `1d0c83a9d1feef88` | witness capture and root snapshot for a checked conversion |
 | `src/ops/predicates.rs` | `backend/vm/src/vm/entries.rs` | `df86ca219305742f` | the root snapshot and preparation of an owned predicate run |
 | `src/ops/entries.rs` | `backend/vm/src/vm/entries.rs` | `df86ca219305742f` | projected components and creator-bound guards; ordinary snapshot before empty-component capture/run bypass, function-local attachment before snapshot |
 | `src/ops/entries.rs` | `backend/vm/src/vm/step.rs` | `cea863f5f78a0191` | the `Enter` statement |
 | `src/ops/casts.rs` | `backend/vm/src/vm/casts.rs` | `2bb144514d3aa316` | the casts' rows |
-| `src/ops/fits.rs` | `backend/vm/src/vm/fits.rs` | `1bca7c4866ff79e8` | the shape a reply must have, whole |
+| `src/ops/fits.rs` | `backend/vm/src/vm/fits.rs` | `7b201eafbd142b67` | the shape a reply must have, whole |
 | `src/ops/fits.rs` | `program/value/src/value/resource.rs` | `6ebd50c4645b901b` | proof-independent logical data traversal and visit and edge charges in the native carrier scan |
-| `src/ops/fits.rs` | `program/value/src/value/current.rs` | `af6248c658bd405f` | allocation identities used to memoize receiver and reply fits |
+| `src/ops/fits.rs` | `program/value/src/value/current.rs` | `63855e7a8b98d023` | allocation identities used to memoize receiver and reply fits |
 | `src/abi.rs` | `backend/vm/src/vm/frames.rs` | `7a9c3a3d66fa6e3f` | a frame's locals as it opens |
 | `src/start.rs` | `backend/vm/src/vm.rs` | `bd5896e2e7b98cb4` | input fit before main and replacement of its last line with the applied result |
-| `src/ops/priced.rs` | `backend/vm/src/vm/resource.rs` | `c915f930a34a9ee2` | the frozen reply and input expectation and its meaning templates |
-| `src/ops/priced.rs` | `program/value/src/value/current.rs` | `af6248c658bd405f` | packed metadata, current type, pack validation |
+| `src/ops/priced.rs` | `backend/vm/src/vm/resource.rs` | `ed49c695f5022805` | the frozen reply and input expectation and its meaning templates |
+| `src/ops/priced.rs` | `program/value/src/value/current.rs` | `63855e7a8b98d023` | packed metadata, current type, pack validation |
 | `src/ops/priced/typework.rs` | `program/value/src/value/typework.rs` | `4a3503c6079b451d` | charged type materialization, equality and substitution used by resource pricing |
-| `src/ops/priced/receiver.rs` | `backend/vm/src/vm/fits.rs` | `1bca7c4866ff79e8` | a source or retained receiver fitted at the full price |
+| `src/ops/priced/receiver.rs` | `backend/vm/src/vm/fits.rs` | `7b201eafbd142b67` | a source or retained receiver fitted at the full price |
 | `src/ops/priced/unpacking.rs` | `backend/vm/src/vm/dispatch.rs` | `a069daf3359d67d7` | operand preflight, charged unpacking and the resource pair |
 | `src/ops/priced.rs` | `program/value/src/value/resource.rs` | `6ebd50c4645b901b` | data-only traversal of shared values and its visit and edge charges |
 | `src/ops/priced.rs` | `backend/vm/src/vm.rs` | `bd5896e2e7b98cb4` | the remaining budget available for resource work |
 | `src/ops/priced.rs` | `backend/vm/src/vm/assign.rs` | `1d0c83a9d1feef88` | validation of a packed field receiver before reading its payload |
-| `src/ops/priced/matches.rs` | `backend/vm/src/vm/resource/matches.rs` | `a2e1fc7dd57eaaca` | concrete types, pattern matching and dispatch row selection |
+| `src/ops/priced/matches.rs` | `backend/vm/src/vm/resource/matches.rs` | `b580e791960cc765` | concrete types, pattern matching, instances of a type and dispatch row selection |
 | `src/ops/priced/matches.rs` | `backend/vm/src/vm/dispatch.rs` | `a069daf3359d67d7` | charged selection by type, head meaning or packed layer |
 | `src/ops/priced/capture.rs` | `backend/vm/src/vm/resource/capture.rs` | `d8700cb9fd178f11` | capture of the frozen expectation, resource summaries and required stamps |
-| `src/ops/priced/fits.rs` | `backend/vm/src/vm/resource/fits.rs` | `e34bab604b17b147` | fitting replies and inputs to the frozen expectation and naming a mismatch |
+| `src/ops/priced/fits.rs` | `backend/vm/src/vm/resource/fits.rs` | `4eec8505fbfdf92a` | fitting replies and inputs to the frozen expectation and naming a mismatch |
 
 The reviews below are records of their time and keep the paths of the
 single `fipe` crate they were written against: `src/vm.rs` and `src/vm/`

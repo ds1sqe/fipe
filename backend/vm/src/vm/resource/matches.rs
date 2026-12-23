@@ -28,23 +28,30 @@ pub fn matches<'a>(
     bindings: &mut Vec<(usize, &'a Type)>,
     work: &Work,
 ) -> Result<bool, Reason> {
+    compare(pattern, actual, bindings, None, work)
+}
+/// `matches`. With `again`, a length written as a sum fits any other, and two
+/// types of one parameter are put there, to be compared by the same rule.
+fn compare<'a>(
+    pattern: &Type,
+    actual: &'a Type,
+    bindings: &mut Vec<(usize, &'a Type)>,
+    mut again: Option<&mut Vec<(&'a Type, &'a Type)>>,
+    work: &Work,
+) -> Result<bool, Reason> {
     work.edges(1)?;
     let mut nodes = vec![(pattern, actual)];
     while let Some((pattern, actual)) = nodes.pop() {
         work.nodes(1)?;
         work.pay(1)?;
         match (pattern, actual) {
+            (Type::Sum(_), _) | (_, Type::Sum(_)) if again.is_some() => {}
             (Type::Parameter(parameter), actual) => {
-                let mut bound = None;
-                for (known, value) in bindings.iter() {
-                    work.pay(1)?;
-                    if known == parameter {
-                        bound = Some(*value);
-                        break;
-                    }
-                }
-                if let Some(bound) = bound {
-                    if !equal(bound, actual, work, &mut |a, b| a == b)? {
+                if let Some(bound) = bound(*parameter, bindings, work)? {
+                    if let Some(again) = &mut again {
+                        work.edges(1)?;
+                        again.push((bound, actual));
+                    } else if !equal(bound, actual, work, &mut |a, b| a == b)? {
                         return Ok(false);
                     }
                 } else {
@@ -125,6 +132,40 @@ pub fn matches<'a>(
             (Type::Session(a), Type::Session(b)) if a == b => {}
             _ => return Ok(false),
         }
+    }
+    Ok(true)
+}
+/// The type that `parameter` is bound to, one unit for each binding read.
+fn bound<'a>(
+    parameter: usize,
+    bindings: &[(usize, &'a Type)],
+    work: &Work,
+) -> Result<Option<&'a Type>, Reason> {
+    for (known, value) in bindings {
+        work.pay(1)?;
+        if *known == parameter {
+            return Ok(Some(value));
+        }
+    }
+    Ok(None)
+}
+/// Whether `actual` is an instance of `pattern`. A length written as a sum is
+/// not worked out: it fits any other length.
+// ponytail: comparing sums needs their total and, for an open one, a solution
+// for its parameter.
+pub fn instance(
+    pattern: &Type,
+    actual: &Type,
+    work: &Work,
+) -> Result<bool, Reason> {
+    let mut pairs = Vec::new();
+    let mut next = Some((pattern, actual));
+    while let Some((pattern, actual)) = next {
+        let bindings = &mut Vec::new();
+        if !compare(pattern, actual, bindings, Some(&mut pairs), work)? {
+            return Ok(false);
+        }
+        next = pairs.pop();
     }
     Ok(true)
 }

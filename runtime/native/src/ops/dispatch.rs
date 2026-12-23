@@ -62,10 +62,24 @@ fn unify(
     actual: &Type,
     bindings: &mut Vec<(usize, Type)>,
 ) -> bool {
+    compare(pattern, actual, bindings, None)
+}
+
+/// As the VM's `matches::compare`.
+fn compare(
+    pattern: &Type,
+    actual: &Type,
+    bindings: &mut Vec<(usize, Type)>,
+    mut again: Option<&mut Vec<(Type, Type)>>,
+) -> bool {
+    let sum = |ty: &Type| matches!(ty, Type::Sum(_));
     let mut work = vec![(pattern, actual)];
     while let Some((pattern, actual)) = work.pop() {
-        let matched = if let Type::Parameter(parameter) = pattern {
-            unify_parameter(*parameter, actual, bindings)
+        let matched = if again.is_some() && (sum(pattern) || sum(actual)) {
+            true
+        } else if let Type::Parameter(parameter) = pattern {
+            let again = again.as_deref_mut();
+            unify_parameter(*parameter, actual, bindings, again)
         } else {
             unify_shape(pattern, actual, &mut work)
         };
@@ -80,8 +94,13 @@ fn unify_parameter(
     parameter: usize,
     actual: &Type,
     bindings: &mut Vec<(usize, Type)>,
+    again: Option<&mut Vec<(Type, Type)>>,
 ) -> bool {
     if let Some((_, bound)) = bindings.iter().find(|(p, _)| *p == parameter) {
+        if let Some(again) = again {
+            again.push((copy(bound), copy(actual)));
+            return true;
+        }
         return equal(bound, actual);
     }
     bindings.push((parameter, copy(actual)));
@@ -222,6 +241,20 @@ pub fn concrete(ty: &Type) -> bool {
     true
 }
 
+/// As the VM's `resource::instance`.
+pub(super) fn instance(pattern: &Type, actual: &Type) -> bool {
+    let mut pairs = Vec::new();
+    let mut next = Some((copy(pattern), copy(actual)));
+    while let Some((pattern, actual)) = next {
+        let bindings = &mut Vec::new();
+        if !compare(&pattern, &actual, bindings, Some(&mut pairs)) {
+            return false;
+        }
+        next = pairs.pop();
+    }
+    true
+}
+
 /// A type with each parameter replaced by its binding.
 pub fn substitute(ty: &Type, bindings: &[(usize, Type)]) -> Type {
     let borrowed: Vec<_> = bindings.iter().map(|(i, t)| (*i, t)).collect();
@@ -248,6 +281,10 @@ pub(super) fn frame_type(
         .zip(arguments.iter().map(|t| t.as_type()))
         .collect();
     materialize(ty, &bindings, Some(tables))
+}
+/// A copy of a type, with what later lines fixed filled in from `tables`.
+pub(super) fn filled(ty: &Type, tables: Option<&hir::Tables>) -> Type {
+    materialize(ty, &[], tables)
 }
 
 /// The meaning a value's tag names: a record's, or the prelude's for a

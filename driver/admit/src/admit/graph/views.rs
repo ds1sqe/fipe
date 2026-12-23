@@ -315,7 +315,7 @@ impl<'a> Trace<'a> {
                 let prelude = Rc::clone(&self.prelude);
                 let mut admitted = InputRoots::typed(
                     value,
-                    &expected.0[0],
+                    (&expected.0[0], false),
                     &program.tables.borrow(),
                     &prelude,
                     meter,

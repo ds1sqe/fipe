@@ -46,6 +46,7 @@ impl<'a> InputRoots<'a> {
         })?;
         Ok(roots)
     }
+    /// The callables of an input, a reply or an argument from outside.
     pub(in super::super) fn collect(
         value: &'a Value,
         expected: &hir::Type,
@@ -53,7 +54,29 @@ impl<'a> InputRoots<'a> {
         prelude: &Prelude,
         meter: &Rc<RunMeter>,
     ) -> Result<Self, RunError> {
-        let mut roots = Self::typed(value, expected, tables, prelude, meter)?;
+        Self::typed(value, (expected, true), tables, prelude, meter)?
+            .others(value, tables, meter)
+    }
+    /// The callables of a value that the trace found, which a function holds
+    /// or which was checked when it came in.
+    pub(super) fn held(
+        value: &'a Value,
+        expected: &hir::Type,
+        tables: &hir::Tables,
+        prelude: &Prelude,
+        meter: &Rc<RunMeter>,
+    ) -> Result<Self, RunError> {
+        Self::typed(value, (expected, false), tables, prelude, meter)?
+            .others(value, tables, meter)
+    }
+    /// Add the callables of `value` that have no expected type.
+    fn others(
+        self,
+        value: &'a Value,
+        tables: &hir::Tables,
+        meter: &Rc<RunMeter>,
+    ) -> Result<Self, RunError> {
+        let mut roots = self;
         crate::vm::retained::visit_values(value, meter, |value| {
             machine::value_references(value, tables, meter)?;
             let Value::Function(function) = value else {
@@ -79,7 +102,7 @@ impl<'a> InputRoots<'a> {
     }
     pub(super) fn typed(
         value: &'a Value,
-        expected: &hir::Type,
+        (expected, outside): (&hir::Type, bool),
         tables: &hir::Tables,
         prelude: &Prelude,
         meter: &Rc<RunMeter>,
@@ -89,12 +112,17 @@ impl<'a> InputRoots<'a> {
         };
         let matches = machine::visit_typed(
             value,
-            expected,
+            (expected, outside),
             tables,
             prelude,
             meter,
             |value, expected| {
-                if matches!(expected.0.first(), Some(Type::Function { .. })) {
+                // Below a type parameter a field's type may name one too; such
+                // a function is collected without an expected type.
+                if matches!(expected.0.first(), Some(Type::Function { .. }))
+                    && (!outside
+                        || machine::concrete_type(&expected.0[0], meter)?)
+                {
                     meter.nodes(1)?;
                     meter.edges(1)?;
                     roots.callables.push(CallableRoot {
@@ -160,7 +188,7 @@ impl<'a> InputRoots<'a> {
                     )?;
                     let valid = machine::inspect_typed(
                         value,
-                        &ty.0[0],
+                        (&ty.0[0], false),
                         &program.tables.borrow(),
                         prelude,
                         meter,
@@ -349,7 +377,7 @@ impl<'a> Trace<'a> {
                 return Ok(());
             }
         }
-        let mut roots = InputRoots::collect(
+        let mut roots = InputRoots::held(
             value,
             expected,
             &self.program.tables.borrow(),

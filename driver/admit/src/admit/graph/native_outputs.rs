@@ -109,7 +109,7 @@ impl<'a> Trace<'a> {
         };
         match source {
             ValueSource::Value(value) => {
-                let mut roots = InputRoots::collect(
+                let mut roots = InputRoots::held(
                     value,
                     input,
                     &program.tables.borrow(),
@@ -433,7 +433,7 @@ impl<'a> Trace<'a> {
                 {
                     return Err(invalid());
                 }
-                let mut roots = InputRoots::collect(
+                let mut roots = InputRoots::held(
                     value,
                     input,
                     &program.tables.borrow(),
@@ -595,7 +595,7 @@ impl<'a> Trace<'a> {
             ValueSource::Value(value) => {
                 // Relation checking never substitutes for actual value domains.
                 for expected in [input, result] {
-                    let mut roots = InputRoots::collect(
+                    let mut roots = InputRoots::held(
                         value,
                         expected,
                         &program.tables.borrow(),

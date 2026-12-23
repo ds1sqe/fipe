@@ -65,7 +65,7 @@ impl<'a> Prototype<'a> {
             let mut unknown = false;
             let matches = inspect_typed(
                 value,
-                &projected.0[0],
+                (&projected.0[0], false),
                 tables,
                 prelude,
                 &self.meter,
@@ -353,7 +353,7 @@ impl<'a> Prototype<'a> {
             let projected = self.solved_source(&self.subst, &ty.0[0])?;
             let inspected = inspect_typed(
                 value,
-                &projected.0[0],
+                (&projected.0[0], false),
                 tables,
                 prelude,
                 &self.meter,

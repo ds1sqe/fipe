@@ -17,7 +17,7 @@ mod matches;
 
 use capture::Summary;
 pub(super) use matches::select;
-pub use matches::{concrete, matches};
+pub use matches::{concrete, instance, matches};
 
 /// The creator's exact parameter associations, retained without owning predicate trees.
 pub type Witnesses = Rc<[(usize, Rc<crate::hir::owned::Meaning>)]>;

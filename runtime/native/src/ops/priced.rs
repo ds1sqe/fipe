@@ -254,7 +254,8 @@ fn allocation(value: &Value) -> Option<(u8, usize)> {
 }
 
 /// `data_only`: one unit per value visited and per edge, each shared
-/// allocation once; false at a resource.
+/// allocation once; false at a resource. A pack with no association was
+/// made from data only and is not opened, as in the VM.
 fn data_only(value: &Value, node: usize) -> Result<bool, Faulted> {
     let mut pending = vec![value];
     let mut seen = BTreeSet::new();
@@ -273,7 +274,9 @@ fn data_only(value: &Value, node: usize) -> Result<bool, Faulted> {
                 pay(units(x.fields.len()), node)?;
                 pending.extend(&x.fields);
             }
-            Value::Packed(x) => pending.push(x.value()),
+            Value::Packed(x) if x.association().is_some() => {
+                pending.push(x.value());
+            }
             Value::Function(x) => {
                 pay(units(x.captures.len() + x.filled.len()), node)?;
                 pending.extend(&x.captures);
