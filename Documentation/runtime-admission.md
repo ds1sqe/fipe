@@ -262,8 +262,8 @@ holds a function.
 Such code names what it calls, except when it calls a function value:
 
 ```fipe
-show = self => [1] | map (n => show n)  # a function this body made
-show = self => self.f 1                 # any function of the run
+show = self => [1] | map (n => show n) | join ""  # a function this body made
+show = self => self.f 1                           # any function of the run
 ```
 
 A function value counts as known only when the calling body itself made or
@@ -365,6 +365,7 @@ when nothing in this run calls it: the members it calls must be offered, and
 its code counts against the `RunLimits`, as in one file. What counts is the
 code of all these functions together, long or short: with the default limits
 it may hold some 70 to 90 lines like `[1, 2] | map f | filter g | sum`.
+Each place that passes such a function on counts as well.
 
 An `Admit`, the step that binds one argument to a callee and runs that
 spot's input guards, needs every source of its callee. The callee may be
