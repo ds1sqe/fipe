@@ -146,6 +146,7 @@ case "$mode" in
         done
         cargo_ci run -p fipe --no-default-features --example embed_checked --locked --offline ${profile_arg:+"$profile_arg"}
         cargo_ci run -p fipe --no-default-features --example custom_host_checked --locked --offline ${profile_arg:+"$profile_arg"}
+        cargo_ci run -p fipe --no-default-features --example custom_host_at_call --locked --offline ${profile_arg:+"$profile_arg"}
         cargo_ci run -p fipe --no-default-features --example embed --locked --offline ${profile_arg:+"$profile_arg"}
         cargo_ci run -p fipe --no-default-features --example custom_host --locked --offline ${profile_arg:+"$profile_arg"}
         cargo_ci run -p fipe --no-default-features --example minimal_host --locked --offline ${profile_arg:+"$profile_arg"}

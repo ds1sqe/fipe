@@ -128,8 +128,21 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
         )
     }
 
+    /// What a run starts with whose host calls are looked up as it reaches
+    /// them: the Prelude natives, and no host member yet.
+    fn unproved(
+        prepared: &PreparedProgram,
+        meter: &Rc<RunMeter>,
+    ) -> Result<Proved, RunError> {
+        let mut natives = Vec::new();
+        let tables = prepared.program().tables.borrow();
+        Self::collect_natives(prepared, &tables, &mut natives, meter)?;
+        Ok((Vec::new(), natives, Vec::new()))
+    }
+
     /// Make the checks that need no trace, then trace the complete graph from
     /// the prepared entries and the roots, and bind every reached requirement.
+    /// A machine set by [`Self::at_call`] makes the checks only.
     pub(super) fn prove<'a>(
         &'a self,
         offers: &Offers<'handler, H, R>,
@@ -169,6 +182,9 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
         }
         let program = prepared.program();
         let references = Self::check_entry(prepared, &mut roots, meter)?;
+        if self.at_call {
+            return Self::unproved(prepared, meter);
+        }
         (|| {
             let trace = roots.calls_applied(
                 prepared,
@@ -220,6 +236,9 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
             &mut bodies,
             meter,
         )?;
+        if self.at_call {
+            return Self::unproved(prepared, meter);
+        }
         let trace = roots.calls_root(
             prepared,
             &references,
@@ -412,6 +431,23 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
             meter,
         )?;
         Ok(result)
+    }
+
+    /// The member that a call of `declaration` requires, the selector of its
+    /// offer and whether that offer carries scalars only.
+    pub(super) fn selector_at_call(
+        offers: &Offers<'handler, H, R>,
+        catalog: &Catalog,
+        declaration: usize,
+        at: Locator,
+        meter: &Rc<RunMeter>,
+    ) -> Result<(usize, usize, bool), RunError> {
+        let tables = catalog.tables.borrow();
+        let required =
+            default_selector(&tables, catalog, declaration, at, meter)?;
+        let (selector, scalar) =
+            Self::offered_selector(offers, catalog, required, at, meter)?;
+        Ok((required, selector, scalar))
     }
 
     fn offered_selector(

@@ -4,8 +4,11 @@ use crate::data::{DataError, MetadataError, MetadataKind};
 use crate::work::data::{MetadataAssociation, MetadataCell};
 use crate::work::interface::Call;
 use crate::work::{
-    DataOp, Execution, Host, MetadataReply, Progress, Rc, RefCell, Value,
+    DataOp, Execution, Fault, Host, MetadataReply, Progress, Rc, RefCell, Span,
+    Value,
 };
+use fipe_embed::embed::Outcome;
+use fipe_value::value::Reason;
 
 /// Identifies the owner thread without retaining a payload or data source.
 #[derive(Clone)]
@@ -35,6 +38,23 @@ impl Drop for MetadataPending {
 }
 
 impl Running {
+    /// Run on after the owed call took its answer. A later call that
+    /// `dispatch` refuses ends the run, since the answer is not given back.
+    // ponytail: the Fault has no place in the source; no public way leads here
+    // until a Context can set its machine to look calls up as it makes them.
+    fn run_on(
+        &mut self,
+        host: &Host,
+        outcome: Outcome<Result<Value, Fault>>,
+    ) -> Progress {
+        self.pump(host, outcome).unwrap_or_else(|refusal| {
+            Progress::Done(Err(Fault {
+                span: Span::default(),
+                namespace: 0,
+                reason: Reason::Host(refusal.label()),
+            }))
+        })
+    }
     pub(super) fn capture_metadata(
         &mut self,
         host: &Host,
@@ -217,9 +237,10 @@ impl Execution {
             });
         }
         let result = running.finish_metadata(host, &reply);
+        // It counts against the data limits that the rest of the run needs.
         drop(reply);
         let outcome = running.reply(result);
-        Ok(running.pump(host, outcome))
+        Ok(running.run_on(host, outcome))
     }
     pub fn cancel_metadata(
         &mut self,
@@ -230,6 +251,6 @@ impl Execution {
         running.metadata_cell(host, &ticket.0)?;
         running.pending = None;
         let outcome = running.reply(Err(MetadataError::Cancelled.label()));
-        Ok(running.pump(host, outcome))
+        Ok(running.run_on(host, outcome))
     }
 }

@@ -731,7 +731,7 @@ fn start_read_defers_when_another_start_spends_the_pass_attempt() {
                     break;
                 }
                 let Route::Reply(result) =
-                    running.dispatch(&fixture.host, request)
+                    running.dispatch(&fixture.host, request).unwrap()
                 else {
                     panic!("inline acquisition")
                 };

@@ -21,7 +21,9 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
     /// each accepted reply carrying a callable. This covers everything
     /// still reachable. Success advances the epoch and installs the new
     /// offers. An owed call keeps its original handler and `CallId` until
-    /// it retires, even if it has yet to be dispatched.
+    /// it retires, even if it has yet to be dispatched. A machine set by
+    /// [`Self::at_call`] does not follow the calls of a paused run: each
+    /// later one is looked up in the new offers.
     ///
     /// # Errors
     /// The graph refusals of `begin` (`MissingMember`,

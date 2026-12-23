@@ -230,3 +230,30 @@ fn metadata_task_pairing_preserves_rejected_reply() {
         })
     ));
 }
+/// A machine that looks calls up as it reaches them starts a task whose
+/// member is withheld, so `dispatch` itself refuses.
+#[test]
+fn a_call_that_dispatch_refuses_ends_the_task() {
+    let mut host = Host::with_limits(Limits::default()).unwrap();
+    let mut context = Context::withholding(&["record"]);
+    let mut scope = host.scope(Limits::default()).unwrap();
+    let fine = context.prepare("1").unwrap();
+    let options = OperationOptions::None;
+    let (task, _) = scope
+        .execute(&mut context, &mut host, &fine, None, options)
+        .unwrap();
+    let record = context.prepare("data.record \"r\"").unwrap();
+    let offers = context.offers.clone();
+    let mut machine =
+        crate::work::interface::Machine::new(offers, None).at_call();
+    machine.begin(&record.code, RunLimits::default()).unwrap();
+    scope.entries[0].running.borrow_mut().machine = machine;
+    let refused = (0..100).find_map(|_| scope.drive(&mut host).err());
+    assert_eq!(refused, Some(Refusal::Member));
+    assert!(host.state.borrow().active_scope.is_none());
+    let ScopedProgress::Done(done) = scope.observe(&mut host, &task).unwrap()
+    else {
+        panic!("the task ends")
+    };
+    assert!(matches!(done.end, TaskEnd::Cancelled { .. }));
+}

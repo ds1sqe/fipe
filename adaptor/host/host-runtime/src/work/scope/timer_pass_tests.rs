@@ -106,7 +106,8 @@ fn stage_start_request(running: &mut Running, host: &Host) {
             if !inline_acquisition {
                 break;
             }
-            let Route::Reply(result) = running.dispatch(host, request) else {
+            let Route::Reply(result) = running.dispatch(host, request).unwrap()
+            else {
                 panic!("inline stream acquisition");
             };
             running

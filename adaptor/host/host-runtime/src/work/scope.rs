@@ -720,7 +720,10 @@ impl Scope {
             || (class == Class::Delivery
                 && pass.deliveries >= self.limits.deliveries);
         if !deferred {
-            match running.dispatch(host, request) {
+            let route = running
+                .dispatch(host, request)
+                .or_else(|e| abort(host, e))?;
+            match route {
                 Route::Pending(_) => {}
                 #[cfg(feature = "data")]
                 Route::Metadata(_) => {}
@@ -794,7 +797,7 @@ impl Scope {
     }
 }
 /// End a pass early on a refusal, releasing its per-pass Host state.
-fn abort(host: &Host, error: Refusal) -> Result<(), Refusal> {
+fn abort<T>(host: &Host, error: Refusal) -> Result<T, Refusal> {
     let mut state = host.state.borrow_mut();
     state.active_scope = None;
     state.pass_attempts = None;

@@ -91,6 +91,8 @@ pub struct CheckedMachine<'handler, H, R> {
     pub(super) identity: Rc<()>,
     pub(super) terminal: Option<super::transfer::Terminal>,
     data_entry: bool,
+    /// Host calls are looked up when they are reached, not traced before.
+    at_call: bool,
     runs: u64,
     requests: u64,
     /// Per counter, the largest charge of an accepting entry meter since
@@ -106,14 +108,15 @@ struct Installed<'handler, H, R> {
     /// The offers used to admit this run and their epoch.
     offers: Rc<Offers<'handler, H, R>>,
     epoch: u64,
-    /// Each admitted host declaration paired with its offer selector.
+    /// Each admitted host declaration paired with its offer selector. A run
+    /// that looks calls up as it reaches them adds each member it finds.
     hosts: Vec<(usize, usize)>,
     /// For a run an external engine executes: each direct call site of an
     /// admitted Host declaration.
     external: Option<Vec<ExternalSite>>,
     /// Intrinsic declarations whose natives are installed.
     natives: Vec<usize>,
-    /// Generic scalar transports the gate could only check at the actual call.
+    /// Scalar transports still to be checked at each actual call.
     deferred: Vec<Deferred>,
     /// Replacing offers rechecks these live roots. They include the input
     /// and each accepted reply carrying a callable, with its owed type.
@@ -192,9 +195,11 @@ struct OwedCall<'handler, H, R> {
     request: Request,
     declaration: usize,
     offers: Rc<Offers<'handler, H, R>>,
-    selector: usize,
+    /// `None` until `dispatch` looks up a member the run was not proved for.
+    selector: Option<usize>,
     deferred: Vec<Deferred>,
     dispatched: bool,
+    /// The reply must hold data only.
     ordinary_reply: bool,
 }
 impl<'handler, H, R> CheckedMachine<'handler, H, R> {
@@ -215,11 +220,87 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
             identity: Rc::new(()),
             terminal: None,
             data_entry: false,
+            at_call: false,
             runs: 0,
             requests: 0,
             #[cfg(test)]
             peak: core::cell::Cell::default(),
         }
+    }
+
+    /// This machine, set to look up the offer of each host call when the run
+    /// reaches it instead of following every call before the run starts.
+    ///
+    /// A run then starts without a proof of its host calls: a program that a
+    /// proof refuses may start, and host calls may be made before one that
+    /// has no offer. For that one [`Self::dispatch`] returns the refusal a
+    /// proof gives (`MissingMember`, `IncompatibleDeclaration` or
+    /// `UnsupportedTransport`), and no handler runs. The call stays
+    /// waiting; [`Self::abandon`] ends the run. The types of the input, of
+    /// each reply and of the parts of their functions are checked as before.
+    /// Each reply of a `Transport::Data` offer must hold data only. With
+    /// [`Self::run_with_input_from`] the input is read before a later call
+    /// is refused.
+    ///
+    /// The setting is for the life of the machine. A machine imported with
+    /// code holds only the code that a proof has reached, so its runs are
+    /// still proved; one imported with plain data takes the setting.
+    /// [`Self::begin_external`] refuses a machine with it.
+    ///
+    /// ```
+    /// use fipe_admit::admit::{
+    ///     CheckedDeclarations, CheckedMachine, Executable, Limits,
+    ///     OfferLimits, Offers, ProducerLimits, RunError, RunLimits,
+    /// };
+    /// use fipe_check::check;
+    /// use fipe_semantic::decl::Declarations;
+    /// use std::rc::Rc;
+    ///
+    /// let mut declarations = Declarations::new();
+    /// declarations.module("net", "pub tcp: Integer -> Integer").unwrap();
+    /// let code = Executable::check_script(
+    ///     "use net\nnet.tcp 1",
+    ///     "main",
+    ///     vec![],
+    ///     &declarations,
+    ///     check::Options::default(),
+    ///     Limits::default(),
+    ///     ProducerLimits::default(),
+    /// )
+    /// .unwrap()
+    /// .into_executable()
+    /// .unwrap();
+    /// let checked =
+    ///     CheckedDeclarations::check(&declarations, &[], Limits::default())
+    ///         .unwrap();
+    /// // The host offers nothing.
+    /// let offers = Rc::new(
+    ///     Offers::<(), ()>::new(checked, vec![], OfferLimits::default())
+    ///         .unwrap(),
+    /// );
+    /// let limits = RunLimits::default();
+    ///
+    /// let mut proved = CheckedMachine::new(Rc::clone(&offers), None);
+    /// assert!(matches!(
+    ///     proved.run(&code, limits),
+    ///     Err(RunError::MissingMember { .. })
+    /// ));
+    ///
+    /// let mut machine = CheckedMachine::new(offers, None).at_call();
+    /// machine.run(&code, limits).unwrap(); // stops at the call
+    /// assert!(matches!(
+    ///     machine.dispatch(&mut (), limits),
+    ///     Err(RunError::MissingMember { .. })
+    /// ));
+    /// assert!(machine.abandon());
+    /// ```
+    #[must_use]
+    pub fn at_call(mut self) -> Self {
+        self.at_call = self
+            .installed
+            .as_ref()
+            .is_none_or(|installed| installed.coverage.is_none());
+        self
     }
 
     #[cfg(test)]
@@ -299,8 +380,19 @@ enum TransportPlace {
     Result,
 }
 
+impl TransportPlace {
+    const fn parameter(self) -> Option<usize> {
+        match self {
+            Self::Parameter(position) => Some(position),
+            Self::Result => None,
+        }
+    }
+}
+
 #[cfg(test)]
 mod admitted_tests;
+#[cfg(test)]
+mod at_call_tests;
 #[cfg(test)]
 mod bounds_tests;
 #[cfg(test)]

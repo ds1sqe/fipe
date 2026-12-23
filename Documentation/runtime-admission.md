@@ -4,7 +4,9 @@ The guarded runtime proves a whole run before any Host handler runs. A run is
 admitted only when every Host member it can reach, through its code, its input
 and every callback a reply hands back, is implemented by the Host's handler
 table with a compatible contract and a supported transport. Otherwise it is
-refused with a typed error and the machine is left exactly as it was.
+refused with a typed error and the machine is left exactly as it was. A host can
+choose to have its calls checked [one by one](#when-host-calls-are-checked)
+instead, as the run makes them.
 
 The legacy `vm::Machine` path in the [embedding API](api/09-embed.md) runs any
 compiled program and discovers a missing handler only when its request arrives,
@@ -60,7 +62,7 @@ Offer::new(member: CheckedDeclaration, transport: Transport,
 Offers::new(checked_declarations: CheckedDeclarations, offer_rows: Vec<Offer<'p, H, R>>, limits: OfferLimits)
     -> Result<Offers<'p, H, R>, RunError>
 CheckedMachine::new(offers: Rc<Offers<'p, H, R>>, fuel: Option<u64>) -> CheckedMachine<'p, H, R>
-Transport = Value | Scalar
+Transport = Value | Scalar | Data
 ~~~
 
 `selector` indexes `checked_declarations.members()`.
@@ -84,6 +86,12 @@ meter (see [Limits](#limits)).
 callbacks. `Transport::Scalar` carries only `()`, `Bool`, `Integer`, `F32`,
 `F64` and `String` in every parameter and the result. Dispatch checks each
 generic parameter or result of a scalar offer against the actual call.
+`Transport::Data` takes any argument, and its handler replies with data only:
+scalars, records and containers of them, no function, packed value or resource.
+A script's run that can reach offers of data only may pay a lower resource price,
+if its types allow it too. With a proof, a reply is checked to be data
+(`InvalidReply`) only in a run that gets this price; in any other it is compared
+with its type. [At the call](#when-host-calls-are-checked) it is always checked.
 
 Sources: [`Offer::new`](../driver/host-contract/src/offers.rs),
 [`Offers::new`](../driver/host-contract/src/offers.rs),
@@ -91,11 +99,90 @@ Sources: [`Offer::new`](../driver/host-contract/src/offers.rs),
 [`CheckedMachine::prove_calls`](../driver/admit/src/admit/runtime.rs),
 [`CheckedMachine::dispatch`](../driver/admit/src/admit/runtime.rs).
 
+## When Host calls are checked
+
+The host chooses when the Host calls of a run are checked:
+
+| Setting | The check |
+| --- | --- |
+| each run (the default) | `begin` or `run` proves all calls before the run starts. |
+| once, kept | `Executable::admit` proves them once and each `Admitted::start` uses the result ([Admitted](#admitted)). For a program without an input, run many times. |
+| at the call | `CheckedMachine::new(offers, fuel).at_call()` starts the run without a proof. `dispatch` looks up the offer of each call. |
+
+~~~text
+CheckedMachine::at_call(self) -> CheckedMachine<'p, H, R>
+~~~
+
+The setting is for the life of the machine. Everything on this page describes the
+default; this section says what "at the call" changes.
+
+**Always checked**, before the program uses the value or a handler runs:
+
+- the code, the input's arity, and the type and content of the input;
+- the type and content of each reply, and for an offer of `Transport::Data` that
+  it is data;
+- the parts of each function in an input or a reply, but not the content of a
+  packed value that the function holds;
+- for each call: that it has an offer (`MissingMember`), that the offer's
+  declaration is the source's (`IncompatibleDeclaration`), and that a scalar
+  transport can carry every argument and the result (`UnsupportedTransport`).
+
+A call that is refused stays waiting, and no handler runs for it. `dispatch` gives
+the same error again, also after `replace_offers`, as a waiting call keeps its
+offers. `abandon` ends the run, and the machine can start the next one.
+
+A proof checks replies to be data only in a run that gets the lower resource price.
+Nobody knows that at the call, so there each reply of an offer of data is checked,
+also one that a proved run at the full price takes.
+
+**Lost at the call:**
+
+- [Delayed input](#delayed-input) is read before a later call is refused. With a
+  proof the refusal comes first, and nothing is read.
+- Earlier calls of the run may already have had their effects when a later one is
+  refused.
+- A program that a proof refuses starts: one with a call that has no offer, also
+  if the run never makes it, and one refused as `Incomplete`, or for a
+  `LimitExceeded` of the trace. A packed reply that a proof cannot follow is
+  delivered.
+- The proof also notices code that the compiler did not make right, such as a call
+  without a known target or a Prelude member without its native. At the call this is
+  not looked for: such a run ends with an error where it meets the code.
+- A program that would pay the lower resource price, because every offer it
+  reaches is known to return data only, pays the full price in VM fuel.
+
+The machine keeps the offer it found, so a second call of a member is not looked up
+again until `replace_offers`. `replace_offers` during a pause follows no calls:
+each later one is looked up in the new offers. A machine made by
+[`import`](#private-checked-transfer) of code holds only the code that a proof
+reached, so its runs are always proved; one made by an import of plain data holds
+none and takes the setting. `begin_external` refuses a machine with this setting
+(`InvalidCall`), because the external engine needs the offers a proof finds.
+
+[`examples/custom_host_at_call.rs`](../examples/custom_host_at_call.rs) runs one
+script under the three settings. The host offers `save` and not `send`:
+
+```sh
+cargo run -p fipe --example custom_host_at_call
+```
+
+```text
+each run: MissingMember, 0 saved
+once, kept: MissingMember, 0 saved
+at the call: MissingMember, 1 saved
+the next run: Int(3), 2 saved
+```
+
+Sources: [`CheckedMachine::at_call`](../driver/admit/src/admit/runtime.rs),
+[`CheckedMachine::find_offer`](../driver/admit/src/admit/runtime/drive.rs).
+
 ## What admission guarantees
 
 Every run entry, `begin`, `begin_with_input`, `run` and `run_with_input`, goes
 through one gate. There is no shortcut entry and no placeholder that admits a
-run while part of its graph is unchecked. The gate checks, in this order:
+run while part of its graph is unchecked. Only a machine set by
+[`at_call`](#when-host-calls-are-checked) leaves step 4 out. The gate checks, in
+this order:
 
 1. **Code.** The `Executable` comes from a live `CheckedSession`, and its indexes
    agree with the code this machine already joined. A new run selects the newest
@@ -536,9 +623,10 @@ it. `run_with_input_from` and `begin_with_input_from` take a reader instead of a
 value and keep this order:
 
 1. The pure gate: the code authenticates, the last line takes exactly one input
-   (`InputArity`), and the graph is proved. For a `String` or `Vec<U8>` spot
-   the graph includes main's result applied to an empty input of that kind,
-   which carries no code. No handler and no reader runs.
+   (`InputArity`), and the graph is proved
+   ([at the call](#when-host-calls-are-checked) it is not). For a `String` or
+   `Vec<U8>` spot the graph includes main's result applied to an empty input of
+   that kind, which carries no code. No handler and no reader runs.
 2. The reader is called exactly once with the spot's `InputDescriptor`: `Text`,
    `Bytes` or `Other`. Core performs no I/O.
 3. The complete gate of `run_with_input` proves the actual value against the
@@ -599,14 +687,15 @@ the handler and a fresh `CallId` until the call is answered. Meanwhile,
 `next_stop` reports the same `Request` again without stepping. If no run
 has begun or the run has ended, it returns `InvalidCall`. A request without
 an admitted handler would give `InvalidContract`. Admission traces every
-call and finds a handler or refuses the run as `Incomplete`.
+call and finds a handler or refuses the run as `Incomplete`. At the call,
+`next_stop` reports the request and `dispatch` finds the handler.
 
 ### dispatch
 
 `dispatch` checks, without side effects: a call is owed (`InvalidCall`), it was
 not dispatched yet (`AlreadyDispatched`), and each generic Scalar transport fits
-the actual arguments (`UnsupportedTransport`). It then marks the call dispatched
-and invokes the call's original handler exactly once. A repeat, even after a
+the actual arguments (`UnsupportedTransport`). At the call it first finds the
+call's offer. It then marks the call dispatched and invokes the call's original handler exactly once. A repeat, even after a
 handler panic, cannot run it twice. The result is `Dispatched<R>`: the handler's
 own `R`, unchecked, and the call's `CallId`.
 
@@ -633,7 +722,7 @@ Both take the call's `CallId` and run the same preflight first:
    `InvalidReply`. A resource issued for another session is refused here.
 4. When the value carries a function, admission traces its graph against
    the current offers. The same `Incomplete` refusal applies. The run keeps
-   the handlers found for the new calls.
+   the handlers found for the new calls. At the call this step is left out.
 
 The preflight reads the machine through shared borrows, so every refusal leaves
 the waiting call, the owed call, the offers and fuel intact, and the same call
@@ -652,8 +741,8 @@ consumes the terminal result.
 
 A run is paused from `begin` until it ends, even when no call is owed and no
 stop is queued. Before changing any state, the machine checks the paused
-run against the new offers. It revisits the graph traced from the run's
-entries, input and every accepted reply that carried a callback. The same
+run against the new offers ([at the call](#when-host-calls-are-checked) it does
+not). It revisits the graph traced from the run's entries, input and every accepted reply that carried a callback. The same
 `Incomplete` refusal applies. On success the epoch advances and subsequent
 requests and reply code use the new offers. A call already owed keeps
 its `CallId` and original handler until it retires, even if dispatch has
@@ -939,7 +1028,9 @@ reserves each charge before work begins. Exceeding a bound gives
 `LimitExceeded { bound }` and the entry's usual refusal guarantees. Every entry
 charges before its first mutation, and `begin`'s proof already pays at least
 each later step's handler lookup, so a run that `begin` admitted does not exceed
-the same limits while stepping.
+the same limits while stepping. At the call, `dispatch` pays the lookup of a
+member's first call on its own meter and can give `LimitExceeded`; the call then
+waits for a `dispatch` with a larger limit.
 
 A `CheckedSession` checks its declarations once per file set. The line,
 reply or withdrawal that builds the cache pays for the whole check on its
@@ -997,7 +1088,8 @@ each shape.
 
 ## Errors
 
-`RunError` refusals come before effects. A runtime failure after admission is a
+`RunError` refusals come before effects, except at the call, where a later call
+can be refused after earlier ones were served. A runtime failure after admission is a
 `vm::Fault` inside `Outcome::Done`, never a `RunError`.
 
 | `RunError` | Meaning |

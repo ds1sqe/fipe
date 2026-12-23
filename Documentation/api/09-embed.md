@@ -506,6 +506,7 @@ CheckedSession::new(Declarations, check::Options, Limits, ProducerLimits)
     -> Result<CheckedSession, PrepareError>
 CheckedSession::line(&mut self, &str) -> Outcome<Result<CheckedReport, PrepareError>>
 CheckedMachine::new(Rc<Offers<'p, H, R>>, fuel: Option<u64>) -> CheckedMachine<'p, H, R>
+CheckedMachine::at_call(self) -> CheckedMachine<'p, H, R>
 CheckedMachine::run(&mut self, &Executable, RunLimits)
     -> Result<Outcome<Result<Value, Fault>>, RunError>
 CheckedMachine::dispatch(&mut self, &mut H, RunLimits) -> Result<Dispatched<R>, RunError>
@@ -573,6 +574,16 @@ A program that starts many times proves its run once: `Executable::admit`
 returns an `Admitted` value, and each `Admitted::start` makes a new machine
 with the run begun and no proof ([runtime admission](../runtime-admission.md#admitted)).
 
+A program with a new source each time, such as a line of a session, has no proof
+to keep. `CheckedMachine::new(offers, fuel).at_call()` makes a machine that
+starts a run without following its calls and looks up the offer of each Host
+call when `dispatch` gets it. A Host call with no offer is then refused by
+`dispatch`, maybe after others were served.
+[Runtime admission](../runtime-admission.md#when-host-calls-are-checked) compares
+the three settings, and
+[`examples/custom_host_at_call.rs`](../../examples/custom_host_at_call.rs) shows
+them on one script.
+
 A script read from files is checked with `Executable::check_script` (the
 semantics of `check::check_at`), and stream input is read only after the gate
 with `run_with_input_from`. Each handler receives a `HostCall` with the
@@ -602,10 +613,10 @@ after others were checked is not compiled again.
 
 A handler may return any `R`; the driver turns it into a `Reply`. An admission
 refusal of a run, a dispatch or a reply returns a `RunError` before any effect
-and leaves the machine, including any owed call, unchanged. A run that reaches a
-walk the admission graph does not model yet, such as a free `read` into a type
-with a written `read` row, is refused as `Incomplete`; runtime admission lists
-those walks. A refinement's `where` test that runs at an argument, a gate
+of its own and leaves the machine, including any owed call, unchanged. A run
+that reaches a walk the admission graph does not model yet, such as a free
+`read` into a type with a written `read` row, is refused as `Incomplete`;
+runtime admission lists those walks. A refinement's `where` test that runs at an argument, a gate
 pattern or a `read` is traced like any other code.
 
 ### A minimal application Host

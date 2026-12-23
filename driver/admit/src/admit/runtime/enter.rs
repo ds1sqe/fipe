@@ -425,8 +425,11 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
         let ordinary = fresh
             && match code.2.map(|proof| proof.ingress) {
                 Some(Ingress::Ordinary) => true,
+                // The lower price needs every offer the run can reach. The
+                // reply of each data offer is still checked to be data.
                 Some(Ingress::Data) => {
-                    self.offers.data_handlers(&hosts, &meter)?
+                    !self.at_call
+                        && self.offers.data_handlers(&hosts, &meter)?
                 }
                 _ => false,
             };

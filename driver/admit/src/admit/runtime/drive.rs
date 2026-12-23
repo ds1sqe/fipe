@@ -9,9 +9,10 @@ use super::{
     RunError, RunMeter, TransportPlace, Value,
 };
 use crate::{
-    admit::{AcquireError, Dispatched, HostCall, InputDescriptor},
+    admit::{AcquireError, Dispatched, HostCall, InputDescriptor, Transport},
     embed::{Outcome, Reply, Request},
     meter::Locator,
+    types::Type,
     vm::Stop,
 };
 use alloc::{rc::Rc, vec::Vec};
@@ -50,7 +51,8 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
     ///
     /// # Errors
     /// `InvalidCall` if no run can stop, or `InvalidContract` if the machine
-    /// emits a host call for which admission selected no handler.
+    /// emits a host call for which admission selected no handler. A machine
+    /// set by [`Self::at_call`] looks for the handler in [`Self::dispatch`].
     pub fn next_stop(
         &mut self,
         limits: super::RunLimits,
@@ -113,8 +115,10 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
             .iter()
             .rev()
             .find(|(original, _)| original == declaration)
-            .map(|(_, bound)| *bound)
-            .ok_or(RunError::InvalidContract { at })?;
+            .map(|(_, bound)| *bound);
+        if selector.is_none() && !self.at_call {
+            return Err(RunError::InvalidContract { at });
+        }
         let deferred = installed
             .deferred
             .iter()
@@ -160,12 +164,16 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
     /// # Errors
     /// `InvalidCall` without an owed call, `AlreadyDispatched` on a repeat,
     /// `UnsupportedTransport` for an actual non-scalar deferred transport.
+    /// On a machine set by [`Self::at_call`] also `MissingMember` and
+    /// `IncompatibleDeclaration`. No handler runs on any refusal, and the
+    /// call stays waiting.
     pub fn dispatch(
         &mut self,
         host: &mut H,
         limits: super::RunLimits,
     ) -> Result<Dispatched<R>, RunError> {
         let meter = Rc::new(RunMeter::new(limits));
+        self.find_offer(&meter)?;
         let waiting = super::machine::waiting(&self.machine);
         let owed = self
             .owed
@@ -191,14 +199,10 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
         };
         for obligation in &owed.deferred {
             meter.work(1)?;
-            let parameter = match obligation.place {
-                TransportPlace::Parameter(position) => Some(position),
-                TransportPlace::Result => None,
-            };
             if !super::machine::pending_scalar(
                 &self.machine,
                 arguments,
-                parameter,
+                obligation.place.parameter(),
             ) {
                 return Err(RunError::UnsupportedTransport {
                     required: obligation.required,
@@ -210,9 +214,13 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
             super::machine::pending_shape(&self.machine)
                 .ok_or(RunError::InvalidContract { at })?;
         let offers = Rc::clone(&owed.offers);
+        let selector = owed.selector.ok_or(RunError::InvalidContract { at })?;
         let offer = offers
-            .offer(owed.selector, &meter)?
+            .offer(selector, &meter)?
             .ok_or(RunError::InvalidContract { at })?;
+        // With a proof this is known for the whole run, or not at all.
+        owed.ordinary_reply |=
+            self.at_call && offer.transport() == Transport::Data;
         let program = self
             .machine
             .program()
@@ -253,7 +261,7 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
             host,
             HostCall {
                 declaration: owed.declaration,
-                selector: owed.selector,
+                selector,
                 site,
                 namespace,
                 tables: &tables,
@@ -269,6 +277,86 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
         let call = owed.call.clone();
         self.spent(&meter);
         Ok(Dispatched { call, result })
+    }
+
+    /// Look up the offer of an owed call whose member the run was not proved
+    /// for, and keep it with its transport checks for this call and for the
+    /// later calls of the member. Nothing is kept on a refusal.
+    fn find_offer(&mut self, meter: &Rc<RunMeter>) -> Result<(), RunError> {
+        let waiting = super::machine::waiting(&self.machine);
+        let owed = self
+            .owed
+            .as_mut()
+            .filter(|owed| waiting && owed.selector.is_none());
+        let (Some(owed), Some(installed)) = (owed, self.installed.as_mut())
+        else {
+            return Ok(());
+        };
+        let at = Locator {
+            span: super::machine::pending_site(&self.machine)
+                .unwrap_or_default(),
+            ..Locator::default()
+        };
+        let declaration = owed.declaration;
+        let (required, selector, scalar) = Self::selector_at_call(
+            &owed.offers,
+            &installed.catalog,
+            declaration,
+            at,
+            meter,
+        )?;
+        let mut deferred = Vec::new();
+        // A place declared with one type is settled by this call; one of a
+        // type parameter is checked at each.
+        let mut open = Vec::new();
+        if scalar {
+            let (parameters, _, _) =
+                super::machine::pending_shape(&self.machine)
+                    .ok_or(RunError::InvalidContract { at })?;
+            let mut declared = &installed
+                .catalog
+                .checked_declarations
+                .members()
+                .get(required)
+                .ok_or(RunError::InvalidContract { at })?
+                .scheme
+                .ty;
+            let places = (0..parameters.len())
+                .map(TransportPlace::Parameter)
+                .chain(core::iter::once(TransportPlace::Result));
+            for place in places {
+                meter.edges(1)?;
+                let check = Deferred {
+                    declaration,
+                    place,
+                    required,
+                };
+                deferred.push(check);
+                let ty = match (place, declared) {
+                    (
+                        TransportPlace::Parameter(_),
+                        Type::Function { parameter, result },
+                    ) => {
+                        declared = result;
+                        parameter
+                    }
+                    _ => declared,
+                };
+                if !matches!(ty, Type::Unit | Type::Named { .. }) {
+                    open.push(check);
+                }
+            }
+        }
+        // A call that waited while the offers were replaced keeps its own;
+        // later calls of the member use the new ones.
+        if Rc::ptr_eq(&owed.offers, &installed.offers) {
+            meter.edges(1)?;
+            installed.hosts.push((declaration, selector));
+            installed.deferred.append(&mut open);
+        }
+        owed.selector = Some(selector);
+        owed.deferred = deferred;
+        Ok(())
     }
 
     /// Check a reply without consuming it (C8). The call must be current
@@ -328,6 +416,10 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
                 meter,
             )
             .map_err(reply_error)?;
+        if self.at_call {
+            // Only the proof for replaced offers reads the replies again.
+            return Ok(None);
+        }
         let mut plan = ReplyPlan {
             hosts: Vec::new(),
             deferred: Vec::new(),

@@ -20,8 +20,9 @@ use alloc::{boxed::Box, rc::Rc, vec::Vec};
 pub enum Transport {
     Value,
     Scalar,
-    /// The handler returns only scalar, record and container data. The reply
-    /// gate checks this policy before committing a reply to a standalone run.
+    /// The handler returns only scalar, record and container data. With a
+    /// proof, a reply is checked for this only in a run that gets the lower
+    /// resource price; on a machine set by `CheckedMachine::at_call`, always.
     Data,
 }
 

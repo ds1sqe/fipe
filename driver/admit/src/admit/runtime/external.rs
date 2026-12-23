@@ -1,8 +1,6 @@
 //! Admission and Host call dispatch for runs executed by an external engine.
 
-use super::{
-    CheckedMachine, Executable, RunError, RunMeter, TransportPlace, Value,
-};
+use super::{CheckedMachine, Executable, RunError, RunMeter, Value};
 use crate::{
     admit::{AcquireError, HostCall, InputDescriptor},
     meter::Locator,
@@ -69,13 +67,17 @@ impl<H, R> CheckedMachine<'_, H, R> {
     ///
     /// # Errors
     /// As [`Self::begin_with_input_from`]; every refusal precedes any
-    /// install, and no handler runs here.
+    /// install, and no handler runs here. `InvalidCall` on a machine set by
+    /// [`Self::at_call`]: the engine needs the offers a proof finds.
     pub fn begin_external<E>(
         &mut self,
         code: &Executable,
         limits: super::RunLimits,
         read: impl FnOnce(InputDescriptor) -> Result<Value, E>,
     ) -> Result<Option<Value>, AcquireError<E>> {
+        if self.at_call {
+            return Err(RunError::InvalidCall.into());
+        }
         let input = match self.input_gate(code, limits)? {
             Some(descriptor) => {
                 Some(read(descriptor).map_err(AcquireError::Reader)?)
@@ -162,16 +164,12 @@ impl<H, R> CheckedMachine<'_, H, R> {
             if obligation.declaration != call.declaration {
                 continue;
             }
-            let parameter = match obligation.place {
-                TransportPlace::Parameter(position) => Some(position),
-                TransportPlace::Result => None,
-            };
             if !super::machine::scalar_transport(
                 &self.machine,
                 call.arguments,
                 call.parameters,
                 call.result,
-                parameter,
+                obligation.place.parameter(),
             ) {
                 return Err(RunError::UnsupportedTransport {
                     required: obligation.required,

@@ -114,14 +114,23 @@ impl Running {
         }
     }
     /// Dispatch the owed request and route the description the handler returns.
-    pub(super) fn dispatch(&mut self, host: &Host, request: Request) -> Route {
+    pub(super) fn dispatch(
+        &mut self,
+        host: &Host,
+        request: Request,
+    ) -> Result<Route, Refusal> {
         let (id, call) = self
             .machine
             .dispatch(&mut (), RunLimits::default())
-            .unwrap()
+            .map_err(|error| {
+                // Nothing will answer the call; as in `answer`, the scope
+                // must cancel at its next checkpoint.
+                self.valid = false;
+                refusal(&error)
+            })?
             .into_parts();
         self.call = Some(id);
-        self.route(host, &call, request)
+        Ok(self.route(host, &call, request))
     }
     /// Reply to the owed call and run on. A value Core refuses becomes a
     /// Host failure at the call.
@@ -166,18 +175,19 @@ impl Running {
         &mut self,
         host: &Host,
         mut outcome: Outcome<Result<Value, Fault>>,
-    ) -> Progress {
+    ) -> Result<Progress, Refusal> {
         loop {
             match outcome {
-                Outcome::Done(result) => return Progress::Done(result),
-                Outcome::Request(request) => match self.dispatch(host, request)
+                Outcome::Done(result) => return Ok(Progress::Done(result)),
+                Outcome::Request(request) => match self
+                    .dispatch(host, request)?
                 {
                     #[cfg(feature = "data")]
                     Route::Metadata(ticket) => {
-                        return Progress::Metadata(ticket)
+                        return Ok(Progress::Metadata(ticket))
                     }
                     Route::Pending(observer) => {
-                        return Progress::Pending(observer)
+                        return Ok(Progress::Pending(observer))
                     }
                     Route::Encoded(result) => {
                         outcome = self.reply(result);
@@ -231,6 +241,6 @@ impl Execution {
             return Ok(Progress::Pending(observer.clone()));
         };
         let outcome = running.reply(result);
-        Ok(running.pump(host, outcome))
+        running.pump(host, outcome)
     }
 }

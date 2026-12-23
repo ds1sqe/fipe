@@ -63,7 +63,7 @@ fn next_stop_reports_owed_host_call_with_bound_entry() {
     let owed = owner.owed.as_ref().unwrap();
     assert_eq!(owed.request, emitted, "the emitted owned Request is kept");
     assert_eq!(owed.declaration, *declaration);
-    assert_eq!(owed.selector, selector(&owner.offers, "write"));
+    assert_eq!(owed.selector, Some(selector(&owner.offers, "write")));
     assert!(
         Rc::ptr_eq(&owed.offers, &owner.offers),
         "bound to its original profile"

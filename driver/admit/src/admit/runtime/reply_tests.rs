@@ -39,7 +39,7 @@ fn state(owner: &Owner) -> (String, Request, usize, bool, usize, usize) {
     (
         format!("{:?}", owner.machine),
         owed.request.clone(),
-        owed.selector,
+        owed.selector.unwrap(),
         owed.dispatched,
         Rc::as_ptr(&owner.offers).cast::<()>() as usize,
         installed.hosts.len(),

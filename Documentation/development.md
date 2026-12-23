@@ -385,6 +385,7 @@ x86-64 Linux. LLVM integration uses `clang-23` or `FIPE_CLANG`.
 cargo build -p fipe -p fipe-lsp -p fipe-dap --release --locked --offline
 cargo run --locked --offline -p fipe --example embed_checked
 cargo run --locked --offline -p fipe --example custom_host_checked
+cargo run --locked --offline -p fipe --example custom_host_at_call
 cargo run --locked --offline -p fipe -- run Documentation/examples/hello.fipe
 ```
 

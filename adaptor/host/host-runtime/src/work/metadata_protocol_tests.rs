@@ -5,8 +5,16 @@
 use super::*;
 use crate::data::{DataGrants, DataLimits, MetadataError, SharedRecord};
 use fipe_value::value;
+const REQUEST: &str = "data.request_schema (data.record \"r\")";
 fn setup() -> (SharedRecord, Context, Host, Execution, MetadataTicket) {
-    let r = SharedRecord::new([2, 7], DataLimits::default()).unwrap();
+    let (r, h) = host();
+    waiting(r, h, Context::default())
+}
+fn host() -> (SharedRecord, Host) {
+    host_with(DataLimits::default())
+}
+fn host_with(limits: DataLimits) -> (SharedRecord, Host) {
+    let r = SharedRecord::new([2, 7], limits).unwrap();
     let mut h = Host::default();
     h.register_data(
         "r",
@@ -20,10 +28,14 @@ fn setup() -> (SharedRecord, Context, Host, Execution, MetadataTicket) {
         .0,
     )
     .unwrap();
-    let mut c = Context::default();
-    let p = c
-        .prepare("data.request_schema (data.record \"r\")")
-        .unwrap();
+    (r, h)
+}
+fn waiting(
+    r: SharedRecord,
+    mut h: Host,
+    mut c: Context,
+) -> (SharedRecord, Context, Host, Execution, MetadataTicket) {
+    let p = c.prepare(REQUEST).unwrap();
     let (e, p) = c.execute(&mut h, &p, None).unwrap();
     let Progress::Metadata(t) = p else {
         panic!("metadata")
@@ -147,4 +159,70 @@ fn schema_reservation_replacement_preflight_and_tombstone_are_observable() {
     assert_eq!(active(&h), 0);
     assert_eq!(r.status().unwrap().successful_reads(), 0);
     assert_eq!(replacement.status().unwrap().successful_reads(), 0);
+}
+/// A machine that looks calls up as it reaches them starts a run whose later
+/// member is withheld, so `dispatch` itself refuses.
+#[test]
+fn a_call_that_dispatch_refuses_ends_the_execution() {
+    let start = || {
+        let (r, h) = host();
+        let (r, c, mut h, mut e, t) =
+            waiting(r, h, Context::withholding(&["get"]));
+        assert!(e.cancel_metadata(&mut h, &t).is_ok());
+        e.0.borrow_mut().machine =
+            interface::Machine::new(c.offers.clone(), None).at_call();
+        (r, c, h, e)
+    };
+    let get = "data.get (data.record \"r\")";
+    let (_r, mut c, mut h, mut e) = start();
+    let p = c.prepare(get).unwrap();
+    assert_eq!(e.run(&c, &mut h, &p, None).err(), Some(Refusal::Member));
+    // The machine holds a call that nothing will answer.
+    assert_eq!(e.run(&c, &mut h, &p, None).err(), Some(Refusal::Context));
+
+    let (_r, mut c, mut h, mut e) = start();
+    let text = format!(
+        "{{ n = data.read_schema ({REQUEST}) \"counter\"\nn + ({get}) }}"
+    );
+    let p = c.prepare(&text).unwrap();
+    let Ok(Progress::Metadata(t)) = e.run(&c, &mut h, &p, None) else {
+        panic!("metadata")
+    };
+    let reply = e.take_metadata_reply(&h, &t).unwrap();
+    // The reply was taken, so the refusal of the next call ends the run.
+    let Ok(Progress::Done(Err(fault))) = e.publish_metadata(&mut h, reply)
+    else {
+        panic!("the end of the run")
+    };
+    assert_eq!(fault.reason, value::Reason::Host("Member".into()));
+    assert_eq!(active(&h), 0);
+}
+/// A published reply no longer counts against the data limits when the run
+/// goes on and asks again.
+#[test]
+fn a_second_request_follows_a_published_reply() {
+    let request = "data.request_field (data.request_field \
+                   (data.field (data.record \"r\") \"counter\"))";
+    let after_reads = "{ r = data.record \"r\"
+a = data.schema r
+b = data.schema r
+c = data.schema r
+data.request_field (data.request_field (data.field r \"counter\")) }";
+    for (limits, text) in [
+        (DataLimits::default().observations(1).unwrap(), request),
+        (DataLimits::default(), after_reads),
+    ] {
+        let (_r, mut h) = host_with(limits);
+        let mut c = Context::default();
+        let p = c.prepare(text).unwrap();
+        let (mut e, mut p) = c.execute(&mut h, &p, None).unwrap();
+        for _ in 0..2 {
+            let Progress::Metadata(t) = p else {
+                panic!("metadata")
+            };
+            let reply = e.take_metadata_reply(&h, &t).unwrap();
+            p = e.publish_metadata(&mut h, reply).ok().unwrap();
+        }
+        assert!(matches!(p, Progress::Done(Ok(_))), "{text}");
+    }
 }

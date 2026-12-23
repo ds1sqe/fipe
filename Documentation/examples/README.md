@@ -28,14 +28,18 @@ From the repository root:
 ```sh
 cargo run -p fipe --example embed_checked
 cargo run -p fipe --example custom_host_checked
+cargo run -p fipe --example custom_host_at_call
 ```
 
 [`embed_checked.rs`](../../examples/embed_checked.rs) checks and admits a pure pipeline.
 [`custom_host_checked.rs`](../../examples/custom_host_checked.rs) declares
 `greet` and handles a refusal when the host omits it. The host then offers
 `greet`, dispatches the call and replies. Both examples assert the expected
-result. Replace the literal source with your application's input
-and handle syntax/check errors and Faults instead of using `expect`.
+result. [`custom_host_at_call.rs`](../../examples/custom_host_at_call.rs) runs one
+script under the three
+[times of the check](../runtime-admission.md#when-host-calls-are-checked).
+Replace the literal source with your application's input and handle
+syntax/check errors and Faults instead of using `expect`.
 The legacy [`embed.rs`](../../examples/embed.rs) and
 [`custom_host.rs`](../../examples/custom_host.rs) document the trusted path
 without admission or bound dispatch.

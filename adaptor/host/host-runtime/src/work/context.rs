@@ -262,7 +262,7 @@ impl Context {
             pending: None,
             valid: true,
         };
-        let progress = running.pump(host, outcome);
+        let progress = running.pump(host, outcome)?;
         let execution = Execution(Rc::new(RefCell::new(running)));
         let mut shared = self.shared.borrow_mut();
         shared.executions.retain(|e| e.strong_count() > 0);
@@ -368,7 +368,7 @@ impl Execution {
         .map_err(|error| refusal(&error))?;
         running.source = checked.source.clone();
         running.code = checked.code.clone();
-        Ok(running.pump(host, outcome))
+        running.pump(host, outcome)
     }
 }
 
