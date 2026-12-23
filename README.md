@@ -88,6 +88,11 @@ caller hands over, whatever its name: with `main.fipe` holding
 `use main` and `main.double 21`, `fipe run entry.fipe` prints `42`
 ([specification](Documentation/spec/09-host.md#the-entry)).
 
+A script can compute with the values of its other files: with `helper.fipe`
+holding `pub n: Integer = 3` and `entry.fipe` holding `use helper` and
+`helper.n + 1`, `fipe run entry.fipe` prints `4`. Version 0.2.5 passed
+`fipe check` here and then refused the run with ADM019.
+
 In the REPL, submit an entry with a blank line; `:help` lists commands and
 `:help map` shows a function's documentation and type.
 
@@ -179,6 +184,15 @@ Run it or the [checked custom host](examples/custom_host_checked.rs):
 cargo run -p fipe --example embed_checked
 cargo run -p fipe --example custom_host_checked
 ```
+
+A run may need offers for host members that it does not call. When it shows,
+compares or measures a value at a place such as `x: Show`, the row that runs is
+known only then, so the members that any row of `show` calls must be offered.
+A function of another file that a script lists, returns or passes on needs its
+members too. Version 0.2.5 accepted some of these runs and stopped them at the
+call with `InvalidContract`; now they get `MissingMember` before the start.
+`fipe run` offers every member of its profile
+([runtime admission](Documentation/runtime-admission.md#what-admission-guarantees)).
 
 The custom host first reports `ADM014` because `greet` is declared but not
 bound. No handler runs. It then binds a handler to that exact member,
