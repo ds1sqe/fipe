@@ -191,6 +191,7 @@ known only then, so the members that any row of `show` calls must be offered.
 A function of another file that a script lists, returns or passes on needs its
 members too. Version 0.2.5 accepted some of these runs and stopped them at the
 call with `InvalidContract`; now they get `MissingMember` before the start.
+A run that 0.2.5 completed without such an offer is now refused too.
 `fipe run` offers every member of its profile
 ([runtime admission](Documentation/runtime-admission.md#what-admission-guarantees)).
 
