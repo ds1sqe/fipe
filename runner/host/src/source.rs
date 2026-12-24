@@ -5,7 +5,7 @@ use fipe_ast::ast;
 use fipe_host::SourceProfile;
 use fipe_host_contract::CheckedDeclarations;
 use fipe_lex::lex;
-use fipe_library::library::{self, Prepared, Source};
+use fipe_library::library::{self, Binding, Prepared, Source};
 use fipe_parse::parse;
 use std::cell::OnceCell;
 
@@ -48,7 +48,8 @@ thread_local! {
 /// ```
 pub trait PrepareProfile: crate::sealed::SourceProfile {
     /// The library prepared over [`SourceProfile::declarations`], once per thread;
-    /// Legacy has none.
+    /// Legacy has none. Its sources are parsed and their types are not
+    /// checked here: the check of a script covers the ones it uses.
     ///
     /// # Panics
     /// When the compiled library does not prepare, a defect the tests
@@ -121,23 +122,33 @@ fn library_error(
     format!("the {} library: {message}", profile_name(profile))
 }
 
+/// The compiled-in library of `profile`: its sources and bindings.
+const fn compiled(
+    profile: SourceProfile,
+) -> Option<(&'static [Source<'static>], &'static [Binding<'static>])> {
+    match profile {
+        SourceProfile::Legacy => None,
+        SourceProfile::Standard => {
+            Some((STANDARD_SOURCES, library::env::BINDINGS))
+        }
+        SourceProfile::None => Some((library::SOURCES, &[])),
+    }
+}
+
 impl PrepareProfile for SourceProfile {
     fn prepared(self) -> Option<Prepared> {
-        let (at, sources, bindings) = match self {
-            Self::Legacy => return None,
-            Self::Standard => (0, STANDARD_SOURCES, library::env::BINDINGS),
-            Self::None => (1, library::SOURCES, &[][..]),
-        };
+        let (sources, bindings) = compiled(self)?;
         Some(PREPARED.with(|cells| {
-            cells[at]
+            cells[usize::from(self == Self::None)]
                 .get_or_init(|| {
                     // The sources are compiled in and trusted, so only
-                    // their own size bounds them.
+                    // their own size bounds them, and a test checks each
+                    // of them alone.
                     let limits = library::Limits {
                         modules: sources.len(),
                         source_bytes: usize::MAX,
                     };
-                    library::prepare_bound(
+                    library::prepare_compiled(
                         sources,
                         &["std"],
                         &self.declarations(),

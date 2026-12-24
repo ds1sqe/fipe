@@ -171,14 +171,59 @@ pub fn prepare_bound(
     limits: Limits,
     bindings: &[Binding<'_>],
 ) -> Result<Prepared, Error> {
+    let prepared =
+        parse_library(sources, roots, declarations, limits, bindings)?;
+    check_facades(&prepared)?;
+    Ok(prepared)
+}
+
+/// Prepare a library that is compiled into this program as
+/// [`prepare_bound`] does, but do not check the types of its sources.
+///
+/// The check of a script covers every source the script reaches, also
+/// through another source, so a wrong one there is a diagnostic of the
+/// script and gives no code. In a session a line that reaches a wrong
+/// source gives no code either, but no diagnostic. A wrong source that
+/// nothing reaches goes unseen. The caller therefore has a test that gives
+/// the same sources and declarations to [`prepare_bound`]; a library that
+/// is not known when the program is built needs [`prepare_bound`] itself.
+///
+/// # Errors
+/// As [`prepare_bound`], without [`Error::Check`].
+///
+/// ```
+/// use fipe_library::library::{self, Limits, SOURCES};
+/// use fipe_semantic::decl::Declarations;
+/// let limits = Limits { modules: SOURCES.len(), source_bytes: usize::MAX };
+/// let prepared = library::prepare_compiled(
+///     SOURCES, &["std"], &Declarations::new(), limits, &[],
+/// )
+/// .unwrap();
+/// assert_eq!(prepared.sources().count(), SOURCES.len());
+/// ```
+#[doc(hidden)]
+pub fn prepare_compiled(
+    sources: &'static [Source<'static>],
+    roots: &[&str],
+    declarations: &Declarations,
+    limits: Limits,
+    bindings: &'static [Binding<'static>],
+) -> Result<Prepared, Error> {
+    parse_library(sources, roots, declarations, limits, bindings)
+}
+
+fn parse_library(
+    sources: &[Source<'_>],
+    roots: &[&str],
+    declarations: &Declarations,
+    limits: Limits,
+    bindings: &[Binding<'_>],
+) -> Result<Prepared, Error> {
     let names = source_names(sources)?;
     validate_bindings(bindings, &names)?;
     let selected =
         select_sources(sources, roots, declarations, limits, bindings, &names)?;
-    let prepared =
-        parse_sources(sources, &selected, bindings, declarations, &names)?;
-    check_facades(&prepared)?;
-    Ok(prepared)
+    parse_sources(sources, &selected, bindings, declarations, &names)
 }
 
 /// A `.fipei` file and what it must be the interface of.

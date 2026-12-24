@@ -559,7 +559,7 @@ are never summed with those.
 
 | Rows | What they time |
 | --- | --- |
-| `prepare.*` | One script checked cold: guarded (`check_script`, on a new producer), over the prepared Standard library, unguarded (`check` and `compile` alone), and `prepare_bound` of a library; and N one-line scripts checked alone or through one `Scripts` (`prepare.alone/N`, `prepare.shared/N`, with the value made inside the clock). |
+| `prepare.*` | One script checked cold: guarded (`check_script`, on a new producer), over the prepared Standard library, unguarded (`check` and `compile` alone), and the preparation of a compiled-in library (`prepare.library-bound`, which parses its sources and checks none); and N one-line scripts checked alone or through one `Scripts` (`prepare.alone/N`, `prepare.shared/N`, with the value made inside the clock). |
 | `warm.*` | The parts of a start from an in-memory store, repeated in one process: key, decode of each entry, the checked host declarations, `Host::offers`, `CheckedMachine::new`, `begin` on a new machine, the run to its result. |
 | `fresh.*` | The steps of a warm `fipe run hello.fipe`, each once in a new process: first build of the host declarations, cache directory open, script file read (with its lex and parse), script and checked declarations read from the cache files, offers, machine, `begin`, run, and the total. |
 | `gate.begin-again` | `begin` of the same executable on a machine that has run it. |

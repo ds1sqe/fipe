@@ -420,6 +420,10 @@ mod shared_tests;
 mod scripts_tests;
 
 #[cfg(test)]
+#[path = "producer_compiled_library_tests.rs"]
+mod compiled_library_tests;
+
+#[cfg(test)]
 #[path = "producer_session_tests.rs"]
 mod session_tests;
 

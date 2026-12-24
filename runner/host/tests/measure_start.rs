@@ -91,7 +91,7 @@ fn cold(
 /// - `prepare.unguarded-compile`: `check::program` of the checked unit.
 ///   Outside: lex, parse and check.
 /// - `prepare.library-bound`: the first `prepared()` of a profile on a
-///   thread, which runs `library::prepare_bound` over its sources. Each
+///   thread, which selects and parses its sources and checks none. Each
 ///   sample is a new thread; the thread, and the host declarations of
 ///   the profile (built once beforehand), are outside the clock.
 #[test]
