@@ -196,7 +196,8 @@ A run that 0.2.5 completed without such an offer is now refused too.
 ([runtime admission](Documentation/runtime-admission.md#what-admission-guarantees)).
 
 The custom host first reports `ADM014` because `greet` is declared but not
-bound. No handler runs. It then binds a handler to that exact member,
+bound. No handler runs. It then offers a Rust function for that exact member
+with [`Offer::function`](Documentation/api/09-embed.md#offer-a-rust-function),
 admits the same script and answers calls through `CheckedMachine::dispatch`
 and `reply`. Build the offers from the declarations used to check the script.
 Admission checks membership and transport for reachable calls before execution.

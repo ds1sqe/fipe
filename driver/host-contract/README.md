@@ -17,6 +17,9 @@ handler and a `Transport` that specifies what the reply can carry.
 when its selector identifies the same member with the same contract in the
 checked declarations.
 
+For a function with plain types, `Offer::function` (below) builds both the
+handler and its transport.
+
 On each call, the handler receives mutable access to the host and a
 `HostCall` with the arguments and result type. `CallId` identifies the call,
 and `Dispatched` pairs the reply with that identity.
@@ -51,8 +54,12 @@ call that skipped the round trip through the host would need a new
 `Callee` variant. That would change a published type because callers can
 match `Callee` exhaustively.
 
-The target for writing a host function (not built) is one Rust function
-attached to its declaration. A provider would either write the declaration
-in fipe and check it against the Rust signature, or derive it from that
-signature. A mismatch would be an error at build or load time. The
-function itself would decide whether to grant each call when it runs.
+`Offer::function` makes an offer from a Rust function whose arguments and
+result are plain types, and compares those types with the declaration when the
+offer is built. A difference is a `HandlerMismatch`. `HostValue` names the
+Rust types and `HostFunction` the functions; both are in
+`fipe_host_contract::function`, and `fipe::admit` re-exports them with
+`HandlerMismatch`. The declaration stays the fipe text, with its names,
+defaults and documentation. The function itself decides whether to grant each
+call when it runs. The [embedding API](../../Documentation/api/09-embed.md#offer-a-rust-function)
+lists the types.

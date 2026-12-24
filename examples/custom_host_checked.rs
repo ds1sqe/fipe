@@ -4,7 +4,7 @@ use std::rc::Rc;
 use fipe::{
     admit::{
         CheckedDeclarations, CheckedMachine, Executable, Limits, Offer,
-        OfferLimits, Offers, ProducerLimits, RunError, RunLimits, Transport,
+        OfferLimits, Offers, ProducerLimits, RunError, RunLimits,
     },
     check,
     decl::Declarations,
@@ -67,17 +67,12 @@ fn main() {
         .and_then(|selector| checked_declarations.declaration(selector))
         .expect("declared host member");
     // This closure serves exactly `greet`; dispatch needs no name switch.
-    let offer_rows = vec![Offer::new(
-        greet,
-        Transport::Scalar,
-        |calls: &mut usize, call| {
-            *calls += 1;
-            let [Value::Text(name)] = call.arguments() else {
-                return Reply::Value(Err(String::from("expected a name")));
-            };
-            Reply::Value(Ok(Value::text(&format!("Hello, {name}!"))))
-        },
-    )];
+    // The function's types are compared with the declaration here.
+    let offer = Offer::function(greet, |calls: &mut usize, name: String| {
+        *calls += 1;
+        Ok(format!("Hello, {name}!"))
+    });
+    let offer_rows = vec![offer.expect("the declared types")];
     let offers = Rc::new(
         Offers::new(checked_declarations, offer_rows, OfferLimits::default())
             .unwrap(),

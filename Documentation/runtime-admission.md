@@ -25,7 +25,7 @@ effect.
 | `Executable` | Checked compiler output. One published by a `CheckedSession` is bound to that session. `Executable::check_script` produces one from a whole script, as `check::check_at` checks it; it belongs to no session. There is no conversion from a public `Unit` or `Program`. |
 | `Scripts` | Checks many whole scripts against one host's declarations, each as `Executable::check_script` does, sharing the work that is the same for them ([embedding API](api/09-embed.md)). |
 | `CheckedDeclarations` | The host declarations, checked independently of the script's session. |
-| `Offer`, `Offers` | Each offer pairs a checked declaration with its transport and handler. Together they describe what the host offers. |
+| `Offer`, `Offers` | Each offer pairs a checked declaration with its transport and handler. Together they describe what the host offers. A plain Rust function makes one with [`Offer::function`](api/09-embed.md#offer-a-rust-function). |
 | `CheckedMachine` | Owns a VM `Machine` and runs `Executable`s with the host's offers. |
 | `RunView` | A read-only view of a `CheckedMachine`'s installed tables and bodies. |
 
@@ -57,6 +57,9 @@ offers.
 
 ~~~text
 CheckedDeclarations::declaration(&self, selector: usize) -> Option<CheckedDeclaration>
+Offer::function(member: CheckedDeclaration,
+                function: Fn(&mut H, A, ..) -> Result<T, String>)
+    -> Result<Offer<'p, H, R>, HandlerMismatch>   // R: From<Result<Value, String>>
 Offer::new(member: CheckedDeclaration, transport: Transport,
            handler: impl for<'c> Fn(&mut H, HostCall<'c>) -> R + 'p) -> Offer<'p, H, R>
 Offers::new(checked_declarations: CheckedDeclarations, offer_rows: Vec<Offer<'p, H, R>>, limits: OfferLimits)
@@ -70,6 +73,12 @@ Transport = Value | Scalar | Data
 range or the member is not an external declaration in a Host or `commands`
 module. A `CheckedDeclaration` records the selector and the full declared
 contract, including parameter and result types, ranges and `where` refinements.
+
+`Offer::function` compares the Rust types of a function with the declared type
+when the offer is built, and chooses the transport from them
+([embedding API](api/09-embed.md#offer-a-rust-function)). Use `Offer::new` for
+resources, functions, type parameters, one closure for many members and a
+reply that comes later.
 
 Build each offer from the same checked declarations you pass to `Offers::new`
 or from equal ones. Before any run, `Offers::new` checks that each offer

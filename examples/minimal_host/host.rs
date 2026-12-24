@@ -323,13 +323,11 @@ pub fn offers() -> Rc<Offers<'static, Store, Reply>> {
                 Reply::Value(store.close(&call.arguments()[0]))
             },
         ),
-        Offer::new(
-            selector("emit"),
-            Transport::Scalar,
-            |store: &mut Store, call: HostCall<'_>| {
-                Reply::Value(Ok(store.emit(text(call.arguments().first()))))
-            },
-        ),
+        Offer::function(selector("emit"), |store: &mut Store, line: String| {
+            store.emit(&line);
+            Ok(())
+        })
+        .expect("the declared types"),
     ];
     Rc::new(
         Offers::new(checked_declarations, offer_rows, OfferLimits::default())

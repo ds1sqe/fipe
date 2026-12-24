@@ -31,7 +31,8 @@ cargo run -p fipe --example custom_host_checked
 Both examples check a script with `Executable::check_script`, build `Offers`
 from the same `Declarations` and run a `CheckedMachine`. The custom host
 handles a missing-member refusal before any effect, then pairs `greet` with
-its handler using `Offer::new`. `dispatch` calls that handler and the driver
+its handler using [`Offer::function`](#offer-a-rust-function). `dispatch` calls
+that handler and the driver
 passes its reply and `CallId` to `reply`. Admission proves membership and
 transport. The handler checks grants and service availability and supplies
 the reply. The pure example has no host declarations, so its offers are empty.
@@ -481,6 +482,51 @@ Use explicit abandonment/withdrawal rather than treating `run`, `begin` or
 `withdraw` as a cancellation protocol. No automatic Host cleanup or async token
 API is implied; REPL lifecycle delivery is a separate contract.
 
+## Offer a Rust function
+
+Offer a member as a Rust function when its types are plain. The function takes
+the host state and one argument for each parameter, and returns the result or
+the text of a fault. This is the offer of
+[`examples/custom_host_checked.rs`](../../examples/custom_host_checked.rs) for
+`greet: String -> String`:
+
+```rust
+let offer = Offer::function(greet, |calls: &mut usize, name: String| {
+    *calls += 1;
+    Ok(format!("Hello, {name}!"))
+});
+let offer_rows = vec![offer.expect("the declared types")];
+```
+
+| Declared | Rust |
+| --- | --- |
+| `()` | `()` |
+| `Bool` | `bool` |
+| `Integer` | `i64` |
+| `F64` | `f64` |
+| `String` | `String` |
+
+A type with a limit counts as the type below it, so `U8` is `i64` too. A host
+can implement `HostValue` for a type of its own, such as one of its records.
+A function takes at most four arguments after the host. A closure writes the
+type of each, `&mut H` included.
+
+A declaration `A -> B -> T` takes the arguments `A` and `B`. `() -> T` takes
+one `()` argument, and a member that is no function takes none. The types are
+compared when the offer is built: a difference is a `HandlerMismatch`
+(`ADM037`), which names the member and both types. The transport is `Scalar`
+when every type, a host's `declared()` too, is a plain one, else `Value`.
+
+Two things are found only at the call, each a fault of the run: an `Integer`
+argument that does not fit 64 bits, and a NaN or an infinity returned as
+`F64`. A reply outside the limit of its declared type is a fault of the
+program, as from any handler.
+
+Use `Offer::new` for resources, arguments or results that are functions, type
+parameters, one closure for many members, and a reply that the host gives
+later. Its handler matches the `Value`s of a `HostCall` and states its
+`Transport`.
+
 ## Guarded runs
 
 The `Machine` above runs any compiled program. It does not check, before the
@@ -500,6 +546,8 @@ table built from the Host's own checked header:
 
 ~~~text
 CheckedDeclarations::declaration(&self, selector: usize) -> Option<CheckedDeclaration>
+Offer::function(CheckedDeclaration, Fn(&mut H, A, ..) -> Result<T, String>)
+    -> Result<Offer<'p, H, R>, HandlerMismatch>
 Offer::new(CheckedDeclaration, Transport, handler: Fn(&mut H, HostCall) -> R) -> Offer<'p, H, R>
 Offers::new(CheckedDeclarations, Vec<Offer<'p, H, R>>, OfferLimits) -> Result<Offers<'p, H, R>, RunError>
 CheckedSession::new(Declarations, check::Options, Limits, ProducerLimits)
