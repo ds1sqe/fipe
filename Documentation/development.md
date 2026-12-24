@@ -565,9 +565,9 @@ are never summed with those.
 | `gate.begin-again` | `begin` of the same executable on a machine that has run it. |
 | `gate.start-admitted` | `Admitted::start` of the value `admit` made, which proves nothing and makes the machine. |
 | `call.*`, `gate.begin-offers` | A retained function called with `run_root`; one host call inside a run with 10, 100 and 1,000 offers, to the first, middle and last offer: time and the least work quota; `begin` on a new machine with that many offers. |
-| `boot.*` | N prepared scripts loaded from the store: the whole and each. |
+| `boot.*` | N prepared scripts loaded from the store one by one: the whole and each (`boot.whole/N`, `boot.per-script/N`); and N scripts through one `Scripts` over a store that is empty (`boot.shared-first/N`) or that such a start filled (`boot.shared-second/N`). |
 | `session.*` | `CheckedSession::new` and the unguarded `Session::new`. |
-| `cli.*` | Wall time of one `fipe` process from the shell, start and exit included, ten runs: `run` cold, warm and with the cache off, `run` and `check` for each host profile, `--version`. |
+| `cli.*` | Wall time of one `fipe` process from the shell, start and exit included, ten runs: `run` cold, warm and with the cache off, `run` and `check` for the other host profiles, `--version`. `cli.run-first` starts each run on an empty cache directory, `cli.run-second` on the one a first run filled. `cli.run/{standard,none}` keeps its cache directory too, so from the version on that stores the scripts of these profiles it times what `cli.run-second` does. |
 | `existing` | Output of the older ignored tests, kept as printed. |
 
 ## Worktrees with a warm cache

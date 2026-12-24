@@ -183,6 +183,11 @@ fn measure_prepare() {
     }
 }
 
+/// Script `n` of the rows with many scripts.
+fn one_line(n: usize) -> String {
+    format!("[1, 2, 3] | map (n => n * 2) | fold {n} (a b => a + b)")
+}
+
 /// Row 1b: N one-line scripts checked cold, alone and through one value.
 ///
 /// The scripts are the 100 of `boot` (they differ in one number), the
@@ -205,11 +210,7 @@ fn measure_prepare() {
 fn measure_prepare_many() {
     release_only();
     let declarations = SourceProfile::Legacy.declarations();
-    let texts: Vec<String> = (0..100)
-        .map(|n| {
-            format!("[1, 2, 3] | map (n => n * 2) | fold {n} (a b => a + b)")
-        })
-        .collect();
+    let texts: Vec<String> = (0..100).map(one_line).collect();
     let one = |report: Result<_, _>| {
         let report: fipe_admit::admit::CheckedReport = report.unwrap();
         assert!(report.diagnostics().is_empty());
@@ -459,9 +460,7 @@ fn measure_boot() {
     let scripts: Vec<Script> = (0..100)
         .map(|n| Script {
             label: "boot",
-            text: format!(
-                "[1, 2, 3] | map (n => n * 2) | fold {n} (a b => a + b)"
-            ),
+            text: one_line(n),
             home: "root",
             files: vec![],
         })
@@ -490,6 +489,53 @@ fn measure_boot() {
             .collect();
         print(&format!("boot.whole/{count}"), "ms", figures);
         print(&format!("boot.per-script/{count}"), "ms", each);
+    }
+}
+
+/// Row 6b: boot with N scripts through one value over a store.
+///
+/// The scripts are the first N of those of `boot.whole`. Each sample makes
+/// one `Scripts` with `Scripts::with_store` and checks every script with
+/// it; the executables are kept until the clock stops.
+///
+/// - `boot.shared-first/N`: over an empty store in memory: the checks of
+///   `prepare.shared/N`, the keys, and the encoding of the entries.
+/// - `boot.shared-second/N`: over the store such a start filled: the
+///   Prelude and the declarations decoded once, and N scripts.
+///
+/// Outside: the declarations (built beforehand; their clone is inside)
+/// and, as for `boot.whole`, the offers and the runs.
+#[test]
+#[ignore = "release timings of boot with many scripts over one store"]
+fn measure_boot_shared() {
+    release_only();
+    let declarations = SourceProfile::Legacy.declarations();
+    let texts: Vec<String> = (0..50).map(one_line).collect();
+    for count in [1, 10, 50] {
+        let boot = |store: Rc<Memory>| {
+            let scripts = Scripts::with_store(
+                black_box(&declarations).clone(),
+                Limits::default(),
+                ProducerLimits::default(),
+                store,
+            )
+            .unwrap();
+            texts[..count]
+                .iter()
+                .map(|text| {
+                    scripts
+                        .check(black_box(text), "root", vec![], options())
+                        .unwrap()
+                        .into_executable()
+                        .unwrap()
+                })
+                .collect::<Vec<_>>()
+        };
+        let row = |name| format!("boot.shared-{name}/{count}");
+        row_with(&row("first"), "ms", SLOW, Rc::default, boot);
+        let filled: Rc<Memory> = Rc::default();
+        boot(Rc::clone(&filled));
+        row_with(&row("second"), "ms", SLOW, || Rc::clone(&filled), boot);
     }
 }
 

@@ -86,6 +86,8 @@ for program in hello 03-types; do
     cli_row "cli.check/legacy/$program" none "$fipe" check "$file"
     for profile in standard none; do
         cli_row "cli.run/$profile/$program" none "$fipe" run "$file" --host-profile "$profile"
+        cli_row "cli.run-first/$profile/$program" cold "$fipe" run "$file" --host-profile "$profile"
+        cli_row "cli.run-second/$profile/$program" warm "$fipe" run "$file" --host-profile "$profile"
         cli_row "cli.check/$profile/$program" none "$fipe" check --host-profile "$profile" "$file"
     done
 done
@@ -123,6 +125,7 @@ required+=(prepare.library-bound/{standard,none} warm.checked-declarations
     fresh.{host-declarations,cache-open,graph-read,script-from-disk}
     fresh.{checked-declarations-disk,host-offers,machine-new,begin,run,total}
     cli.version)
+required+=(boot.shared-{first,second}/{1,10,50})
 for n in 1 10 100; do required+=(boot.whole/$n boot.per-script/$n prepare.alone/$n prepare.shared/$n); done
 for n in 10 100 1000; do
     required+=(call.in-run/{first,middle,last}/$n call.work-quota/{first,middle,last}/$n
@@ -130,7 +133,7 @@ for n in 10 100 1000; do
 done
 for program in hello 03-types; do
     required+=(cli.run-{cold,warm,off}/legacy/$program cli.check/legacy/$program
-        cli.{run,check}/{standard,none}/$program)
+        cli.{run,run-first,run-second,check}/{standard,none}/$program)
 done
 for need in "${required[@]}"; do
     grep -qF "measure"$'\t'"$need"$'\t' "$rows" || { say "no row $need"; exit 1; }
