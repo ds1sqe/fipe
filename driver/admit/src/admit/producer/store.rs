@@ -240,7 +240,7 @@ impl Executable {
         Rc::get_mut(&mut code)
             .and_then(|code| Rc::get_mut(&mut code.catalog))
             .ok_or(Miss::Shared)?
-            .source = String::from(source);
+            .source = source.into();
         if !producer.adopt_cached(&code.catalog, side.next_generation) {
             return Err(Miss::Catalog);
         }

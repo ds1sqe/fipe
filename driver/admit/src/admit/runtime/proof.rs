@@ -459,34 +459,23 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
     ) -> Result<(usize, bool), RunError> {
         let invalid = || RunError::InvalidContract { at };
         let target = offers.checked_declarations();
-        let selector = crate::infer::declarations::corresponding(
-            target,
-            &catalog.checked_declarations,
-            required,
-            super::Limits {
-                modules: usize::MAX,
-                members: usize::MAX,
-                nodes: usize::MAX,
-                work: u64::MAX,
-            },
-            Rc::clone(meter),
-        )
-        .map_err(|error| {
-            if let Some(bound) = meter.exhausted() {
-                return RunError::LimitExceeded { bound, at };
-            }
-            match error {
-                super::Error::MissingMember { .. } => {
-                    RunError::MissingMember { required, at }
+        let selector =
+            catalog.offered(target, required, meter).map_err(|error| {
+                if let Some(bound) = meter.exhausted() {
+                    return RunError::LimitExceeded { bound, at };
                 }
-                super::Error::IncompatibleDeclaration { .. } => {
-                    RunError::IncompatibleDeclaration { required, at }
+                match error {
+                    super::Error::MissingMember { .. } => {
+                        RunError::MissingMember { required, at }
+                    }
+                    super::Error::IncompatibleDeclaration { .. } => {
+                        RunError::IncompatibleDeclaration { required, at }
+                    }
+                    super::Error::InvalidContract { .. }
+                    | super::Error::InvalidMember { .. }
+                    | super::Error::LimitExceeded { .. } => invalid(),
                 }
-                super::Error::InvalidContract { .. }
-                | super::Error::InvalidMember { .. }
-                | super::Error::LimitExceeded { .. } => invalid(),
-            }
-        })?;
+            })?;
         let offer = offers
             .offer(selector, meter)?
             .ok_or(RunError::MissingMember { required, at })?;

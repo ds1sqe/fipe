@@ -3,11 +3,12 @@
 //! The published catalog owns checked tables, tracks creation generations, proves intrinsic
 //! declarations, copies and validates generations, and rebuilds itself for transfer.
 
+use super::scripts::{between, replayed};
 use crate::hir;
-use crate::infer::catalog::CheckedDeclarations;
-use crate::meter::{transfer::TransferMeter, RunBound, RunMeter};
+use crate::infer::{catalog::CheckedDeclarations, declarations::Projection};
+use crate::meter::{transfer::TransferMeter, Charges, RunBound, RunMeter};
 use crate::value::copy::tables::TableCopy;
-use alloc::{rc::Rc, string::String, vec::Vec};
+use alloc::{boxed::Box, collections::BTreeMap, rc::Rc, vec::Vec};
 use core::cell::RefCell;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -189,6 +190,24 @@ impl Generations {
     }
 }
 
+/// The members of one catalog that a comparison found in one other list of
+/// declarations. Errors are not kept.
+#[derive(Default)]
+struct Found {
+    /// The list, held so that no later one can have its address.
+    target: Rc<Vec<Projection>>,
+    /// For each member of the catalog, the selector in `target` and what the
+    /// comparison charged.
+    members: BTreeMap<usize, (usize, Charges)>,
+}
+/// What a catalog keeps of its comparisons with the Prelude's own
+/// declarations and with those of the offers it was last compared with.
+#[derive(Default)]
+pub(super) struct Comparisons {
+    intrinsics: RefCell<Found>,
+    offers: RefCell<Found>,
+}
+
 /// The only owner that can release a private executable table allocation.
 /// Every checked program retains this owner alongside its private raw Rc.
 pub struct Catalog {
@@ -197,7 +216,9 @@ pub struct Catalog {
     pub(crate) prelude_selectors: Vec<Option<usize>>,
     pub(crate) generations: Generations,
     pub(crate) revision: u64,
-    pub(super) source: String,
+    pub(super) source: Box<str>,
+    /// Boxed, as a transfer is charged for the size of this struct.
+    pub(super) compared: Box<Comparisons>,
 }
 impl Catalog {
     /// Only sealed transfer reconstruction supplies these owned checked fields.
@@ -228,8 +249,62 @@ impl Catalog {
             prelude_selectors,
             generations,
             revision,
-            source: String::new(),
+            source: Box::default(),
+            compared: Box::default(),
         })
+    }
+
+    /// The selector of the member `required` in the declarations of offers.
+    pub(crate) fn offered(
+        &self,
+        offers: &CheckedDeclarations,
+        required: usize,
+        meter: &Rc<RunMeter>,
+    ) -> Result<usize, super::Error> {
+        self.corresponding(&self.compared.offers, offers, required, meter)
+    }
+
+    /// The selector in `target` of the member `required` of this catalog. A
+    /// member already in `found` is charged what finding it charged and is
+    /// not compared again. When that charge does not fit, the comparison is
+    /// made, so that it names the bound where it stops.
+    fn corresponding(
+        &self,
+        found: &RefCell<Found>,
+        target: &CheckedDeclarations,
+        required: usize,
+        meter: &Rc<RunMeter>,
+    ) -> Result<usize, super::Error> {
+        let mut found = found.borrow_mut();
+        if !Rc::ptr_eq(&found.target, &target.projections) {
+            *found = Found {
+                target: Rc::clone(&target.projections),
+                members: BTreeMap::new(),
+            };
+        }
+        if let Some((selector, charges)) = found.members.get(&required) {
+            if replayed(meter, *charges) {
+                return Ok(*selector);
+            }
+        }
+        #[cfg(test)]
+        super::MEMBER_COMPARISONS.with(|n| n.set(n.get() + 1));
+        let before = meter.charges();
+        let selector = crate::infer::declarations::corresponding(
+            target,
+            &self.checked_declarations,
+            required,
+            super::Limits {
+                modules: usize::MAX,
+                members: usize::MAX,
+                nodes: usize::MAX,
+                work: u64::MAX,
+            },
+            Rc::clone(meter),
+        )?;
+        let charges = between(before, meter.charges());
+        found.members.insert(required, (selector, charges));
+        Ok(selector)
     }
 
     pub(crate) fn prove_intrinsic(
@@ -254,34 +329,23 @@ impl Catalog {
             .copied()
             .flatten()
             .ok_or_else(invalid)?;
-        crate::infer::declarations::corresponding(
-            target,
-            &self.checked_declarations,
-            required,
-            super::Limits {
-                modules: usize::MAX,
-                members: usize::MAX,
-                nodes: usize::MAX,
-                work: u64::MAX,
-            },
-            Rc::clone(meter),
-        )
-        .map_err(|error| {
-            if let Some(bound) = meter.exhausted() {
-                return RunError::LimitExceeded { bound, at };
-            }
-            match error {
-                super::Error::MissingMember { .. } => {
-                    RunError::MissingIntrinsic { declaration, at }
+        self.corresponding(&self.compared.intrinsics, target, required, meter)
+            .map_err(|error| {
+                if let Some(bound) = meter.exhausted() {
+                    return RunError::LimitExceeded { bound, at };
                 }
-                super::Error::IncompatibleDeclaration { .. } => {
-                    RunError::IncompatibleIntrinsic { declaration, at }
+                match error {
+                    super::Error::MissingMember { .. } => {
+                        RunError::MissingIntrinsic { declaration, at }
+                    }
+                    super::Error::IncompatibleDeclaration { .. } => {
+                        RunError::IncompatibleIntrinsic { declaration, at }
+                    }
+                    super::Error::InvalidContract { .. }
+                    | super::Error::InvalidMember { .. }
+                    | super::Error::LimitExceeded { .. } => invalid(),
                 }
-                super::Error::InvalidContract { .. }
-                | super::Error::InvalidMember { .. }
-                | super::Error::LimitExceeded { .. } => invalid(),
-            }
-        })?;
+            })?;
         meter.work(
             u64::try_from(original.label.len())
                 .map_err(|_| meter.refuse(RunBound::Work))?,

@@ -85,11 +85,11 @@ impl SharedDeclarations {
 }
 /// Charge `meter` the kept `charges` if they fit; a charge that does not
 /// fit leaves the meter as it was.
-fn replayed(meter: &RunMeter, charges: Charges) -> bool {
+pub(super) fn replayed(meter: &RunMeter, charges: Charges) -> bool {
     meter.fits(charges) && meter.reserve(charges).is_ok()
 }
 /// What was charged between two readings of one meter.
-const fn between(before: Charges, after: Charges) -> Charges {
+pub(super) const fn between(before: Charges, after: Charges) -> Charges {
     Charges {
         nodes: after.nodes - before.nodes,
         edges: after.edges - before.edges,

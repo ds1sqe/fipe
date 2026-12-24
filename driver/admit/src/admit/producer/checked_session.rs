@@ -573,6 +573,7 @@ impl CheckedSession {
             &meter,
         )?;
         let catalog = Rc::new(Catalog {
+            compared: Box::default(),
             prelude_selectors,
             tables: Rc::new(RefCell::new(core::mem::take(
                 &mut preview.tables.0,
@@ -580,7 +581,7 @@ impl CheckedSession {
             checked_declarations: Rc::clone(&checked_declarations),
             generations,
             revision,
-            source: preview.source,
+            source: preview.source.into_boxed_str(),
         });
         if self.pending_source.is_some() {
             self.source

@@ -11,7 +11,7 @@ use crate::resolve::sources::SourceContext;
 use crate::value::copy::{prepare_error, tables::TableCopy, Copier};
 use crate::{capture::requirements, compile::admission::compile, hir};
 use alloc::collections::{BTreeMap, BTreeSet};
-use alloc::{rc::Rc, string::String, vec::Vec};
+use alloc::{boxed::Box, rc::Rc, vec::Vec};
 use core::cell::{OnceCell, RefCell};
 
 fn charge_prelude_declarations(
@@ -158,12 +158,13 @@ pub(super) fn prepare(
             &meter,
         )?;
         let catalog = Rc::new(Catalog {
+            compared: Box::default(),
             prelude_selectors,
             tables: Rc::new(RefCell::new(core::mem::take(&mut copied.0))),
             checked_declarations,
             generations,
             revision,
-            source: String::from(source),
+            source: Box::from(source),
         });
         Ok((catalog, next))
     })();

@@ -44,6 +44,11 @@ std::thread_local! {
     /// comparison, of a session line or of a `Scripts`, is not counted.
     static BUILTIN_COMPARISONS: core::cell::Cell<usize> =
         const { core::cell::Cell::new(0) };
+    /// How many times a catalog compared a member with the Prelude's own
+    /// declarations or with those of offers on this thread. A kept
+    /// comparison is not counted.
+    pub(super) static MEMBER_COMPARISONS: core::cell::Cell<usize> =
+        const { core::cell::Cell::new(0) };
 }
 
 struct Published {

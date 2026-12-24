@@ -2,8 +2,8 @@
 //! transport checks), its constructor and accessors, and the view of a run.
 
 use super::{
-    graph, input, machine, offers, producer, Error, Limits, RunBound,
-    RunLimits, SourceContract, TransferError,
+    graph, input, machine, offers, producer, Error, RunBound, RunLimits,
+    SourceContract, TransferError,
 };
 use super::{
     offers::{CallId, Offers},
@@ -403,6 +403,8 @@ mod checkpoint_tests;
 mod dispatch_tests;
 #[cfg(test)]
 mod external_tests;
+#[cfg(test)]
+mod kept_comparisons_tests;
 #[cfg(test)]
 mod offer_lookup_tests;
 #[cfg(test)]
