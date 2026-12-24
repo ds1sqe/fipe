@@ -50,6 +50,14 @@ them. The report's executable is present exactly when there are none; it has no
 accepted line. The caller supplies every file the script uses; the producer
 reads nothing. `Executable::check_source` keeps session-line semantics.
 
+`Executable::check_script_cached`, and `check_prepared_script_cached` over a
+prepared library, take a `Store` as well. They read the result of an earlier
+check there when every input and the build are the same. Otherwise they make the
+check and put its result there if it has no diagnostic. The report and its
+charges are the same either way. The store holds no proof of host calls: a
+loaded program is admitted against the offers of this process, as a program
+checked now is.
+
 `Offers` is immutable. Admission and dispatch use the same offers, so the
 handler that serves a call is the one admission checked for that call.
 A handler can capture a provider by reference for the lifetime `'p` of the

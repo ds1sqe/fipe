@@ -184,6 +184,35 @@ fn a_standard_envelope_reuses_its_entries_without_preparing() {
     );
 }
 
+/// `fipe build` and `fipe run` put the same entries for the same script.
+/// The script imports a child, so both key its stem.
+#[test]
+fn a_build_records_the_entries_a_run_puts() {
+    let main = "use self.child\nuse std.path\nchild.n";
+    let child = "pub n = 8";
+    let dir = std::env::temp_dir()
+        .join(format!("fipe-build-entries-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("app")).unwrap();
+    let path = dir.join("app.fipe");
+    std::fs::write(&path, main).unwrap();
+    std::fs::write(dir.join("app/child.fipe"), child).unwrap();
+    for profile in [SourceProfile::Standard, SourceProfile::None] {
+        let run = Recorded::default();
+        fipe_host_runner::load_checked_cached(&path, profile, &run).unwrap();
+        let files = vec![("app.child".into(), child.into())];
+        let (bytes, _) = Envelope::build(&path, profile, main, files).unwrap();
+        let run = embedded(&[], profile, run);
+        let [Some(built), Some(run)] =
+            [&bytes, &run].map(|bytes| entries(bytes).unwrap().1)
+        else {
+            panic!("embedded entries");
+        };
+        assert_eq!(run.0.len(), 4);
+        assert!(built.0 == run.0, "{profile:?}: other entries");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn malformed_entry_framing_is_refused() {
     let unit = Unit {

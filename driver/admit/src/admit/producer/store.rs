@@ -143,6 +143,87 @@ impl Executable {
         )
     }
 
+    /// Check a script as [`Self::check_prepared_script`] does, reusing its
+    /// entries in `store` as [`Self::check_script_cached`] does. The key
+    /// covers every source and binding of `prepared` and its declarations.
+    /// The entries are those of [`Self::check_bound_script_cached`] for
+    /// the same library.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::check_prepared_script`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use fipe_admit::admit::{Executable, Store};
+    /// # use fipe_library::library::{self, path, Limits};
+    /// # use fipe_semantic::decl::Declarations;
+    /// use std::{cell::RefCell, collections::BTreeMap};
+    ///
+    /// #[derive(Default)]
+    /// struct Memory(RefCell<BTreeMap<String, Vec<u8>>>);
+    /// impl Store for Memory {
+    ///     fn get(&self, name: &str) -> Option<Vec<u8>> {
+    ///         self.0.borrow().get(name).cloned()
+    ///     }
+    ///     fn put(&self, name: &str, bytes: &[u8]) {
+    ///         self.0.borrow_mut().insert(name.into(), bytes.into());
+    ///     }
+    /// }
+    ///
+    /// let prepared = library::prepare_bound(
+    ///     path::SOURCES, &["std"], &Declarations::new(),
+    ///     Limits { modules: 2, source_bytes: 16_384 }, &[],
+    /// ).unwrap();
+    /// let store = Memory::default();
+    /// // The second check reads what the first one put.
+    /// for _ in 0..2 {
+    ///     let report = Executable::check_prepared_script_cached(
+    ///         "use std.path\npath.parse \"a/b\"", "main", vec![], &prepared,
+    ///         Default::default(), Default::default(), Default::default(), &store,
+    ///     ).unwrap();
+    ///     assert!(report.into_executable().is_some());
+    /// }
+    /// assert_eq!(store.0.borrow().len(), 3);
+    /// ```
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the inputs of check_prepared_script plus its store"
+    )]
+    pub fn check_prepared_script_cached(
+        source: &str,
+        home: &str,
+        files_text: Vec<(String, String)>,
+        prepared: &crate::library::Prepared,
+        options: check::Options,
+        declaration_limits: super::Limits,
+        limits: super::ProducerLimits,
+        store: &dyn super::Store,
+    ) -> Result<CheckedReport, super::PrepareError> {
+        super::code::refuse_selected(prepared, &files_text)?;
+        let keys = super::cache::Keys::prepared(
+            prepared,
+            &files_text,
+            source,
+            home,
+            options,
+            declaration_limits,
+        );
+        if let Some(report) = Self::reused(&keys, store, source, limits) {
+            return Ok(report);
+        }
+        Self::stored(
+            &keys,
+            store,
+            (source, home, files_text),
+            (prepared.declarations(), Some(prepared)),
+            options,
+            declaration_limits,
+            limits,
+        )
+    }
+
     /// The report of the cold check `keys` names in `store`, when every
     /// entry is there and fits `limits`.
     fn reused(

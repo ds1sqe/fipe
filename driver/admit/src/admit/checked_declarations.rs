@@ -38,7 +38,7 @@ use alloc::string::String;
 ///         self.0.borrow().get(name).cloned()
 ///     }
 ///     fn put(&self, name: &str, bytes: &[u8]) {
-///         assert!(self.0.borrow_mut().insert(name.into(), bytes.into()).is_none());
+///         self.0.borrow_mut().insert(name.into(), bytes.into());
 ///     }
 /// }
 ///
@@ -49,7 +49,7 @@ use alloc::string::String;
 /// let cold = check();
 /// assert!(!cold.members().is_empty());
 /// assert_eq!(store.0.borrow().len(), 1);
-/// let hit = check(); // A second put for this key would fail the assertion above.
+/// let hit = check(); // Read from the store.
 /// assert_eq!(hit.members(), cold.members());
 /// ```
 ///

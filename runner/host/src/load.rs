@@ -275,11 +275,11 @@ pub fn load_checked_in(
 }
 
 /// Load a script as [`load_checked_in`] does, reusing its check from
-/// `store` when it is Legacy.
+/// `store`.
 ///
-/// [`Executable::check_script_cached`] gives the cold result either
-/// way. Standard and None check cold, as there is no cached check over
-/// a prepared library yet.
+/// [`Executable::check_script_cached`], and
+/// [`Executable::check_prepared_script_cached`] for a profile with a
+/// library, give the cold result either way.
 ///
 /// # Errors
 /// As for [`load_checked_in`].
@@ -326,7 +326,19 @@ fn checked(
             ProducerLimits::default(),
             store,
         ),
-        (Some(prepared), _) => Executable::check_prepared_script(
+        (Some(prepared), Some(store)) => {
+            Executable::check_prepared_script_cached(
+                &graph.entry.text,
+                &graph.home,
+                files,
+                prepared,
+                check::Options::default(),
+                Limits::default(),
+                ProducerLimits::default(),
+                store,
+            )
+        }
+        (Some(prepared), None) => Executable::check_prepared_script(
             &graph.entry.text,
             &graph.home,
             files,

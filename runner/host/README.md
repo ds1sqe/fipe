@@ -9,7 +9,10 @@ and `run_trusted`.
 Import `fipe_host_runner::PrepareProfile` to prepare a library, parse its
 modules or check its declarations on a `fipe_host::SourceProfile`. The
 `Graph` and `File` types retain source text for tools. The `cache` module
-stores checked entries under a private directory.
+stores checked entries under a private directory. `load_checked_cached`
+reads a script's check from there in every profile. It checks the script
+again when the script, a file, the library, the host declarations or the
+build is another one, and when an entry is missing or damaged.
 
 `LoadError::entry` returns the first reason in load order. A check
 list retains each `Diagnostic::entry` alongside its labelled `message`.

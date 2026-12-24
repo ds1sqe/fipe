@@ -35,7 +35,9 @@ use sha256::Sha256;
 pub trait Store {
     /// The bytes last put under `name`, if any.
     fn get(&self, name: &str) -> Option<Vec<u8>>;
-    /// Keep `bytes` under `name`. A store may drop a put silently.
+    /// Keep `bytes` under `name`. A name can come again: the new bytes
+    /// replace the ones there. A store may drop a put silently, and then
+    /// the ones there stay.
     fn put(&self, name: &str, bytes: &[u8]);
 }
 
@@ -361,6 +363,36 @@ pub(super) type Library<'a> = (
     &'a [crate::library::Binding<'a>],
 );
 
+/// Before the library of a bound key. No file count is this number, so
+/// the key never shares a prefix with an unbound one.
+const BOUND: u64 = u64::MAX;
+/// In place of [`BOUND`] in the key of a prepared library that
+/// `prepare_bound` refuses to prepare from what it kept. No bound key has
+/// it, so a check that refuses those inputs never finds these entries.
+const PREPARED_ONLY: u64 = u64::MAX - 1;
+
+/// Few roots that select all of `sources`, which a preparation selected.
+/// They may select them in another order; a key takes the sources in their
+/// own order beside them. A root that a later source can have selected is
+/// left out, so a library made from one root has that root here, and the
+/// key is the one `fipe build` computes from it.
+fn roots<'a>(sources: &[crate::library::Source<'a>]) -> Vec<&'a str> {
+    let mut roots = Vec::new();
+    for source in sources {
+        let mut dependencies = source.dependencies;
+        while let Some(at) = roots.last().and_then(|root| {
+            dependencies
+                .iter()
+                .position(|dependency| dependency == root)
+        }) {
+            dependencies = &dependencies[..at];
+            roots.pop();
+        }
+        roots.push(source.name);
+    }
+    roots
+}
+
 /// The names of a script check's three entries.
 pub(super) struct Keys {
     build: Digest,
@@ -399,7 +431,51 @@ impl Keys {
     ) -> Self {
         Self::new(
             declarations,
-            Some(library),
+            Some((BOUND, library)),
+            files,
+            source,
+            home,
+            options,
+            limits,
+        )
+    }
+
+    /// As [`Self::bound`] for the sources of `prepared` in their order,
+    /// its bindings, and roots that select the same sources. A preparation
+    /// keeps a row of a selected owner when nothing selected the row's
+    /// target, and refuses that row when the target is not among the
+    /// sources at all; such a library has a key of its own.
+    pub(super) fn prepared(
+        prepared: &crate::library::Prepared,
+        files: &[(String, String)],
+        source: &str,
+        home: &str,
+        options: crate::check::Options,
+        limits: Limits,
+    ) -> Self {
+        let dependencies: Vec<Vec<&str>> = prepared
+            .sources()
+            .map(|(name, _)| {
+                prepared.dependencies(name).into_iter().flatten().collect()
+            })
+            .collect();
+        let sources: Vec<_> = prepared
+            .sources()
+            .zip(&dependencies)
+            .map(|((name, text), dependencies)| crate::library::Source {
+                name,
+                text,
+                dependencies,
+            })
+            .collect();
+        let bindings: Vec<_> = prepared.bindings().collect();
+        let complete = bindings
+            .iter()
+            .all(|row| sources.iter().any(|source| source.name == row.target));
+        let marker = if complete { BOUND } else { PREPARED_ONLY };
+        Self::new(
+            prepared.declarations(),
+            Some((marker, (&sources, &roots(&sources), &bindings))),
             files,
             source,
             home,
@@ -410,7 +486,7 @@ impl Keys {
 
     fn new(
         declarations: &crate::decl::Declarations,
-        library: Option<Library<'_>>,
+        library: Option<(u64, Library<'_>)>,
         files: &[(String, String)],
         source: &str,
         home: &str,
@@ -427,10 +503,8 @@ impl Keys {
         };
         let context = |kind| {
             let mut key = producer(kind);
-            if let Some((sources, roots, bindings)) = library {
-                // No file count is `u64::MAX`, so a bound key never
-                // shares a prefix with an unbound one.
-                key.uint(u64::MAX);
+            if let Some((marker, (sources, roots, bindings))) = library {
+                key.uint(marker);
                 key.uint(sources.len() as u64);
                 for source in sources {
                     key.bytes(source.name.as_bytes());

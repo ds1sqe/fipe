@@ -8,7 +8,8 @@ use common::{copy, date_stale, files, host};
 use fipe_admit::admit::Store;
 use fipe_host::{Host, Policy, SourceProfile};
 use fipe_host_runner::{
-    cache::Cache, load_checked, load_checked_cached, CheckedScript, HostRun,
+    cache::Cache, load_checked, load_checked_cached, load_checked_in,
+    CheckedScript, HostRun,
 };
 use std::{
     cell::Cell,
@@ -198,5 +199,51 @@ fn warm_and_cold_need_the_same_fuel() {
             least_fuel(&warm, &mut Host::new(policy()).with_cache(cache));
         assert_eq!(warm, cold, "{name}");
         assert!(cold.1 .2 != 0, "{name}: one below fails");
+    }
+}
+
+/// A profile with a library: the second load reads its script from the
+/// store, puts nothing and runs as the cold one. Another profile and an
+/// edited file do not use the entries, and an adjacent file named like
+/// the library is refused before the store is read.
+#[test]
+fn a_library_profile_reads_its_script_from_the_store() {
+    const TEXT: &str = "use std.path\nuse part\n\
+        path.parse part.text | { Ok p => path.components p, Err _ => [] }\n";
+    let ran = |script: CheckedScript| {
+        let (ran, exit) =
+            Host::new(Policy::none()).run(&script, &mut &[][..], None);
+        (ran.unwrap().success, exit)
+    };
+    for (profile, other) in [
+        (SourceProfile::Standard, SourceProfile::None),
+        (SourceProfile::None, SourceProfile::Standard),
+    ] {
+        let dir = scratch(&format!("library-{profile:?}"));
+        let path = dir.join("main.fipe");
+        fs::write(&path, TEXT).unwrap();
+        fs::write(dir.join("part.fipe"), "pub text = \"a/b\"\n").unwrap();
+        let cache =
+            Cache::at(&scratch(&format!("library-store-{profile:?}"))).unwrap();
+        let load = |profile, puts| {
+            let counted = Counted(&cache, Cell::new(0));
+            let script = load_checked_cached(&path, profile, &counted);
+            assert_eq!(counted.1.get(), puts, "{profile:?}");
+            script
+        };
+        let cold = load_checked_in(&path, profile).unwrap();
+        let sources = cold.sources.clone();
+        let cold = ran(cold);
+        assert_eq!(cold, (b"[\"a\", \"b\"]\n".to_vec(), 0));
+        assert_eq!(ran(load(profile, 3).unwrap()), cold);
+        let warm = load(profile, 0).unwrap();
+        assert_eq!(warm.sources, sources);
+        assert_eq!(ran(warm), cold);
+        assert_eq!(ran(load(other, 3).unwrap()), cold);
+        fs::write(dir.join("part.fipe"), "pub text = \"a/c\"\n").unwrap();
+        let edited = ran(load(profile, 3).unwrap());
+        assert_eq!(edited, (b"[\"a\", \"c\"]\n".to_vec(), 0));
+        fs::write(dir.join("std.fipe"), "pub path = 1\n").unwrap();
+        assert!(load(profile, 0).is_err());
     }
 }
