@@ -35,9 +35,9 @@ type Projection<'call> =
 /// and the resource types it can project from the pending result.
 ///
 /// A handler receives this value when the checked machine dispatches
-/// the call. The fields are public so that `fipe-admit` can construct it
-/// across the crate boundary. They are hidden from the documentation and
-/// outside the supported API. Their visibility will narrow in 0.2.7.
+/// the call. Read a call through its methods. The fields are public only
+/// because `fipe-admit`, another crate, builds the value. They are hidden
+/// from the documentation and a field may change in any release.
 pub struct HostCall<'call> {
     #[doc(hidden)]
     pub declaration: usize,
@@ -314,10 +314,9 @@ impl<R> Dispatched<R> {
 
 /// Identifies the owner, run, request and epoch of the installed offers.
 ///
-/// Its fields are hidden from the documentation and are outside the supported
-/// API. They are public only so that `fipe-admit` can issue ids across the
-/// package boundary. Their visibility is to be narrowed in 0.2.7.
-/// Supported code obtains a `CallId` only from an issued call.
+/// The fields are public only because `fipe-admit`, another crate, issues
+/// the ids. They are hidden from the documentation and a field may change in
+/// any release. Supported code obtains a `CallId` only from an issued call.
 #[derive(Clone, Debug)]
 pub struct CallId {
     #[doc(hidden)]

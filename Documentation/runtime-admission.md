@@ -991,11 +991,10 @@ serialized wire length.
 A `CallId` identifies the issuing machine, the run, the request within
 that run and the epoch of the offers. Two ids are equal only when all four
 match, and the machine part compares by owner identity, so an id with equal
-numbers from another machine is still foreign. Its fields are hidden from the
-documentation and are outside the supported API. They are public only so that
-`fipe-admit` can issue ids across the package boundary. Their visibility is to
-be narrowed in 0.2.7. Supported code obtains a `CallId` only from an issued
-call.
+numbers from another machine is still foreign. The fields are public only
+because `fipe-admit`, another crate, issues the ids. They are hidden from the
+documentation and a field may change in any release. Supported code obtains a
+`CallId` only from an issued call.
 
 - Each request gets a fresh id; a finished call's id is never current again.
 - Each `begin` starts a new run. The epoch advances when the new run uses
