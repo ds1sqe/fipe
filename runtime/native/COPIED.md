@@ -37,11 +37,11 @@ source is still hashed, and the drift fixtures of the backend
 | `src/ops/calls/rows.rs` | `backend/vm/src/vm/pending/invoke.rs` | `13bba49deafec0ab` | supplied targets and caller result |
 | `src/ops/calls/values.rs` | `backend/vm/src/vm/calls/values.rs` | `d4aef8cc6c4727a5` | receiver admission, eval/apply and ordered guard admission, partial/beyond transfers |
 | `src/ops/calls/values.rs` | `backend/vm/src/vm/pending.rs` | `55798254b9a27036` | lazy source-owner/index guard selection and ordered current-argument updates; synchronous instead of resumed frames |
-| `src/ops/calls/callables.rs` | `program/value/src/value/typework.rs` | `4a3503c6079b451d` | charged iterative semantic C/closure meanings and raw predicate Type materialization: Read/Finish, substitution, limbs, Session modes and guarded partial roots |
+| `src/ops/calls/callables.rs` | `program/value/src/value/typework.rs` | `53bd68818d7a81c0` | charged iterative semantic C/closure meanings and raw predicate Type materialization: Read/Finish, substitution, limbs, Session modes and guarded partial roots |
 | `src/ops/calls/callables.rs` | `backend/vm/src/vm/resource.rs` | `ed49c695f5022805` | guarded closure copies and the choice of how to copy each closure meaning |
 | `src/ops/mod.rs` | `backend/vm/src/vm.rs` | `bd5896e2e7b98cb4` | a Fault at a node; a frame's witnesses substituted in a type |
 | `src/ops/mod.rs` | `backend/vm/src/vm/step.rs` | `cea863f5f78a0191` | the `Line`, `Store`, `Push` and `Pop` statements; the excluded-block `Defect` |
-| `src/ops/mod.rs` | `program/value/src/value/typework.rs` | `4a3503c6079b451d` | the test for charging the full resource price |
+| `src/ops/mod.rs` | `program/value/src/value/typework.rs` | `53bd68818d7a81c0` | the test for charging the full resource price |
 | `src/ops/dispatch.rs` | `backend/vm/src/vm/dispatch.rs` | `a069daf3359d67d7` | a row by a witness or a value's tag; a packed receiver unpacked |
 | `src/ops/dispatch.rs` | `program/mir/src/mir/dispatch.rs` | `9ee3c792dc0bc5e2` | a row by type or head meaning; the witness substitution (`substitute`, `fixed`, `map`) |
 | `src/ops/dispatch.rs` | `program/hir/src/hir/owned.rs` | `8a2b316b4a4fa597` | iterative destruction and structural equality of owned types |
@@ -52,7 +52,7 @@ source is still hashed, and the drift fixtures of the backend
 | `src/ops/higher.rs` | `backend/vm/src/vm/pending/sum.rs` | `02f49d1a9fa84624` | *rewritten*: `sum` (its `add` row by the result type) |
 | `src/ops/higher.rs` | `backend/vm/src/vm/order.rs` | `bd776e78743f30c0` | *rewritten*: `sort` (the VM's merge order), `count` |
 | `src/ops/predicates.rs` | `backend/vm/src/vm/predicates.rs` | `9f3455907aaecbe4` | *rewritten*: root snapshot and per-component preparation, immediate leaf payment, creator-bound witnesses; branch and checked conversion verdicts |
-| `src/ops/predicates.rs` | `program/value/src/value/typework.rs` | `4a3503c6079b451d` | charged raw Predicate snapshot/preparation traversal; Type events delegate to the existing `calls.rs` engine |
+| `src/ops/predicates.rs` | `program/value/src/value/typework.rs` | `53bd68818d7a81c0` | charged raw Predicate snapshot/preparation traversal; Type events delegate to the existing `calls.rs` engine |
 | `src/ops/predicates.rs` | `program/hir/src/hir/owned.rs` | `8a2b316b4a4fa597` | iterative owned Predicate forest cleanup; Test meanings drain through the existing Type forest |
 | `src/ops/predicates.rs` | `backend/vm/src/vm/resource.rs` | `ed49c695f5022805` | predicate witness snapshots and copies of guards and guard lists |
 | `src/ops/predicates.rs` | `backend/vm/src/vm/step.rs` | `cea863f5f78a0191` | witness capture and root snapshot before running a Test terminator |
@@ -68,7 +68,7 @@ source is still hashed, and the drift fixtures of the backend
 | `src/start.rs` | `backend/vm/src/vm.rs` | `bd5896e2e7b98cb4` | input fit before main and replacement of its last line with the applied result |
 | `src/ops/priced.rs` | `backend/vm/src/vm/resource.rs` | `ed49c695f5022805` | the frozen reply and input expectation and its meaning templates |
 | `src/ops/priced.rs` | `program/value/src/value/current.rs` | `63855e7a8b98d023` | packed metadata, current type, pack validation |
-| `src/ops/priced/typework.rs` | `program/value/src/value/typework.rs` | `4a3503c6079b451d` | charged type materialization, equality and substitution used by resource pricing |
+| `src/ops/priced/typework.rs` | `program/value/src/value/typework.rs` | `53bd68818d7a81c0` | charged type materialization, equality and substitution used by resource pricing |
 | `src/ops/priced/receiver.rs` | `backend/vm/src/vm/fits.rs` | `7b201eafbd142b67` | a source or retained receiver fitted at the full price |
 | `src/ops/priced/unpacking.rs` | `backend/vm/src/vm/dispatch.rs` | `a069daf3359d67d7` | operand preflight, charged unpacking and the resource pair |
 | `src/ops/priced.rs` | `program/value/src/value/resource.rs` | `6ebd50c4645b901b` | data-only traversal of shared values and its visit and edge charges |
@@ -756,3 +756,11 @@ and `ResourceType::registered` no longer matches the entry's namespace by its
 label. Neither the logical data scan in `ops/fits.rs` nor the priced traversal
 in `ops/priced.rs` looks a type up by namespace label, so both copies are
 unchanged and only the ledger hashes moved.
+
+## Copy of a type without arguments review
+
+`materialize_bound` in `program/value/src/value/typework.rs` copies a type
+without arguments at once instead of through its two lists, except for a
+transfer, which also reserves the lists. It makes the same charges in the
+same order. The native copies pay for the same visits through their own
+lists, so none of them changes.

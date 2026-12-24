@@ -271,6 +271,25 @@ pub fn materialize_bound<'a>(
     sessions: bool,
     map: &mut impl FnMut(usize) -> Result<usize, Reason>,
 ) -> Result<Forest, Reason> {
+    if let Type::Meaning { index, arguments } = ty {
+        // Without arguments there is nothing to queue. The charges are those
+        // of the loop below, in its order, as it decides which limit is
+        // named. A transfer also reserves the lists, so it makes them.
+        let meter = work.admission.as_ref();
+        let transfer = meter.is_some_and(|meter| meter.is_transfer());
+        if arguments.is_empty() && !transfer {
+            work.edges(1)?;
+            work.pay(1)?;
+            work.nodes(1)?;
+            work.edges(1)?;
+            let index = map(*index)?;
+            work.pay(1)?;
+            return Ok(Forest(vec![Type::Meaning {
+                index,
+                arguments: Vec::new(),
+            }]));
+        }
+    }
     work.layout_edges(1)?;
     work.transfer_alloc::<Copy<'_>>(1)?;
     let mut jobs = vec![Copy::Read(ty, true)];
