@@ -34,3 +34,4 @@ ADM033 admission.invalid-packet
 ADM034 admission.affinity
 ADM035 admission.transfer-limit
 ADM036 admission.reader
+ADM037 admission.handler-type

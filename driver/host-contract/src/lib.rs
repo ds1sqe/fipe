@@ -44,10 +44,11 @@ use fipe_base::meter::declarations::Limits;
 use fipe_base::meter::{OfferLimits, RunError};
 use fipe_base::{meter, token};
 use fipe_hir::hir;
-use fipe_semantic::{infer, resolve};
+use fipe_semantic::{infer, resolve, types};
 use fipe_value::value;
 
 pub mod declarations;
+pub mod function;
 pub mod offers;
 
 /// The declaration an offer serves, selected from [`CheckedDeclarations`].

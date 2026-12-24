@@ -34,6 +34,11 @@ pub enum Reply {
     /// the run.
     Value(Result<Value, String>),
 }
+impl From<Result<Value, String>> for Reply {
+    fn from(result: Result<Value, String>) -> Self {
+        Self::Value(result)
+    }
+}
 
 /// A step that either needs an effect or has finished.
 #[must_use]

@@ -214,7 +214,7 @@ fn help_error_lists_families_and_counts() {
         "RES resolve 23",
         "TYP type 48",
         "DCL decl 10",
-        "ADM admission 36",
+        "ADM admission 37",
         "RUN run 19",
         "LIB library 13",
         "ART artifact 22",
@@ -239,7 +239,7 @@ fn help_error_counts_stand_in_one_column() {
     // The segment column is as wide as the longest segment, `admission`.
     assert_eq!(rows[0], "Prefix  Segment    Entries");
     assert_eq!(rows[5], "CHK     check           11");
-    assert_eq!(rows[9], "ADM     admission       36");
+    assert_eq!(rows[9], "ADM     admission       37");
     assert!(rows.iter().all(|row| row.len() == rows[0].len()), "{text}");
 }
 

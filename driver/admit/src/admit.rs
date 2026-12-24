@@ -22,6 +22,9 @@ pub use crate::meter::{
 };
 pub use cache::Store;
 pub use checked_declarations::check_cached;
+pub use fipe_host_contract::function::{
+    HandlerMismatch, HostFunction, HostValue,
+};
 pub use input::{AcquireError, InputDescriptor};
 pub use offers::{CallId, Dispatched, HostCall, Offer, Offers, Transport};
 pub use producer::{

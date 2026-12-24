@@ -331,4 +331,13 @@ catalogue! {
          before calling your function, for example with read<Integer> and \
          a case for invalid input. Embedders can supply a reader for the \
          required type. Restore consumed input before retrying.";
+
+    HANDLER_TYPE: "ADM037", "admission.handler-type", Usage,
+        "A Rust function was offered whose types are not the declared ones.",
+        "Offer::function compares the function's argument and result types \
+         with the declaration it is offered for. A type with a limit, such \
+         as U8, counts as the type below it.",
+        "Compare the two types in the message. Change the function or the \
+         declaration so that they agree, or use Offer::new for a type that \
+         has no Rust type here.";
 }
