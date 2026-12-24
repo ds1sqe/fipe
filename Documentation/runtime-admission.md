@@ -411,7 +411,9 @@ A function in a Host reply is traced when the reply arrives, so a missing
 offer for its calls stops the run there with `MissingMember`. That trace does
 not take up the functions of earlier replies again. When such a function
 receives a later reply and calls a function from it, a call that is only
-reached this way stops the run with `InvalidContract`.
+reached this way stops the run with `InvalidContract`. A machine made by
+[`at_call()`](#when-host-calls-are-checked) runs such a program, as it looks up
+the offer of each call when the run reaches it.
 
 A data-only local checked by an entry that is not a function contract, such
 as `n: I64 = round 2.5`, keeps its value: the entry tests it, entering any

@@ -404,6 +404,8 @@ mod dispatch_tests;
 #[cfg(test)]
 mod external_tests;
 #[cfg(test)]
+mod offer_lookup_tests;
+#[cfg(test)]
 mod replace_tests;
 #[cfg(test)]
 mod reply_tests;

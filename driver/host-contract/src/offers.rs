@@ -173,6 +173,8 @@ impl<'handler, H, R> Offer<'handler, H, R> {
 pub struct Offers<'handler, H, R> {
     pub(crate) checked_declarations: CheckedDeclarations,
     offer_rows: Vec<Offer<'handler, H, R>>,
+    /// For each selector of `checked_declarations`, the row of its offer.
+    rows: Vec<Option<usize>>,
 }
 impl<'handler, H, R> Offers<'handler, H, R> {
     /// Build the host's offers. Each selector and full declared contract in
@@ -192,6 +194,7 @@ impl<'handler, H, R> Offers<'handler, H, R> {
         let meter = Rc::new(RunMeter::new(limits));
         meter.nodes(offer_rows.len())?;
         meter.edges(offer_rows.len())?;
+        let mut rows = alloc::vec![None; checked_declarations.members().len()];
         for (position, offer) in offer_rows.iter().enumerate() {
             meter.members(1)?;
             let selector = offer.selector();
@@ -236,31 +239,34 @@ impl<'handler, H, R> Offers<'handler, H, R> {
                         .map_or_else(invalid, Into::into))
                 }
             }
-            for prior in &offer_rows[..position] {
-                meter.work(1)?;
-                if prior.selector() == selector {
-                    return Err(RunError::DuplicateOffer { selector });
-                }
+            // One unit for each offer before this one, up to one for the
+            // same member.
+            let prior = rows[selector].replace(position);
+            meter.work(prior.map_or(position, |prior| prior + 1) as u64)?;
+            if prior.is_some() {
+                return Err(RunError::DuplicateOffer { selector });
             }
         }
         Ok(Self {
             checked_declarations,
             offer_rows,
+            rows,
         })
     }
+    /// The offer of the member at `selector`, for one unit of work; none is
+    /// charged when nothing is offered.
     #[doc(hidden)]
     pub fn offer(
         &self,
         selector: usize,
         meter: &RunMeter,
     ) -> Result<Option<&Offer<'handler, H, R>>, RunError> {
-        for offer in &self.offer_rows {
-            meter.work(1)?;
-            if offer.selector() == selector {
-                return Ok(Some(offer));
-            }
+        if self.offer_rows.is_empty() {
+            return Ok(None);
         }
-        Ok(None)
+        meter.work(1)?;
+        let row = self.rows.get(selector).copied().flatten();
+        Ok(row.map(|row| &self.offer_rows[row]))
     }
     #[doc(hidden)]
     pub fn data_handlers(
