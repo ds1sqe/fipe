@@ -93,6 +93,28 @@ holding `pub n: Integer = 3` and `entry.fipe` holding `use helper` and
 `helper.n + 1`, `fipe run entry.fipe` prints `4`. Version 0.2.5 passed
 `fipe check` here and then refused the run with ADM019.
 
+`fipe run` with `--host-profile standard` or `none` now keeps a script's check
+in the compilation cache, as it did without a profile, and no longer checks
+each source of a built-in library by itself. Running `1 + 1` with `standard`
+takes 2,583 million instructions the first time and 238 million after that,
+where 0.2.6 took over 7,600 million each time; with `none` it takes 2,214 and
+193 million, where 0.2.6 took over 7,200 million. A check of 20 levels of
+nested records and one `impl` takes 74 million instructions in place of 18,791
+million.
+
+Some messages change. An error in a nested type was printed again and again,
+513 times at 9 levels, and is now printed a few times. A second line at an
+unrelated place can now be missing, and a wrong type in a host's module may be
+reported only once the script's other errors are corrected. A module type whose
+field gives a type too many arguments, as in `Maybe<Integer, Bool>`, is now
+reported where the check could stop with the internal message
+"checked nominal arity".
+
+No limit bounds the time of a check, so whoever takes scripts from others needs
+a time limit on the process. The time still doubles with each member of one
+type when the members call each other in circles, and with each level of
+records that have two fields of the next type and a default for every field.
+
 In the REPL, submit an entry with a blank line; `:help` lists commands and
 `:help map` shows a function's documentation and type.
 
@@ -195,12 +217,51 @@ A run that 0.2.5 completed without such an offer is now refused too.
 `fipe run` offers every member of its profile
 ([runtime admission](Documentation/runtime-admission.md#what-admission-guarantees)).
 
+A host now chooses when the host calls of a run are checked: before each run,
+as before; once, with `Executable::admit`, after which `Admitted::start` makes
+each new machine with no further proof; or at each call, on a machine made by
+`CheckedMachine::new(offers, fuel).at_call()`, where a call with no offer is
+refused only when the run makes it, maybe after earlier calls were served
+([when host calls are checked](Documentation/runtime-admission.md#when-host-calls-are-checked)).
+`Scripts` checks many scripts against one host's declarations and shares the
+work that is the same for them. `Scripts::with_store`, and
+`Scripts::with_prepared_store` over a prepared library, also keep the checks in
+a store for the next start
+([embedding API](Documentation/api/09-embed.md#guarded-runs)).
+
+Only the host should be able to write into a store. An entry's checksum finds
+an accidental change and does not tell who wrote it, so whoever else writes
+there can make a program run that no check has seen. `fipe run` does not use a
+directory that another user can write into, and refuses a script's writes
+there; a host with its own handlers has to see to both. A build that replaces
+single fipe crates with `[patch.crates-io]` needs a directory of its own.
+
+Values from a host are compared further. Versions 0.2.5 and 0.2.6 have a
+defect: at a type such as `Show` they compared only the type a packed value
+states, not its content, so a run could call a host member with a `String`
+where `Integer` is declared, or stop with an internal error message. Such a
+value is now refused. So is a record at `Show` where a host has put a function
+of `[Integer; n + 1] -> Integer` into a field of type
+`[Integer; 3] -> Integer`: a call of that field stopped the run, and now the
+record cannot be used for its other fields either. A NaN or an infinity in an
+input or a reply is refused too. Charges move: a value at a type such as `Show`
+costs more fuel, and finding an offer costs less where there are many, so check
+a pinned limit.
+
+Some places are still not compared. On `CheckedMachine` they are what a
+function holds below an opaque type or a type parameter, the content of a
+packed value that a function holds, and the fields of a record whose type
+declares none. The unchecked `Machine` compares neither those fields nor
+anything a function holds. So a function that a host puts together by hand can
+still carry a value that is not as declared.
+
 The custom host first reports `ADM014` because `greet` is declared but not
 bound. No handler runs. It then offers a Rust function for that exact member
 with [`Offer::function`](Documentation/api/09-embed.md#offer-a-rust-function),
 admits the same script and answers calls through `CheckedMachine::dispatch`
 and `reply`. Build the offers from the declarations used to check the script.
-Admission checks membership and transport for reachable calls before execution.
+Unless the machine is set by `at_call()`, admission checks membership and
+transport for reachable calls before execution.
 Handlers remain responsible for grants, service availability and correct replies.
 
 `fipe` alone provides Core, Embed and the types for building offers.
