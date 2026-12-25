@@ -5,6 +5,7 @@
 
 use super::{errors, kinds, run, ty};
 use fipe::{infer::Reason, token::Source};
+use std::fmt::Write;
 
 const OLDER: &str = "older = days e => e.age > days * 86_400";
 
@@ -125,6 +126,37 @@ fn supplied_members_use_the_last_spot_and_never_a_bare_name() {
         &[]
     )
     .is_err());
+}
+
+/// `depth` records, each with the next as its first field, the last with a
+/// field of type `last`; then a use that reads, one that builds, and a
+/// written claim, whose dispatch rows read every type.
+fn nested_records(depth: usize, last: &str) -> String {
+    let mut text = String::new();
+    for level in 0..depth {
+        writeln!(text, "type W{level} {{ a: W{}, b: Integer }}", level + 1)
+            .unwrap();
+    }
+    writeln!(text, "type W{depth} {{ a: {last} }}").unwrap();
+    text.push_str(
+        "type T: Show { n: Integer }\n\
+         impl T: Show { show = self => show self.n }\n\
+         read: W0 -> Integer = w => w.b\n\
+         a => W0 a 1",
+    );
+    text
+}
+
+#[test]
+fn nested_records_read_each_level_once() {
+    // An error in the last type is reported once per walk that reads it, so
+    // the count shows how often a walk of the outer type comes back to it.
+    let count =
+        |depth| errors(&nested_records(depth, "Integer & String")).len();
+    assert_eq!(count(3), count(9));
+    for last in ["Integer", "Bool"] {
+        assert_eq!(ty(&nested_records(40, last)), "W1 -> W0");
+    }
 }
 
 #[test]

@@ -115,7 +115,9 @@ impl Infer<'_> {
             }
         }
         self.state.lowering.push(name.clone());
-        let fields = self.fields(ty);
+        // The loop below finds each field's default. Finding it here as well
+        // doubles the work with each level of nested records.
+        let fields = self.lower_fields(ty, false);
         let result = fields.and_then(|fields| {
             let module = self.owner(&name.origin)?;
             let (_, members) = self.type_item(module, &name.name)?;

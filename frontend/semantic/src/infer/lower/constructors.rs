@@ -214,6 +214,17 @@ impl<'a> Infer<'a> {
     /// The fields of a record type, lowered at its arguments; `None` for
     /// a sum, an opaque type or anything else.
     pub(in super::super) fn fields(&mut self, ty: &Type) -> Option<Vec<Field>> {
+        self.lower_fields(ty, true)
+    }
+
+    /// As [`Self::fields`]. Without `derived`, a field's `default` says only
+    /// whether one is written: finding the default of a field's type reads
+    /// that type's fields in turn.
+    pub(in super::super) fn lower_fields(
+        &mut self,
+        ty: &Type,
+        derived: bool,
+    ) -> Option<Vec<Field>> {
         let Type::Named { name, arguments } = ty else {
             return None;
         };
@@ -236,8 +247,8 @@ impl<'a> Infer<'a> {
         for member in members {
             if let Member::Field(field) = member {
                 let ty = self.lower(&scope, field.ty, &mut vars);
-                let default =
-                    field.default.is_some() || self.default_available(&ty);
+                let default = field.default.is_some()
+                    || (derived && self.default_available(&ty));
                 fields.push(Field {
                     name: super::last(&field.name),
                     ty,
