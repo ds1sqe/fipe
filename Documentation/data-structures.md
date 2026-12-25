@@ -59,8 +59,9 @@ validated immutable state and producer stability.
 The source algorithms require no Host or FFI calls. Deliberately effectful
 comparison members retain their producer's requests and admission contract.
 Comparator Faults remain Faults, and external effects do not roll back.
-Raw injected NaN is rejected by observed equality checks; Rust producers
-remain responsible for delivering admitted values.
+A NaN or an infinity from a host is refused before it reaches a script, as a
+value of another type is; Rust producers remain responsible for delivering
+admitted values.
 
 ## Inclusive logical bounds
 

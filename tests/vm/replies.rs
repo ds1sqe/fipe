@@ -168,6 +168,16 @@ fn a_misfit_deep_inside_a_reply_faults() {
 }
 
 #[test]
+fn a_float_that_is_not_finite_faults() {
+    for float in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let result = run("probe.point", |tables| {
+            vec![point(tables, vec![Value::Int(1), Value::F64(float)])]
+        });
+        assert_eq!(misfit(result).0, "the reply is not a Point");
+    }
+}
+
+#[test]
 fn a_reply_of_the_declared_shape_is_used() {
     let pair = Value::Tuple(Rc::new(vec![Value::Int(1), Value::Int(2)]));
     assert_eq!(run("probe.pair", |_| vec![pair.clone()]), Ok(pair));

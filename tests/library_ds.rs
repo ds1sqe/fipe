@@ -5,7 +5,7 @@ use fipe::{
     lex::lex,
     library::{self, ds, Limits},
     parse::parse,
-    value::Value,
+    value::{Reason, Value},
     vm::Machine,
 };
 
@@ -319,17 +319,22 @@ fn injected_nonreflexive_float_and_comparator_fault() {
             check::Options::default(),
         )
         .unwrap();
+        let float = Value::F64(f64::NAN);
         let input = if ty == "F64" {
-            Value::F64(f64::NAN)
+            float
         } else {
-            Value::Tuple(vec![Value::F64(f64::NAN), Value::Int(1)].into())
+            Value::Tuple(vec![float, Value::Int(1)].into())
         };
+        // No such float reaches the script.
         let result = Machine::new(Some(1_000_000))
             .run_with_input(&check::program(&unit), input)
             .unwrap();
-        assert!(
-            matches!(result, Outcome::Done(Ok(Value::Record(ref v))) if v.constructor == 0 && v.fields.is_empty()),
-            "{result:?}"
+        let Outcome::Done(Err(fault)) = result else {
+            panic!("{result:?}")
+        };
+        assert_eq!(
+            fault.reason,
+            Reason::Host(format!("the input is not a {ty}"))
         );
     }
     let source = "use std.ds.[dict, limits]\ntype Key: Eq { n: Integer }\nimpl Key: Eq { eq = other self => fault \"comparator fault\" }\ne: dict.Dict<Key, Integer> = dict.empty (limits.Limits 1 100)\ndict.insert e (Key 1) 1";

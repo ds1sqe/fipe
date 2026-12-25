@@ -9,6 +9,7 @@
 //! execution remains resource-free, including a function's captures and filled
 //! spots.
 use super::dispatch::{equal, filled, instance};
+use super::immediate::finite;
 use fipe_hir::hir;
 use fipe_value::value::{Meaning, Prelude, Reason, Value};
 use std::rc::Rc;
@@ -325,7 +326,7 @@ fn opaque(tables: &hir::Tables, prelude: &Prelude, index: usize) -> bool {
 
 /// Queue the parts of a value at the types they state: a pack's content at
 /// its source type, a record's fields at the declared ones, whose type
-/// parameters stay open. Any scalar fits `ty`.
+/// parameters stay open. Any finite scalar fits `ty`.
 fn stated<'v>(
     value: &'v Value,
     ty: &Rc<Meaning>,
@@ -340,7 +341,7 @@ fn stated<'v>(
         Value::Seq(parts) | Value::Tuple(parts) => work.extend(
             parts
                 .iter()
-                .filter(|part| allocation(part).is_some())
+                .filter(|part| allocation(part).is_some() || !finite(part))
                 .map(|part| (part, Rc::clone(ty))),
         ),
         Value::Record(record) => {
@@ -350,7 +351,7 @@ fn stated<'v>(
                 return fields(record, &[], tables, work);
             }
         }
-        _ => {}
+        _ => return finite(value),
     }
     true
 }
@@ -400,10 +401,10 @@ fn meaning<'v>(
         return matches!(value, Value::Int(_) | Value::Big(_));
     }
     if is(prelude.f32) {
-        return matches!(value, Value::F32(_));
+        return matches!(value, Value::F32(n) if n.is_finite());
     }
     if is(prelude.f64) {
-        return matches!(value, Value::F64(_));
+        return matches!(value, Value::F64(n) if n.is_finite());
     }
     if is(prelude.string) {
         return matches!(value, Value::Text(_));

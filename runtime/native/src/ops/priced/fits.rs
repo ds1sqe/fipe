@@ -164,9 +164,9 @@ impl Frozen {
         } else if Some(*index) == prelude.integer {
             return Ok(matches!(value, Value::Int(_) | Value::Big(_)));
         } else if Some(*index) == prelude.f32 {
-            return Ok(matches!(value, Value::F32(_)));
+            return Ok(matches!(value, Value::F32(n) if n.is_finite()));
         } else if Some(*index) == prelude.f64 {
-            return Ok(matches!(value, Value::F64(_)));
+            return Ok(matches!(value, Value::F64(n) if n.is_finite()));
         } else if Some(*index) == prelude.string {
             return Ok(matches!(value, Value::Text(_)));
         } else if Some(*index) == prelude.vec || Some(*index) == prelude.deque {

@@ -105,6 +105,9 @@ fn nested_resources_refuse_but_unrelated_affine_globals_are_omitted() {
     assert_eq!(calls.get(), 0);
 }
 
+/// No float from a host is a NaN or an infinity, so none reaches an export.
+/// The content of a packed value that a function holds is not compared, so
+/// there one still does, and the export refuses it.
 #[test]
 fn host_nonfinite_values_refuse_both_captured_and_data_exports() {
     for (ty, value) in [
@@ -114,35 +117,53 @@ fn host_nonfinite_values_refuse_both_captured_and_data_exports() {
         ("F64", Value::F64(f64::NEG_INFINITY)),
     ] {
         let mut source = session();
-        let code = code(
-            &mut source,
-            &format!("hold: {ty} -> (Integer -> {ty}) = x => (n => x)\nhold"),
-        );
         let mut machine = CheckedMachine::new(offers(), None);
-        let _ = machine.run(&code, RunLimits::default()).unwrap();
-        let hold = machine.retain_result().unwrap();
-        let outcome = machine
-            .run_root(&hold, Some(value), RunLimits::default())
-            .unwrap();
-        assert!(matches!(&outcome, Outcome::Done(Ok(Value::Function(_)))));
-        let captured = machine.retain_result().unwrap();
-        drop(outcome);
+        let limits = RunLimits::default();
+        let hold = format!("hold: {ty} -> (Integer -> {ty}) = x => (n => x)");
+        let hold = code(&mut source, &format!("{hold}\nhold"));
+        let _ = machine.run(&hold, limits).unwrap();
+        let root = machine.retain_result().unwrap();
         assert!(matches!(
-            machine.export(&captured, TransferLimits::default()),
-            Err(TransferError::InvalidPacket { .. })
+            machine.run_root(&root, Some(value.clone()), limits),
+            Err(RunError::InputMismatch { .. })
         ));
-        let outcome = machine
-            .run_root(&captured, Some(Value::Int(0)), RunLimits::default())
-            .unwrap();
-        assert!(
-            matches!(&outcome, Outcome::Done(Ok(Value::F32(value))) if !value.is_finite())
-                || matches!(&outcome, Outcome::Done(Ok(Value::F64(value))) if !value.is_finite())
-        );
-        let data = machine.retain_result().unwrap();
-        assert!(matches!(
-            machine.export(&data, TransferLimits::default()),
-            Err(TransferError::InvalidPacket { .. })
-        ));
+
+        let made = format!("{{ x: Show = {{ v: {ty} = 1.5\nv }}\nk: Integer -> Show = n => x\nk }}");
+        let made = code(&mut source, &made);
+        let Outcome::Done(Ok(Value::Function(made))) =
+            machine.run(&made, limits).unwrap()
+        else {
+            panic!("a function")
+        };
+        let mut function = value::Closure::clone(&made);
+        for part in &mut function.captures {
+            let Value::Packed(pack) = part else {
+                panic!("a packed value")
+            };
+            let (source, target) = (pack.source_type(), pack.target_type());
+            let pack = value::Packed::from_data(
+                source.clone(),
+                target.clone(),
+                &value,
+            );
+            *part = Value::Packed(Rc::new(pack.unwrap()));
+        }
+        let function = Value::Function(Rc::new(function));
+        let kept =
+            "keep: (Integer -> Show) -> Vec<Integer -> Show> = f => [f]\nkeep";
+        let shown = "call: (Integer -> Show) -> Show = f => f 1\ncall";
+        for text in [kept, shown] {
+            let code = code(&mut source, text);
+            let outcome = machine
+                .run_with_input(&code, function.clone(), limits)
+                .unwrap();
+            assert!(matches!(outcome, Outcome::Done(Ok(_))));
+            let root = machine.retain_result().unwrap();
+            assert!(matches!(
+                machine.export(&root, TransferLimits::default()),
+                Err(TransferError::InvalidPacket { .. })
+            ));
+        }
     }
 }
 

@@ -6,6 +6,7 @@ use super::{
 use crate::ops::{
     dispatch::Types,
     fits::{host_built, Hosted},
+    immediate::finite,
     pay, Faulted,
 };
 use fipe_hir::hir::{self, Type};
@@ -238,10 +239,10 @@ fn fit_nominal<'v>(
             matches!(value, Value::Int(_) | Value::Big(_))
         }
         Some(_) if Some(*index) == prelude.f32 => {
-            matches!(value, Value::F32(_))
+            matches!(value, Value::F32(n) if n.is_finite())
         }
         Some(_) if Some(*index) == prelude.f64 => {
-            matches!(value, Value::F64(_))
+            matches!(value, Value::F64(n) if n.is_finite())
         }
         Some(_) if Some(*index) == prelude.string => {
             matches!(value, Value::Text(_))
@@ -324,7 +325,7 @@ fn stated<'v>(
         }
         Value::Seq(parts) | Value::Tuple(parts) => {
             for part in parts.iter() {
-                if allocation(part).is_some() {
+                if allocation(part).is_some() || !finite(part) {
                     queue(part, ty, &[], &[])?;
                 }
             }
@@ -335,7 +336,7 @@ fn stated<'v>(
                 return fields(record, &[], tables, queue);
             }
         }
-        _ => {}
+        _ => return Ok(finite(value)),
     }
     Ok(true)
 }

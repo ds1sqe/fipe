@@ -137,7 +137,7 @@ default; this section says what "at the call" changes.
 
 - the code, the input's arity, and the type and content of the input;
 - the type and content of each reply, and for an offer of `Transport::Data` that
-  it is data;
+  it is data; a NaN or an infinity in an input or a reply fits no type;
 - the parts of each function in an input or a reply, but not the content of a
   packed value that the function holds;
 - for each call: that it has an offer (`MissingMember`), that the offer's

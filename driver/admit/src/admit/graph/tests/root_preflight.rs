@@ -748,7 +748,7 @@ fn typed_input_roots_preserve_domain_precedence_aliases_and_quotas() {
         filled: vec![function.clone()],
         guards: Vec::new(),
     }));
-    let opaque = Value::Tuple(Rc::new(vec![Value::F64(f64::NAN), nested]));
+    let opaque = Value::Tuple(Rc::new(vec![Value::F64(1.5), nested]));
     let opaque = InputRoots::collect(
         &opaque,
         &hir::Type::Parameter(0),

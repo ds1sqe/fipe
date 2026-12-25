@@ -31,6 +31,15 @@ pub const fn is_float(value: &Value) -> bool {
     matches!(value, Value::F32(_) | Value::F64(_))
 }
 
+/// Whether `value` is no NaN and no infinity.
+pub(super) const fn finite(value: &Value) -> bool {
+    match value {
+        Value::F32(n) => n.is_finite(),
+        Value::F64(n) => n.is_finite(),
+        _ => true,
+    }
+}
+
 /// Whether a value is a leaf no written member can be met under
 /// (`backend/vm/src/vm/step.rs`).
 pub const fn leaf(value: &Value) -> bool {

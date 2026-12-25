@@ -91,7 +91,8 @@ catalogue! {
         "The supplied input does not fit the parameter type.",
         "Admission checks the shape of the input value against the open \
          parameter before applying it. For example, text containing digits \
-         is still text when the parameter expects an integer.",
+         is still text when the parameter expects an integer. A NaN or an \
+         infinity fits no type.",
         "Check the parameter and decode the input into the corresponding \
          Fipe value before calling begin_with_input. For a String \
          parameter, pass Value::text with the intended text.";
@@ -214,7 +215,8 @@ catalogue! {
         "The host reply does not fit the pending call.",
         "A host call takes a value reply. Its result must satisfy the \
          expected shape, resource ownership and transport restrictions. \
-         A file reply belongs to a file request.",
+         A NaN or an infinity fits no type. A file reply belongs to a file \
+         request.",
         "Check the call's result type. In a DAP replay, correct the \
          recorded reply and launch again. In Rust, if the call is still \
          pending, send the corrected Reply::Value with the same CallId \

@@ -6,6 +6,7 @@
 //! What a parameter or an opaque type holds is compared in turn when it comes
 //! from outside and no function holds it: a packed value's content with the
 //! type it states, a record's fields with the declared ones.
+use super::immediate::finite;
 use super::resource::{concrete, instance};
 use crate::value::typework::{self, materialize};
 use crate::{
@@ -490,9 +491,9 @@ impl Fit<'_> {
         } else if Some(*index) == prelude.integer {
             matches!(value, Value::Int(_) | Value::Big(_))
         } else if Some(*index) == prelude.f32 {
-            matches!(value, Value::F32(_))
+            matches!(value, Value::F32(n) if n.is_finite())
         } else if Some(*index) == prelude.f64 {
-            matches!(value, Value::F64(_))
+            matches!(value, Value::F64(n) if n.is_finite())
         } else if Some(*index) == prelude.string {
             matches!(value, Value::Text(_))
         } else if Some(*index) == prelude.vec || Some(*index) == prelude.deque {
@@ -655,7 +656,7 @@ impl Fit<'_> {
     }
     /// Queue the parts of a value at the types they state: a pack's content at
     /// its source type, a record's fields at the declared ones, whose type
-    /// parameters stay open. Any scalar fits `ty`.
+    /// parameters stay open. Any finite scalar fits `ty`.
     fn stated<'a>(
         &self,
         value: &'a Value,
@@ -687,7 +688,7 @@ impl Fit<'_> {
             }
             Value::Seq(parts) | Value::Tuple(parts) => {
                 for part in parts.iter() {
-                    if current::allocation(part).is_some() {
+                    if current::allocation(part).is_some() || !finite(part) {
                         queue(part, copy(ty)?)?;
                     }
                 }
@@ -699,7 +700,7 @@ impl Fit<'_> {
                     return self.fields(record, &[], pending);
                 }
             }
-            _ => {}
+            _ => return Ok(finite(value)),
         }
         Ok(true)
     }

@@ -18,7 +18,7 @@ source is still hashed, and the drift fixtures of the backend
 | --- | --- | --- | --- |
 | `src/ops/budget.rs` | `backend/vm/src/vm/budget.rs` | `dc33238ef61975f5` | paying nodes and units; every native's size term |
 | `src/ops/natives.rs` | `backend/vm/src/vm/natives.rs` | `d10c3cc40dbf399f` | the natives' table by prelude label and declared type; the members a walk consults |
-| `src/ops/immediate.rs` | `backend/vm/src/vm/immediate.rs` | `56d917117964e921` | native dispatch, simple operations and shared argument helpers; a Fault where a list function meets a written `Items` value |
+| `src/ops/immediate.rs` | `backend/vm/src/vm/immediate.rs` | `114868ae49a32a0a` | native dispatch, simple operations and shared argument helpers; a Fault where a list function meets a written `Items` value |
 | `src/ops/immediate.rs` | `backend/vm/src/vm/step.rs` | `cea863f5f78a0191` | a leaf value |
 | `src/ops/immediate/construction.rs` | `backend/vm/src/vm/immediate/construction.rs` | `c54c4532f054b6c1` | literals, reading, zero and default values |
 | `src/ops/immediate/members.rs` | `backend/vm/src/vm/immediate/members.rs` | `ead3cce1ba2f7132` | structural comparisons, display, length and concatenation |
@@ -61,7 +61,7 @@ source is still hashed, and the drift fixtures of the backend
 | `src/ops/entries.rs` | `backend/vm/src/vm/entries.rs` | `df86ca219305742f` | projected components and creator-bound guards; ordinary snapshot before empty-component capture/run bypass, function-local attachment before snapshot |
 | `src/ops/entries.rs` | `backend/vm/src/vm/step.rs` | `cea863f5f78a0191` | the `Enter` statement |
 | `src/ops/casts.rs` | `backend/vm/src/vm/casts.rs` | `2bb144514d3aa316` | the casts' rows |
-| `src/ops/fits.rs` | `backend/vm/src/vm/fits.rs` | `7b201eafbd142b67` | the shape a reply must have, whole |
+| `src/ops/fits.rs` | `backend/vm/src/vm/fits.rs` | `137308f851ec2db7` | the shape a reply must have, whole |
 | `src/ops/fits.rs` | `program/value/src/value/resource.rs` | `6ebd50c4645b901b` | proof-independent logical data traversal and visit and edge charges in the native carrier scan |
 | `src/ops/fits.rs` | `program/value/src/value/current.rs` | `63855e7a8b98d023` | allocation identities used to memoize receiver and reply fits |
 | `src/abi.rs` | `backend/vm/src/vm/frames.rs` | `7a9c3a3d66fa6e3f` | a frame's locals as it opens |
@@ -69,7 +69,7 @@ source is still hashed, and the drift fixtures of the backend
 | `src/ops/priced.rs` | `backend/vm/src/vm/resource.rs` | `ed49c695f5022805` | the frozen reply and input expectation and its meaning templates |
 | `src/ops/priced.rs` | `program/value/src/value/current.rs` | `63855e7a8b98d023` | packed metadata, current type, pack validation |
 | `src/ops/priced/typework.rs` | `program/value/src/value/typework.rs` | `53bd68818d7a81c0` | charged type materialization, equality and substitution used by resource pricing |
-| `src/ops/priced/receiver.rs` | `backend/vm/src/vm/fits.rs` | `7b201eafbd142b67` | a source or retained receiver fitted at the full price |
+| `src/ops/priced/receiver.rs` | `backend/vm/src/vm/fits.rs` | `137308f851ec2db7` | a source or retained receiver fitted at the full price |
 | `src/ops/priced/unpacking.rs` | `backend/vm/src/vm/dispatch.rs` | `a069daf3359d67d7` | operand preflight, charged unpacking and the resource pair |
 | `src/ops/priced.rs` | `program/value/src/value/resource.rs` | `6ebd50c4645b901b` | data-only traversal of shared values and its visit and edge charges |
 | `src/ops/priced.rs` | `backend/vm/src/vm.rs` | `bd5896e2e7b98cb4` | the remaining budget available for resource work |
@@ -77,7 +77,7 @@ source is still hashed, and the drift fixtures of the backend
 | `src/ops/priced/matches.rs` | `backend/vm/src/vm/resource/matches.rs` | `b580e791960cc765` | concrete types, pattern matching, instances of a type and dispatch row selection |
 | `src/ops/priced/matches.rs` | `backend/vm/src/vm/dispatch.rs` | `a069daf3359d67d7` | charged selection by type, head meaning or packed layer |
 | `src/ops/priced/capture.rs` | `backend/vm/src/vm/resource/capture.rs` | `d8700cb9fd178f11` | capture of the frozen expectation, resource summaries and required stamps |
-| `src/ops/priced/fits.rs` | `backend/vm/src/vm/resource/fits.rs` | `4eec8505fbfdf92a` | fitting replies and inputs to the frozen expectation and naming a mismatch |
+| `src/ops/priced/fits.rs` | `backend/vm/src/vm/resource/fits.rs` | `f50f4d04bd506f38` | fitting replies and inputs to the frozen expectation and naming a mismatch |
 
 The reviews below are records of their time and keep the paths of the
 single `fipe` crate they were written against: `src/vm.rs` and `src/vm/`
@@ -764,3 +764,11 @@ without arguments at once instead of through its two lists, except for a
 transfer, which also reserves the lists. It makes the same charges in the
 same order. The native copies pay for the same visits through their own
 lists, so none of them changes.
+
+## Finite float review
+
+In `backend/vm/src/vm/fits.rs` and `resource/fits.rs` a float that is not
+finite no longer fits `F32` or `F64`, and `stated` refuses one where the type
+does not tell the parts. `ops/fits.rs`, `priced/receiver.rs` and
+`priced/fits.rs` have the same conditions at the same places. Both sides ask
+`finite`, beside `is_float` in their `immediate.rs`. No charge changes.

@@ -645,6 +645,66 @@ fn stated_parts(out: &mut Value) -> u32 {
     0
 }
 
+/// A float that is not finite fits no type, on both sides and at one price:
+/// at its own type, in a record, in a pack, and where the type does not tell
+/// the parts.
+fn finite_floats(out: &mut Value) -> u32 {
+    let ctx = Ctx::get();
+    let node = ctx.program.bodies[ctx.program.main].node;
+    let (tables, prelude) = (ctx.tables(), &ctx.prelude);
+    let src = named(&tables, "Src");
+    let open = Type::Parameter(0);
+    let narrow = [1.5, f32::MAX, -0.0, f32::NAN, f32::INFINITY];
+    let wide = [1.5, f64::MIN, -0.0, f64::NAN, f64::NEG_INFINITY];
+    let floats = narrow
+        .map(|n| (n.is_finite(), "F32", Value::F32(n)))
+        .into_iter()
+        .chain(wide.map(|n| (n.is_finite(), "F64", Value::F64(n))));
+    for (fits, label, float) in floats {
+        let ty = named(&tables, label);
+        let two = Type::Tuple(vec![ty.clone(), Type::Unit]);
+        let both = Value::Tuple(Rc::new(vec![float.clone(), Value::Unit]));
+        let some = made(&tables, "Maybe", vec![float.clone()]);
+        let list = Value::seq(vec![Value::Int(1), float.clone()]);
+        let pack = packed(&ty, &src, &float);
+        for (ty, value) in [
+            (&ty, &float),
+            (&two, &both),
+            (&open, &float),
+            (&open, &both),
+            (&open, &some),
+            (&open, &pack),
+            (&src, &float),
+            (&src, &list),
+            (&src, &some),
+            (&src, &pack),
+        ] {
+            same_for_both(value, ty, &tables, prelude, fits);
+            let expected = Frozen::capture(&ctx, ty, node).unwrap();
+            let before = start::with(|state| state.charged);
+            assert_eq!(expected.fits(value, &tables, node), Ok(fits));
+            let paid = start::with(|state| state.charged) - before;
+            let expected = vm::resource::Frozen::capture(
+                ty,
+                &tables,
+                Rc::clone(prelude),
+                &Work::new(None),
+            )
+            .unwrap();
+            let work = Work::new(None);
+            let vm = expected.fits(value, &tables, &work);
+            assert_eq!((vm, work.spent()), (Ok(fits), paid), "{value:?}");
+        }
+    }
+    *out = Value::Int(1);
+    0
+}
+
+#[test]
+fn a_float_that_is_not_finite_fits_no_type() {
+    started_with_types(finite_floats);
+}
+
 #[test]
 fn an_opaque_type_takes_only_what_its_host_can_build() {
     started_with_types(opaque_fits);
@@ -691,6 +751,7 @@ fn started_with_types(body: fn(&mut Value) -> u32) {
              type D<A> { one: Maybe<A> | Integer }\n\
              f: (Src * Entry * Maybe<K> * C<K> * D<K>) -> Integer = _ => 1\n\
              g: time_types.Instant -> Integer = _ => 1\n\
+             h: (F32 * F64) -> Integer = _ => 1\n\
              s: Show = 1\n\
              1 == 1",
         host,

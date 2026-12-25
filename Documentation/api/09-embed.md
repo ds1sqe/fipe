@@ -536,13 +536,16 @@ first effect, that the Host implements the members the run can reach:
   effects; what happens then is the driver's choice.
 - Callbacks a script passes as input, or a Host returns in a reply, are not
   traced before they run.
-- A reply of the wrong shape Faults the run (`Host`); a reply with none owed or
-  of the wrong kind panics; the driver matches replies to calls itself.
+- A reply of the wrong shape, or with a NaN or an infinity, Faults the run
+  (`Host`). What a function holds is not compared, nor are the fields of a
+  record whose type declares none. A reply with none owed or of the wrong kind
+  panics; the driver matches replies to calls itself.
 
-The guarded path in `fipe::admit` does those checks first. Its types are
-exported flat from that module; [runtime admission](../runtime-admission.md)
-owns its guarantees, lifecycle, limits and errors. Its run entry, with a handler
-table built from the Host's own checked header:
+The guarded path in `fipe::admit` does those checks first, except for the
+fields of a record whose type declares none. Its types are exported flat from
+that module; [runtime admission](../runtime-admission.md) owns its guarantees,
+lifecycle, limits and errors. Its run entry, with a handler table built from the
+Host's own checked header:
 
 ~~~text
 CheckedDeclarations::declaration(&self, selector: usize) -> Option<CheckedDeclaration>

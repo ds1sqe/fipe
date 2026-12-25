@@ -179,11 +179,11 @@ impl Frozen {
                 return Ok(false);
             }
         } else if Some(*index) == self.prelude.f32 {
-            if !matches!(value, Value::F32(_)) {
+            if !matches!(value, Value::F32(n) if n.is_finite()) {
                 return Ok(false);
             }
         } else if Some(*index) == self.prelude.f64 {
-            if !matches!(value, Value::F64(_)) {
+            if !matches!(value, Value::F64(n) if n.is_finite()) {
                 return Ok(false);
             }
         } else if Some(*index) == self.prelude.string {

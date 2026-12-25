@@ -60,6 +60,23 @@ fn input_of_another_shape_faults_before_any_effect() {
 }
 
 #[test]
+fn a_float_that_is_not_finite_is_refused() {
+    let program = host::program("half: F64 -> F64 = a => a / 2.0\nhalf");
+    let run = |input| {
+        observe_input(&program, Script::default(), Value::F64(input))
+            .unwrap()
+            .result
+    };
+    assert_eq!(run(f64::MAX), Ok(Value::F64(f64::MAX / 2.0)));
+    for input in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert_eq!(
+            run(input).unwrap_err().reason,
+            Reason::Host(String::from("the input is not a F64"))
+        );
+    }
+}
+
+#[test]
 fn a_last_line_of_another_open_arity_is_refused_unstarted() {
     for (source, spots) in [
         (

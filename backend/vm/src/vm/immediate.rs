@@ -32,6 +32,15 @@ pub(super) const fn is_float(value: &Value) -> bool {
     matches!(value, Value::F32(_) | Value::F64(_))
 }
 
+/// Whether `value` is no NaN and no infinity.
+pub(super) const fn finite(value: &Value) -> bool {
+    match value {
+        Value::F32(n) => n.is_finite(),
+        Value::F64(n) => n.is_finite(),
+        _ => true,
+    }
+}
+
 /// A native with its arguments: the value, or the frame to start.
 pub(super) fn immediate(
     native: Native,
