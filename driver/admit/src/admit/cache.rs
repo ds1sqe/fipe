@@ -21,6 +21,7 @@ use crate::hir::Assessment;
 use crate::infer::catalog::CheckedDeclarations;
 use crate::meter::transfer::{TransferError, TransferLimits, TransferMeter};
 use alloc::{format, rc::Rc, string::String, vec::Vec};
+use core::cell::OnceCell;
 use sha256::Sha256;
 
 /// Opaque named bytes that a compilation cache keeps for one build.
@@ -163,7 +164,7 @@ impl Kind {
     }
 }
 
-type Digest = [u8; 32];
+pub(super) type Digest = [u8; 32];
 
 /// The payload checksum: a multiply-rotate sum over 64-bit words, seeded
 /// with the length. Each step is a bijection of the sum and of the word,
@@ -197,7 +198,7 @@ impl core::fmt::Write for Feed {
 }
 // The derived `Debug` of declarations and syntax trees writes every field,
 // documentation and parse errors included, which the transfer codec omits.
-fn debug_digest(value: &impl core::fmt::Debug) -> Digest {
+pub(super) fn debug_digest(value: &impl core::fmt::Debug) -> Digest {
     let mut feed = Feed(Sha256::new());
     // `Feed` never fails, and derived `Debug` fails only through it.
     let _ = core::fmt::write(&mut feed, format_args!("{value:?}"));
@@ -348,9 +349,26 @@ pub(super) struct Decoded {
     pub(super) side: Side,
 }
 
-/// The producer entry's encode base and payload checksum, which the
-/// context and script entries of the same cold check are encoded over.
+/// The producer entry as the entries over it need it: its nodes and its
+/// payload checksum.
 pub(super) struct Producing {
+    base: Base,
+    sum: u64,
+    /// The context entry over it of the scripts that bring no files, once
+    /// it was read or put. These scripts have one context between them.
+    plain: OnceCell<Context>,
+}
+
+/// A producer entry, decoded.
+pub(super) struct Opened {
+    pub(super) producer: Rc<Producer>,
+    pub(super) totals: Charges,
+    over: Producing,
+}
+
+/// Checked declarations, with their entry's nodes and payload checksum.
+struct Context {
+    checked: Rc<CheckedDeclarations>,
     base: Base,
     sum: u64,
 }
@@ -399,6 +417,8 @@ pub(super) struct Keys {
     producer: Digest,
     context: Digest,
     script: Digest,
+    /// Whether the script brings no files.
+    plain: bool,
 }
 impl Keys {
     /// Producer: the declarations and their checking limits. Context: also the
@@ -413,6 +433,7 @@ impl Keys {
         options: crate::check::Options,
         limits: Limits,
     ) -> Self {
+        let declarations = &debug_digest(declarations);
         Self::new(declarations, None, files, source, home, options, limits)
     }
 
@@ -430,7 +451,7 @@ impl Keys {
         limits: Limits,
     ) -> Self {
         Self::new(
-            declarations,
+            &debug_digest(declarations),
             Some((BOUND, library)),
             files,
             source,
@@ -453,6 +474,41 @@ impl Keys {
         options: crate::check::Options,
         limits: Limits,
     ) -> Self {
+        let declarations = &debug_digest(prepared.declarations());
+        let prepared = Some(prepared);
+        Self::digested(
+            declarations,
+            prepared,
+            files,
+            source,
+            home,
+            options,
+            limits,
+        )
+    }
+
+    /// As [`Self::script`], or [`Self::prepared`] when there is a library,
+    /// for host declarations whose digest is `declarations`.
+    pub(super) fn digested(
+        declarations: &Digest,
+        prepared: Option<&crate::library::Prepared>,
+        files: &[(String, String)],
+        source: &str,
+        home: &str,
+        options: crate::check::Options,
+        limits: Limits,
+    ) -> Self {
+        let Some(prepared) = prepared else {
+            return Self::new(
+                declarations,
+                None,
+                files,
+                source,
+                home,
+                options,
+                limits,
+            );
+        };
         let dependencies: Vec<Vec<&str>> = prepared
             .sources()
             .map(|(name, _)| {
@@ -474,7 +530,7 @@ impl Keys {
             .all(|row| sources.iter().any(|source| source.name == row.target));
         let marker = if complete { BOUND } else { PREPARED_ONLY };
         Self::new(
-            prepared.declarations(),
+            declarations,
             Some((marker, (&sources, &roots(&sources), &bindings))),
             files,
             source,
@@ -485,7 +541,7 @@ impl Keys {
     }
 
     fn new(
-        declarations: &crate::decl::Declarations,
+        declarations: &Digest,
         library: Option<(u64, Library<'_>)>,
         files: &[(String, String)],
         source: &str,
@@ -494,10 +550,9 @@ impl Keys {
         limits: Limits,
     ) -> Self {
         let build = build();
-        let declarations = debug_digest(declarations);
         let producer = |kind| {
             let mut key = Key::new(kind, &build);
-            key.0.update(&declarations);
+            key.0.update(declarations);
             key.limits(limits);
             key
         };
@@ -546,6 +601,7 @@ impl Keys {
             context: context(Kind::Context).finish(),
             script: script.finish(),
             build,
+            plain: files.is_empty(),
         }
     }
     const fn key(&self, kind: Kind) -> &Digest {
@@ -581,34 +637,85 @@ impl Keys {
 
     /// Read and decode the three entries, each over the ones before it.
     pub(super) fn load(&self, store: &dyn Store) -> Result<Decoded, Miss> {
-        let get = |kind| store.get(&self.name(kind)).ok_or(Miss::Absent);
-        let bytes = get(Kind::Producer)?;
-        let (payload, producer_sum) = self.open(&bytes, Kind::Producer, &[])?;
+        let opened = self.open_producer(store)?;
+        let owner = Rc::clone(&opened.producer);
+        self.load_over(store, &opened, owner)
+    }
+
+    /// Read and decode the producer entry.
+    pub(super) fn open_producer(
+        &self,
+        store: &dyn Store,
+    ) -> Result<Opened, Miss> {
+        let bytes =
+            store.get(&self.name(Kind::Producer)).ok_or(Miss::Absent)?;
+        let (payload, sum) = self.open(&bytes, Kind::Producer, &[])?;
         let (producer, side, base) =
             decode::<Rc<Producer>>(payload, None).map_err(Miss::Decode)?;
-        let producer_totals = side.totals;
-        let bytes = get(Kind::Context)?;
-        let (payload, context_sum) =
-            self.open(&bytes, Kind::Context, &[producer_sum])?;
-        let (context, _, base) =
-            decode::<Rc<CheckedDeclarations>>(payload, Some(&base))
-                .map_err(Miss::Decode)?;
+        Ok(Opened {
+            producer,
+            totals: side.totals,
+            over: Producing {
+                base,
+                sum,
+                plain: OnceCell::new(),
+            },
+        })
+    }
+
+    /// Read and decode the context entry, unless `opened` has it, and the
+    /// script entry, whose code then belongs to `producer`.
+    pub(super) fn load_over(
+        &self,
+        store: &dyn Store,
+        opened: &Opened,
+        producer: Rc<Producer>,
+    ) -> Result<Decoded, Miss> {
+        let over = &opened.over;
+        let read;
+        let context = match over.plain.get().filter(|_| self.plain) {
+            Some(kept) => kept,
+            None if self.plain => {
+                let context = self.read_context(store, over)?;
+                over.plain.get_or_init(|| context)
+            }
+            None => {
+                read = self.read_context(store, over)?;
+                &read
+            }
+        };
         // Deferred to 03.8 U4 (the edit loop): an edited script finds the
         // producer and context here but no script entry, and checks cold.
         // Checking it against the decoded, narrowed producer and context
         // needs a proof that it charges exactly the cold totals.
-        let bytes = get(Kind::Script)?;
+        let bytes = store.get(&self.name(Kind::Script)).ok_or(Miss::Absent)?;
         let (payload, _) =
-            self.open(&bytes, Kind::Script, &[producer_sum, context_sum])?;
+            self.open(&bytes, Kind::Script, &[over.sum, context.sum])?;
+        let owned = context.base.owned_by(&producer);
+        let base = owned.as_ref().unwrap_or(&context.base);
         let (code, side, _) =
-            decode::<Rc<Code>>(payload, Some(&base)).map_err(Miss::Decode)?;
+            decode::<Rc<Code>>(payload, Some(base)).map_err(Miss::Decode)?;
         Ok(Decoded {
             producer,
-            producer_totals,
-            context,
+            producer_totals: opened.totals,
+            context: Rc::clone(&context.checked),
             code,
             side,
         })
+    }
+
+    /// Read and decode the context entry over the producer entry `over`.
+    fn read_context(
+        &self,
+        store: &dyn Store,
+        over: &Producing,
+    ) -> Result<Context, Miss> {
+        let bytes = store.get(&self.name(Kind::Context)).ok_or(Miss::Absent)?;
+        let (payload, sum) = self.open(&bytes, Kind::Context, &[over.sum])?;
+        let (checked, _, base) =
+            decode::<Rc<CheckedDeclarations>>(payload, Some(&over.base))
+                .map_err(Miss::Decode)?;
+        Ok(Context { checked, base, sum })
     }
 
     /// Put a fresh producer's entry, before anything publishes into it.
@@ -624,31 +731,60 @@ impl Keys {
         };
         let (payload, base) = encode(producer, &side, None)?;
         let sum = self.put(store, Kind::Producer, &[], &payload);
-        Some(Producing { base, sum })
+        Some(Producing {
+            base,
+            sum,
+            plain: OnceCell::new(),
+        })
     }
 
     /// Put the context and script entries of a diagnostic-free publish
-    /// into the producer `producing` was encoded from.
+    /// over the producer entry `over`. The context entry is not put again
+    /// when `over` keeps it.
     pub(super) fn put_script(
         &self,
         store: &dyn Store,
-        producing: &Producing,
+        over: &Producing,
         code: &Rc<Code>,
         side: &Side,
     ) {
-        let Some((context, base)) = encode(
-            &code.catalog.checked_declarations,
-            &Side::default(),
-            Some(&producing.base),
-        ) else {
+        let checked = &code.catalog.checked_declarations;
+        let kept = over
+            .plain
+            .get()
+            .filter(|kept| Rc::ptr_eq(&kept.checked, checked));
+        let made = match kept {
+            Some(_) => None,
+            None => self.put_context(store, over, checked),
+        };
+        let Some(context) = kept.or(made.as_ref()) else {
             return;
         };
-        let Some((script, _)) = encode(code, side, Some(&base)) else {
-            return;
-        };
-        let context =
-            self.put(store, Kind::Context, &[producing.sum], &context);
-        self.put(store, Kind::Script, &[producing.sum, context], &script);
+        let owned = context.base.owned_by(&code.owner);
+        let base = owned.as_ref().unwrap_or(&context.base);
+        if let Some((script, _)) = encode(code, side, Some(base)) {
+            let bases = [over.sum, context.sum];
+            self.put(store, Kind::Script, &bases, &script);
+        }
+        if let Some(made) = made.filter(|_| self.plain) {
+            let _ = over.plain.set(made);
+        }
+    }
+
+    /// Put the context entry of `checked` over the producer entry `over`.
+    fn put_context(
+        &self,
+        store: &dyn Store,
+        over: &Producing,
+        checked: &Rc<CheckedDeclarations>,
+    ) -> Option<Context> {
+        let (payload, base) =
+            encode(checked, &Side::default(), Some(&over.base))?;
+        Some(Context {
+            checked: Rc::clone(checked),
+            base,
+            sum: self.put(store, Kind::Context, &[over.sum], &payload),
+        })
     }
 }
 

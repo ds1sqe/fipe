@@ -402,6 +402,33 @@ impl Base {
     pub const fn len(&self) -> usize {
         self.locals.len()
     }
+    /// The same nodes with `producer` in place of the base's own, so that
+    /// a script encoded or decoded over it belongs to `producer`. `None`
+    /// when `producer` is the base's own.
+    pub fn owned_by(
+        &self,
+        producer: &Rc<crate::admit::producer::Producer>,
+    ) -> Option<Self> {
+        let new = Local::Producer(Rc::clone(producer));
+        if self.keys.contains_key(&new.key()) {
+            return None;
+        }
+        let mut keys = self.keys.clone();
+        let locals = self
+            .locals
+            .iter()
+            .enumerate()
+            .map(|(index, local)| match local {
+                Some(own @ Local::Producer(_)) => {
+                    keys.remove(&own.key());
+                    keys.insert(new.key(), index);
+                    Some(new.share())
+                }
+                local => local.as_ref().map(Local::share),
+            })
+            .collect();
+        Some(Self { keys, locals })
+    }
     fn decoded(locals: &[Local]) -> Self {
         Self {
             keys: locals

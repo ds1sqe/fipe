@@ -1,7 +1,8 @@
 //! One checked Prelude and one set of checked host declarations for many
 //! scripts, each script published by its own producer.
 
-use super::{PrepareError, Producer};
+use super::cache::{debug_digest, Digest, Keys, Opened, Producing};
+use super::{CheckedReport, PrepareError, Producer, Store};
 use crate::infer::catalog::CheckedDeclarations;
 use crate::meter::{Charges, RunMeter};
 use crate::{check, decl::Declarations, library::Prepared};
@@ -104,6 +105,114 @@ enum Host {
     Declarations(Box<Declarations>),
     Prepared(Prepared),
 }
+impl Host {
+    fn input(&self) -> (&Declarations, Option<&Prepared>) {
+        match self {
+            Self::Declarations(declarations) => (declarations, None),
+            Self::Prepared(prepared) => {
+                (prepared.declarations(), Some(prepared))
+            }
+        }
+    }
+}
+
+/// The Prelude checked on its own.
+struct Prelude {
+    intrinsics: Rc<CheckedDeclarations>,
+    /// The empty declarations the Prelude was checked from, copied into
+    /// each producer in place of parsing the Prelude text again.
+    canonical: Declarations,
+    charges: Charges,
+}
+impl Prelude {
+    fn producer(&self) -> Rc<Producer> {
+        Producer::around(Rc::clone(&self.intrinsics), self.canonical.clone())
+    }
+}
+
+/// The store of a `Scripts`, with what its scripts share of the entries.
+struct Stored {
+    store: Rc<dyn Store>,
+    /// The digest of the host declarations, which every key takes.
+    digest: Digest,
+    /// The producer entry the store had when the value was made.
+    opened: Option<Opened>,
+    /// The producer entry put for the first script checked here.
+    producing: OnceCell<Option<Producing>>,
+}
+impl Stored {
+    fn open(
+        store: Rc<dyn Store>,
+        declarations: &Declarations,
+        declaration_limits: super::super::Limits,
+        limits: super::super::ProducerLimits,
+    ) -> Self {
+        let digest = debug_digest(declarations);
+        let options = check::Options::default();
+        // The key of the producer entry takes nothing of a script.
+        let keys = Keys::digested(
+            &digest,
+            None,
+            &[],
+            "",
+            "",
+            options,
+            declaration_limits,
+        );
+        let opened = keys
+            .open_producer(&*store)
+            .ok()
+            .filter(|opened| RunMeter::new(limits).fits(opened.totals));
+        Self {
+            store,
+            digest,
+            opened,
+            producing: OnceCell::new(),
+        }
+    }
+
+    /// The report of the check `keys` names, when its entries are there
+    /// and fit. The code is published by a producer of its own.
+    fn read(
+        &self,
+        keys: &Keys,
+        source: &str,
+        limits: super::super::ProducerLimits,
+    ) -> Option<CheckedReport> {
+        let opened = self.opened.as_ref()?;
+        let owner = Producer::around(
+            Rc::clone(&opened.producer.intrinsics),
+            opened.producer.canonical.clone(),
+        );
+        let (executable, warnings) = keys
+            .load_over(&*self.store, opened, owner)
+            .and_then(|decoded| {
+                super::Executable::cached(decoded, source, limits)
+            })
+            .ok()?;
+        Some(super::code::script_report(
+            source,
+            Vec::new(),
+            warnings,
+            Some(executable),
+        ))
+    }
+
+    /// Put the entries of a script checked over `prelude`.
+    fn put(&self, keys: &Keys, prelude: &Prelude, report: &CheckedReport) {
+        // The entry holds a producer into which nothing is published.
+        let producing = self.producing.get_or_init(|| {
+            keys.put_producer(
+                &*self.store,
+                &prelude.producer(),
+                prelude.charges,
+            )
+        });
+        if let Some(producing) = producing {
+            super::Executable::keep(keys, &*self.store, producing, report);
+        }
+    }
+}
 
 /// A host's scripts, checked one after another, sharing the Prelude and,
 /// among scripts with no files, a check of the host declarations with the
@@ -134,6 +243,11 @@ enum Host {
 /// checked with them, as `check_script` does, and so pays that check,
 /// Prelude module included, and the comparisons of Prelude types again.
 ///
+/// A value made with a [`Store`] ([`Scripts::with_store`],
+/// [`Scripts::with_prepared_store`]) does none of this for a script whose
+/// check the store holds: it decodes the script and, once for all of them,
+/// the Prelude and the host declarations.
+///
 /// Each script is published by its own producer, so checking one script
 /// never leaves the executable of another out of date. A report equals
 /// the one `check_script` gives for the same inputs, in any order of
@@ -159,10 +273,10 @@ enum Host {
 /// ```
 pub struct Scripts {
     host: Host,
-    intrinsics: Rc<CheckedDeclarations>,
-    /// The empty declarations the Prelude was checked from, copied into
-    /// each producer in place of parsing the Prelude text again.
-    canonical: Declarations,
+    /// Made with the value, or with a store that holds the Prelude by the
+    /// first script that is not in it.
+    prelude: OnceCell<Prelude>,
+    stored: Option<Stored>,
     shared: Rc<SharedDeclarations>,
     declaration_limits: super::super::Limits,
     limits: super::super::ProducerLimits,
@@ -200,6 +314,7 @@ impl Scripts {
             Host::Declarations(Box::new(declarations)),
             declaration_limits,
             limits,
+            None,
         )
     }
 
@@ -231,28 +346,156 @@ impl Scripts {
         declaration_limits: super::super::Limits,
         limits: super::super::ProducerLimits,
     ) -> Result<Self, PrepareError> {
-        Self::over(Host::Prepared(prepared), declaration_limits, limits)
+        Self::over(Host::Prepared(prepared), declaration_limits, limits, None)
+    }
+
+    /// As [`Self::new`], with a store: [`Self::check`] reads a script from
+    /// `store` when an earlier check with equal inputs on this build put it
+    /// there. Otherwise it checks the script, and puts it there if it has
+    /// no diagnostic.
+    ///
+    /// Whether the value reads at all is settled here. When `store` holds
+    /// no Prelude that can be used, as at a first start, the value reads
+    /// nothing: it checks and puts every script given to it, the same one a
+    /// second time too, for the next start. When `store` holds the Prelude,
+    /// each check looks for its script there, and so also finds one that
+    /// this value put.
+    ///
+    /// Either way the report is that of a cold check, with its charges, and
+    /// the entries are those of
+    /// [`check_script_cached`](super::Executable::check_script_cached). The
+    /// checked Prelude is decoded once for the value, and so are the host
+    /// declarations for the scripts with no files. A script that brings
+    /// files has an entry of its declarations of its own. When the store
+    /// holds every script nothing is checked, the Prelude included.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::new`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use fipe_admit::admit::{Scripts, Store};
+    /// # use fipe_semantic::decl::Declarations;
+    /// use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
+    ///
+    /// #[derive(Default)]
+    /// struct Memory(RefCell<BTreeMap<String, Vec<u8>>>);
+    /// impl Store for Memory {
+    ///     fn get(&self, name: &str) -> Option<Vec<u8>> {
+    ///         self.0.borrow().get(name).cloned()
+    ///     }
+    ///     fn put(&self, name: &str, bytes: &[u8]) {
+    ///         self.0.borrow_mut().insert(name.into(), bytes.into());
+    ///     }
+    /// }
+    ///
+    /// let store = Rc::new(Memory::default());
+    /// // The second boot puts nothing.
+    /// for _ in 0..2 {
+    ///     let scripts = Scripts::with_store(
+    ///         Declarations::new(), Default::default(), Default::default(), store.clone(),
+    ///     ).unwrap();
+    ///     for text in ["1 + 1", "2 + 2"] {
+    ///         let report = scripts.check(text, "main", vec![], Default::default()).unwrap();
+    ///         assert!(report.into_executable().is_some());
+    ///     }
+    /// }
+    /// // The Prelude, the host declarations and two scripts.
+    /// assert_eq!(store.0.borrow().len(), 4);
+    /// ```
+    pub fn with_store(
+        declarations: Declarations,
+        declaration_limits: super::super::Limits,
+        limits: super::super::ProducerLimits,
+        store: Rc<dyn Store>,
+    ) -> Result<Self, PrepareError> {
+        Self::over(
+            Host::Declarations(Box::new(declarations)),
+            declaration_limits,
+            limits,
+            Some(store),
+        )
+    }
+
+    /// As [`Self::with_store`], over a prepared library: the reports are
+    /// those of [`Self::with_prepared`] and the entries those of
+    /// [`check_prepared_script_cached`](super::Executable::check_prepared_script_cached).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::with_prepared`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use fipe_admit::admit::{PrepareError, Scripts, Store};
+    /// # use fipe_library::library;
+    /// use std::rc::Rc;
+    /// fn boot(input: library::Prepared, store: Rc<dyn Store>) -> Result<(), PrepareError> {
+    ///     let scripts = Scripts::with_prepared_store(
+    ///         input, Default::default(), Default::default(), store,
+    ///     )?;
+    ///     scripts.check("1", "main", vec![], Default::default())?;
+    ///     Ok(())
+    /// }
+    /// ```
+    pub fn with_prepared_store(
+        prepared: Prepared,
+        declaration_limits: super::super::Limits,
+        limits: super::super::ProducerLimits,
+        store: Rc<dyn Store>,
+    ) -> Result<Self, PrepareError> {
+        Self::over(
+            Host::Prepared(prepared),
+            declaration_limits,
+            limits,
+            Some(store),
+        )
     }
 
     fn over(
         host: Host,
         declaration_limits: super::super::Limits,
         limits: super::super::ProducerLimits,
+        store: Option<Rc<dyn Store>>,
     ) -> Result<Self, PrepareError> {
-        let declarations = match &host {
-            Host::Declarations(declarations) => declarations,
-            Host::Prepared(prepared) => prepared.declarations(),
-        };
-        let (intrinsics, canonical, _) =
-            Producer::prelude(declarations, None, declaration_limits, limits)?;
-        Ok(Self {
+        let stored = store.map(|store| {
+            Stored::open(store, host.input().0, declaration_limits, limits)
+        });
+        let opened = stored.as_ref().is_some_and(|s| s.opened.is_some());
+        let scripts = Self {
             host,
-            intrinsics,
-            canonical,
+            prelude: OnceCell::new(),
+            stored,
             shared: Rc::default(),
             declaration_limits,
             limits,
-        })
+        };
+        // Limits too small for the declarations or the Prelude are refused
+        // here. An entry of the Prelude that fits them shows they are not.
+        if !opened {
+            scripts.prelude()?;
+        }
+        Ok(scripts)
+    }
+
+    fn prelude(&self) -> Result<&Prelude, PrepareError> {
+        if let Some(prelude) = self.prelude.get() {
+            return Ok(prelude);
+        }
+        let (intrinsics, canonical, charges) = Producer::prelude(
+            self.host.input().0,
+            None,
+            self.declaration_limits,
+            self.limits,
+        )?;
+        Ok(self.prelude.get_or_init(|| Prelude {
+            intrinsics,
+            canonical,
+            charges,
+        }))
     }
 
     /// Check `source` as a script, with the result of
@@ -269,20 +512,33 @@ impl Scripts {
         home: &str,
         files_text: Vec<(String, String)>,
         options: check::Options,
-    ) -> Result<super::CheckedReport, PrepareError> {
-        let input = match &self.host {
-            Host::Declarations(declarations) => (&**declarations, None),
-            Host::Prepared(prepared) => {
-                super::code::refuse_selected(prepared, &files_text)?;
-                (prepared.declarations(), Some(prepared))
-            }
-        };
+    ) -> Result<CheckedReport, PrepareError> {
+        let input = self.host.input();
+        if let Some(prepared) = input.1 {
+            super::code::refuse_selected(prepared, &files_text)?;
+        }
+        let stored = self.stored.as_ref().map(|stored| {
+            let keys = Keys::digested(
+                &stored.digest,
+                input.1,
+                &files_text,
+                source,
+                home,
+                options,
+                self.declaration_limits,
+            );
+            (stored, keys)
+        });
+        if let Some(report) = stored
+            .as_ref()
+            .and_then(|(stored, keys)| stored.read(keys, source, self.limits))
+        {
+            return Ok(report);
+        }
         let shared = files_text.is_empty().then(|| Rc::clone(&self.shared));
-        let owner = Producer::around(
-            Rc::clone(&self.intrinsics),
-            self.canonical.clone(),
-        );
-        super::Executable::script_sharing(
+        let prelude = self.prelude()?;
+        let owner = prelude.producer();
+        let report = super::Executable::script_sharing(
             &owner,
             shared,
             source,
@@ -292,6 +548,10 @@ impl Scripts {
             options,
             self.declaration_limits,
             self.limits,
-        )
+        )?;
+        if let Some((stored, keys)) = &stored {
+            stored.put(keys, prelude, &report);
+        }
+        Ok(report)
     }
 }

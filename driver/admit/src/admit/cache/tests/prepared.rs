@@ -1,6 +1,7 @@
 //! Entries of scripts checked over a prepared library.
 
 use super::*;
+use crate::admit::Scripts;
 use crate::library::{self, Binding, Prepared, Source};
 
 const ALL: library::Limits = library::Limits {
@@ -352,10 +353,21 @@ fn a_row_to_a_source_not_selected_does_not_share_entries() {
         files: vec![],
         ..input()
     };
-    let store = Memory::default();
+    let store = Rc::new(Memory::default());
     let expected = input.check(None);
     assert_eq!(input.check(Some(&store)), expected);
     assert_eq!(store.puts.get(), 3);
+    // `Scripts` over the library uses the same entries.
+    let scripts = Scripts::with_prepared_store(
+        input.prepared.clone(),
+        input.limits,
+        ProducerLimits::default(),
+        Rc::clone(&store) as Rc<dyn Store>,
+    )
+    .unwrap();
+    let report = scripts.check(input.source, input.home, vec![], input.options);
+    assert_eq!(summary(&declarations, &report), expected);
+    assert_eq!(store.puts.get(), 3, "read");
     let refused = Executable::check_bound_script_cached(
         input.source,
         input.home,
@@ -367,7 +379,7 @@ fn a_row_to_a_source_not_selected_does_not_share_entries() {
         input.options,
         input.limits,
         ProducerLimits::default(),
-        &store,
+        &*store,
     );
     assert!(
         matches!(refused, Err(PrepareError::InvalidSource { .. })),

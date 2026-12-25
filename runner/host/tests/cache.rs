@@ -5,16 +5,19 @@
 mod common;
 
 use common::{copy, date_stale, files, host};
-use fipe_admit::admit::Store;
+use fipe_admit::admit::{Limits, ProducerLimits, RunLimits, Scripts, Store};
+use fipe_check::check::Options;
+use fipe_embed::embed::run::Stop;
 use fipe_host::{Host, Policy, SourceProfile};
 use fipe_host_runner::{
     cache::Cache, load_checked, load_checked_cached, load_checked_in,
-    CheckedScript, HostRun,
+    CheckedScript, HostRun, PrepareProfile,
 };
 use std::{
     cell::Cell,
     fs,
     path::{Path, PathBuf},
+    rc::Rc,
     thread,
 };
 
@@ -246,4 +249,60 @@ fn a_library_profile_reads_its_script_from_the_store() {
         fs::write(dir.join("std.fipe"), "pub path = 1\n").unwrap();
         assert!(load(profile, 0).is_err());
     }
+}
+
+/// Ten plugins, one with a file, checked through one value over a store on
+/// disk, admitted and run. The second start leaves the store as
+/// it is.
+#[test]
+fn a_host_starts_ten_plugins_from_the_store() {
+    let cache = Cache::at(&scratch("plugins")).unwrap();
+    let start = || {
+        let scripts = Scripts::with_store(
+            SourceProfile::Legacy.declarations(),
+            Limits::default(),
+            ProducerLimits::default(),
+            Rc::new(cache.clone()),
+        )
+        .unwrap();
+        let checked = SourceProfile::Legacy.checked_declarations(Some(&cache));
+        let offers = Rc::new(Host::offers(checked).unwrap());
+        let limits = RunLimits::default();
+        (0..10)
+            .map(|n| {
+                let (text, modules) = if n == 3 {
+                    let file = ("part".into(), "pub n = 3".into());
+                    ("use part\npart.n * 2".into(), vec![file])
+                } else {
+                    (format!("{n} * 2"), vec![])
+                };
+                let code = scripts
+                    .check(&text, "main", modules, Options::default())
+                    .unwrap()
+                    .into_executable()
+                    .unwrap();
+                let admitted = code.admit(&offers, limits).unwrap();
+                let mut machine = admitted.start(None, limits).unwrap();
+                loop {
+                    // The other stops are the statements of the script.
+                    if let Stop::Done(result) =
+                        machine.next_stop(limits).unwrap()
+                    {
+                        break format!("{result:?}");
+                    }
+                }
+            })
+            .collect::<Vec<_>>()
+    };
+    let first = start();
+    assert_eq!(first[3..5], ["Ok(Int(6))", "Ok(Int(8))"]);
+    let stored = files(cache.root());
+    // The Prelude, the declarations with and without the file, those of
+    // the offers, and each script. Entry names have a `-`.
+    let entries = stored
+        .iter()
+        .filter(|(path, _)| path.to_string_lossy().contains('-'));
+    assert_eq!(entries.count(), 1 + 2 + 1 + 10);
+    assert_eq!(start(), first);
+    assert_eq!(files(cache.root()), stored);
 }

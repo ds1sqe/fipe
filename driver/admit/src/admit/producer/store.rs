@@ -273,21 +273,36 @@ impl Executable {
             declaration_limits,
             limits,
         )?;
-        if let (Some(producing), Some(executable), true) = (
-            producing,
-            &report.executable,
-            report.diagnostics().is_empty(),
-        ) {
-            let side = super::cache::Side {
-                totals: executable.0.charges,
-                warnings: report.warnings().to_vec(),
-                written: executable.1.as_deref().cloned(),
-                ingress: executable.2,
-                next_generation: owner.published.borrow().next_generation,
-            };
-            keys.put_script(store, &producing, &executable.0, &side);
+        if let Some(producing) = producing {
+            Self::keep(keys, store, &producing, &report);
         }
         Ok(report)
+    }
+
+    /// Put the context and script entries of `report` over the producer
+    /// entry `producing`, when it has no diagnostic.
+    pub(super) fn keep(
+        keys: &super::cache::Keys,
+        store: &dyn super::Store,
+        producing: &super::cache::Producing,
+        report: &CheckedReport,
+    ) {
+        let Some(executable) = report
+            .executable
+            .as_ref()
+            .filter(|_| report.diagnostics().is_empty())
+        else {
+            return;
+        };
+        let owner = &executable.0.owner;
+        let side = super::cache::Side {
+            totals: executable.0.charges,
+            warnings: report.warnings().to_vec(),
+            written: executable.1.as_deref().cloned(),
+            ingress: executable.2,
+            next_generation: owner.published.borrow().next_generation,
+        };
+        keys.put_script(store, producing, &executable.0, &side);
     }
 
     /// The executable a cold check published, from its decoded entries.

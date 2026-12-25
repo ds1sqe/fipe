@@ -659,6 +659,40 @@ Prelude members it needs. Each script has its own producer, so checking one
 never leaves the executable of another out of date, and an executable admitted
 after others were checked is not compiled again.
 
+With a store a host keeps those checks from one start to the next:
+
+~~~rust
+let cache = Rc::new(Cache::at(directory)?); // fipe_host_runner::cache
+let scripts = Scripts::with_store(declarations, limits, producer_limits, cache)?;
+for plugin in plugins {
+    let report = scripts.check(plugin.text, "main", plugin.files, options)?;
+    // Admit and run the report's executable as before.
+}
+~~~
+
+`Scripts::with_prepared_store` takes a prepared library. Whether a value reads
+from the store is settled when it is made. Over a store without the Prelude, as
+at a first start, it reads nothing: it checks every script given to it, the
+same one a second time too, and puts them there for the next start. When the
+store has the Prelude, `check` reads a script that an earlier check put there
+with the same script, files, library, host declarations, options, limits and
+build of fipe; the report is that of a new check, with its charges. In every
+other case, and for an entry that is missing or damaged, it checks the script
+and puts it there if it has no diagnostic. The Prelude and the host declarations
+are read once for all scripts with no files; a script with files reads its own.
+If one script is not in the store, the Prelude is checked for it, once for the
+value.
+
+- A script must not be able to write into the store: an entry has a checksum
+  against damage, and no proof of who wrote it. `HostRun::with_cache` refuses
+  script writes there. A host with its own handlers refuses them itself, and
+  gives no other user of the machine the right to write there.
+- The build in an entry is that of fipe as released. It does not see a change
+  made by replacing single fipe crates with `[patch.crates-io]`; such a host
+  uses another directory for each of its builds.
+- Checked declarations for the offers come from the same store with
+  `fipe::admit::check_cached`.
+
 A handler may return any `R`; the driver turns it into a `Reply`. An admission
 refusal of a run, a dispatch or a reply returns a `RunError` before any effect
 of its own and leaves the machine, including any owed call, unchanged. A run
