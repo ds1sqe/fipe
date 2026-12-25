@@ -126,3 +126,38 @@ fn supplied_members_use_the_last_spot_and_never_a_bare_name() {
     )
     .is_err());
 }
+
+#[test]
+fn a_module_type_with_too_many_arguments_is_an_error_at_any_depth() {
+    let mut declarations = fipe::decl::Declarations::new();
+    declarations
+        .module(
+            "h",
+            "pub type A { pub i: Integer, pub b: B }\n\
+             pub type B { pub i: Integer, pub c: C }\n\
+             pub type C { pub x: Maybe<Integer, Bool> }",
+        )
+        .unwrap();
+    // The type of a file module's value reaches the script already checked.
+    let files = [(
+        String::from("m"),
+        super::module("pub v: Maybe<Integer, Bool> = Nothing"),
+    )];
+    for text in [
+        "use m.v\nx = v\n1",
+        "use h\nuse m.v\nf: h.A -> Integer = a => a.i\nx = v\n1",
+        "use h\nf: h.A -> h.A = a => a\n1",
+        "use h\nf: h.A -> Integer = a => a.i\n1",
+        "use h\nf: h.C -> h.C = c => c\n1",
+    ] {
+        let errors = fipe::check::check(
+            &super::module(text),
+            &declarations,
+            &files,
+            fipe::check::Options::default(),
+        )
+        .expect_err(text);
+        let errors = format!("{errors:?}");
+        assert!(errors.contains("TooManyTypeArguments"), "{text}: {errors}");
+    }
+}

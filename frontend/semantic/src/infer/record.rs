@@ -201,11 +201,19 @@ impl Infer<'_> {
                     let parameter_kinds = parameter_kinds.expect(
                         "shape constructors have an original type declaration",
                     );
-                    assert_eq!(
-                        parameter_kinds.len(),
-                        arity,
-                        "checked nominal arity"
-                    );
+                    if parameter_kinds.len() != arity {
+                        // Lowering a type records this error, but a value of
+                        // a file module brings its type without lowering.
+                        if self.state.errors.is_empty() {
+                            self.error(
+                                self.module.span,
+                                super::Reason::TooManyTypeArguments {
+                                    ty: ty.clone(),
+                                },
+                            );
+                        }
+                        continue;
+                    }
                     shapes.push(Shape {
                         resource,
                         parameter_kinds,
