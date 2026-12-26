@@ -3,14 +3,12 @@
 //! constructor and its field count, a primitive's kind, through every
 //! part. Limits are the host's; a parameter or a function type admits
 //! any value of its kind after rejecting genuine carriers, an opaque type
-//! any such data the Host could build. What a parameter or an opaque type holds
-//! is compared in turn when it comes from outside, as the VM does.
+//! any such data the Host could build.
 //! Ordinary shape checking is copied from `backend/vm/src/vm/fits.rs`; native
 //! execution remains resource-free, including a function's captures and filled
 //! spots.
-use super::dispatch::{equal, filled, instance};
-use super::immediate::finite;
 use fipe_hir::hir;
+use fipe_value::value::resource::finite;
 use fipe_value::value::{Meaning, Prelude, Reason, Value};
 use std::rc::Rc;
 
@@ -27,13 +25,39 @@ fn scan_carriers<'a, E>(
     roots: impl IntoIterator<Item = &'a Value>,
     pay: &mut impl FnMut(u64) -> Result<(), E>,
 ) -> Result<(bool, usize), E> {
+    scan(
+        roots,
+        true,
+        &|value| matches!(value, Value::Resource(_)),
+        pay,
+    )
+}
+
+/// Whether `value` holds no carrier, and no NaN or infinity either. As in the
+/// VM, only a `logical` walk opens a pack that is known to hold data.
+fn finite_data<E>(
+    value: &Value,
+    logical: bool,
+    pay: &mut impl FnMut(u64) -> Result<(), E>,
+) -> Result<bool, E> {
+    let ends =
+        |value: &Value| matches!(value, Value::Resource(_)) || !finite(value);
+    Ok(!scan(core::iter::once(value), logical, &ends, pay)?.0)
+}
+
+fn scan<'a, E>(
+    roots: impl IntoIterator<Item = &'a Value>,
+    logical: bool,
+    ends: &impl Fn(&Value) -> bool,
+    pay: &mut impl FnMut(u64) -> Result<(), E>,
+) -> Result<(bool, usize), E> {
     let mut pending: Vec<_> = roots.into_iter().collect();
     let mut seen = std::collections::HashSet::new();
     let mut visited = 0;
     while let Some(value) = pending.pop() {
         pay(1)?;
         visited += 1;
-        if matches!(value, Value::Resource(_)) {
+        if ends(value) {
             return Ok((true, visited));
         }
         let identity = match value {
@@ -66,7 +90,11 @@ fn scan_carriers<'a, E>(
                 pay(u64::try_from(record.fields.len()).unwrap_or(u64::MAX))?;
                 pending.extend(&record.fields);
             }
-            Value::Packed(packed) => pending.push(packed.value()),
+            Value::Packed(packed)
+                if logical || packed.association().is_some() =>
+            {
+                pending.push(packed.value());
+            }
             Value::Function(closure) => {
                 pay(u64::try_from(
                     closure.captures.len() + closure.filled.len(),
@@ -119,26 +147,17 @@ fn fit(
     ty: &hir::Type,
     tables: &hir::Tables,
     prelude: &Prelude,
-    outside: bool,
+    sessions: bool,
     pay: &mut impl FnMut(u64) -> Result<(), Reason>,
 ) -> Result<bool, Reason> {
     if carrier_scan(core::iter::once(value)).0 {
         return Ok(false);
     }
-    // As the VM: a type is filled in for a value from outside only.
-    let syntax = outside.then_some(tables);
-    let filled = |ty: &_| Rc::new(Meaning::new(filled(ty, syntax)));
-    let mut work = vec![(value, filled(ty))];
+    let mut work =
+        vec![(value, Rc::new(Meaning::new(super::dispatch::copy(ty))))];
     let mut seen = Seen::new();
-    let mut settled = Settled {
-        outside,
-        start: None,
-        hosted: Hosted::new(),
-    };
     while let Some((value, ty)) = work.pop() {
-        settled.leave(work.len());
-        let below = settled.start.is_some();
-        if met(&mut seen, value, (&ty, below), pay)? {
+        if met(&mut seen, value, &ty, pay)? {
             continue;
         }
         let fits = match (ty.as_type(), value) {
@@ -146,25 +165,25 @@ fn fit(
             | (hir::Type::Function { .. }, Value::Function(_)) => true,
             (
                 hir::Type::Parameter(_)
-                | hir::Type::Session(_)
                 | hir::Type::Number(_)
                 | hir::Type::All(_)
                 | hir::Type::Not(_)
                 | hir::Type::Sum(_),
                 _,
-            ) => {
-                settled.data(value, pay)?
-                    && settled.enter(value, &ty, tables, &mut work)
-            }
+            ) => finite_data(value, sessions, pay)?,
             (hir::Type::Tuple(parts), Value::Tuple(values)) => {
                 let same = parts.len() == values.len();
                 if same {
-                    work.extend(
-                        values
-                            .iter()
-                            .zip(parts)
-                            .map(|(value, part)| (value, filled(part))),
-                    );
+                    work.extend(values.iter().zip(parts).map(
+                        |(value, part)| {
+                            (
+                                value,
+                                Rc::new(Meaning::new(super::dispatch::copy(
+                                    part,
+                                ))),
+                            )
+                        },
+                    ));
                 }
                 same
             }
@@ -175,44 +194,45 @@ fn fit(
                     }
                     _ => true,
                 };
-                let element = filled(element);
+                let element =
+                    Rc::new(Meaning::new(super::dispatch::copy(element)));
                 work.extend(
                     values.iter().map(|value| (value, Rc::clone(&element))),
                 );
                 same
             }
-            (hir::Type::Packed(parts), Value::Packed(packed)) => {
-                let source = filled(packed.source_type());
-                let named = if below {
-                    open_part(ty.as_type(), parts, source.as_type())
-                } else {
-                    parts.iter().any(|part| equal(part, source.as_type()))
-                };
-                work.push((packed.value(), source));
-                named
+            (hir::Type::Session(slot), value) => {
+                if let Some(Some(fixed)) =
+                    tables.session_meanings.get(*slot).filter(|_| sessions)
+                {
+                    work.push((
+                        value,
+                        Rc::new(Meaning::new(super::dispatch::copy(fixed))),
+                    ));
+                } else if !finite_data(value, sessions, pay)? {
+                    return Ok(false);
+                }
+                true
             }
-            (hir::Type::Meaning { index, .. }, value)
-                if opaque(tables, prelude, *index) =>
-            {
-                settled.data(value, pay)?
-                    && {
-                        let hosted = &mut settled.hosted;
-                        host_built(
-                            value,
-                            ty.as_type(),
-                            (tables, outside),
-                            hosted,
-                            pay,
-                        )?
-                    }
-                    && settled.enter(value, &ty, tables, &mut work)
+            (hir::Type::Packed(parts), Value::Packed(packed)) => {
+                let part = parts.iter().find(|part| {
+                    super::dispatch::equal(part, packed.source_type())
+                });
+                if let Some(part) = part {
+                    work.push((
+                        packed.value(),
+                        Rc::new(Meaning::new(super::dispatch::copy(part))),
+                    ));
+                }
+                part.is_some()
             }
             (hir::Type::Meaning { index, arguments }, value) => meaning(
                 value,
-                (*index, arguments),
-                (tables, prelude),
+                (ty.as_type(), *index, arguments),
+                (tables, prelude, sessions),
                 &mut work,
-            ),
+                pay,
+            )?,
             _ => false,
         };
         if !fits {
@@ -222,39 +242,26 @@ fn fit(
     Ok(true)
 }
 
-/// As the VM's `open_part`.
-fn open_part(
-    union: &hir::Type,
-    parts: &[hir::Type],
-    source: &hir::Type,
-) -> bool {
-    parts
-        .iter()
-        .chain([union])
-        .any(|part| instance(part, source))
-}
+/// Each allocation's types fitted so far, by its identity.
+type Seen = std::collections::HashMap<(u8, usize), Vec<Rc<Meaning>>>;
 
-/// Each allocation's types fitted so far, by its identity and whether they
-/// were met below a type that does not tell them.
-type Seen = std::collections::HashMap<((u8, usize), bool), Vec<Rc<Meaning>>>;
-
-/// Whether `value`'s allocation was already fitted at `ty` in such a place,
-/// recorded if not. As the VM: one unit per allocation looked up and one per
-/// type it already met there, linear in the reply.
+/// Whether `value`'s allocation was already fitted at `ty`, recorded if
+/// not. As the VM: one unit per allocation looked up and one per type it
+/// already met, linear in the reply.
 fn met(
     seen: &mut Seen,
     value: &Value,
-    (ty, below): (&Rc<Meaning>, bool),
+    ty: &Rc<Meaning>,
     pay: &mut impl FnMut(u64) -> Result<(), Reason>,
 ) -> Result<bool, Reason> {
     let Some(identity) = allocation(value) else {
         return Ok(false);
     };
     pay(1)?;
-    let met = seen.entry((identity, below)).or_default();
+    let met = seen.entry(identity).or_default();
     for expected in met.iter() {
         pay(1)?;
-        if equal(ty.as_type(), expected.as_type()) {
+        if super::dispatch::equal(ty.as_type(), expected.as_type()) {
             return Ok(true);
         }
     }
@@ -262,118 +269,62 @@ fn met(
     Ok(false)
 }
 
-/// As the VM's `Settled`. Every value here is data only.
-struct Settled {
-    outside: bool,
-    /// Where the parts of a value from outside start in the work list, below
-    /// a type that does not tell them.
-    start: Option<usize>,
-    hosted: Hosted,
-}
-
-impl Settled {
-    /// Forget it when its parts are all done; `left` values wait below the
-    /// one that is next.
-    fn leave(&mut self, left: usize) {
-        if self.start.is_none_or(|start| left < start) {
-            self.start = None;
-            self.hosted.clear();
-        }
-    }
-
-    /// Whether `value` is data, scanned unless a value above it was.
-    fn data(
-        &self,
-        value: &Value,
-        pay: &mut impl FnMut(u64) -> Result<(), Reason>,
-    ) -> Result<bool, Reason> {
-        Ok(self.start.is_some()
-            || !scan_carriers(core::iter::once(value), pay)?.0)
-    }
-
-    /// Go on to the parts of a value whose type does not tell them. Inside a
-    /// run they were compared when the value came in.
-    fn enter<'v>(
-        &mut self,
-        value: &'v Value,
-        ty: &Rc<Meaning>,
-        tables: &hir::Tables,
-        work: &mut Vec<(&'v Value, Rc<Meaning>)>,
-    ) -> bool {
-        if !self.outside {
-            return true;
-        }
-        self.start.get_or_insert(work.len());
-        stated(value, ty, tables, work)
-    }
-}
-
-/// Whether a meaning's values are the host's to choose, of what it can build.
-fn opaque(tables: &hir::Tables, prelude: &Prelude, index: usize) -> bool {
-    let primitive = [
-        prelude.integer,
-        prelude.f32,
-        prelude.f64,
-        prelude.string,
-        prelude.vec,
-        prelude.deque,
-    ];
-    !primitive.contains(&Some(index))
-        && tables.meanings.get(index).is_some_and(|meaning| {
-            !meaning.resource && meaning.constructors.is_empty()
-        })
-}
-
-/// Queue the parts of a value at the types they state: a pack's content at
-/// its source type, a record's fields at the declared ones, whose type
-/// parameters stay open. Any finite scalar fits `ty`.
-fn stated<'v>(
+/// Whether `value` is of meaning `index`: a primitive by its kind, a
+/// sequence with its elements queued, a record with its fields queued.
+fn meaning<'v>(
     value: &'v Value,
-    ty: &Rc<Meaning>,
-    tables: &hir::Tables,
+    (ty, index, arguments): (&hir::Type, usize, &[hir::Type]),
+    (tables, prelude, logical): (&hir::Tables, &Prelude, bool),
     work: &mut Vec<(&'v Value, Rc<Meaning>)>,
-) -> bool {
-    match value {
-        Value::Packed(packed) => {
-            let source = filled(packed.source_type(), Some(tables));
-            work.push((packed.value(), Rc::new(Meaning::new(source))));
-        }
-        Value::Seq(parts) | Value::Tuple(parts) => work.extend(
-            parts
-                .iter()
-                .filter(|part| allocation(part).is_some() || !finite(part))
-                .map(|part| (part, Rc::clone(ty))),
-        ),
-        Value::Record(record) => {
-            let known = tables.meanings.get(record.meaning);
-            // A program lists no constructor of a type it only passes on.
-            if known.is_some_and(|found| !found.constructors.is_empty()) {
-                return fields(record, &[], tables, work);
-            }
-        }
-        _ => return finite(value),
+    pay: &mut impl FnMut(u64) -> Result<(), Reason>,
+) -> Result<bool, Reason> {
+    let is = |meaning: Option<usize>| meaning == Some(index);
+    if is(prelude.integer) {
+        return Ok(matches!(value, Value::Int(_) | Value::Big(_)));
     }
-    true
-}
-
-/// Queue a record's fields at their declared types; false when it has no
-/// such constructor or another number of fields.
-fn fields<'v>(
-    record: &'v fipe_value::value::Record,
-    arguments: &[hir::Type],
-    tables: &hir::Tables,
-    work: &mut Vec<(&'v Value, Rc<Meaning>)>,
-) -> bool {
-    let Some(meaning) = tables.meanings.get(record.meaning) else {
-        return false;
+    if is(prelude.f32) {
+        return Ok(matches!(value, Value::F32(n) if n.is_finite()));
+    }
+    if is(prelude.f64) {
+        return Ok(matches!(value, Value::F64(n) if n.is_finite()));
+    }
+    if is(prelude.string) {
+        return Ok(matches!(value, Value::Text(_)));
+    }
+    if is(prelude.vec) || is(prelude.deque) {
+        let Value::Seq(values) = value else {
+            return Ok(false);
+        };
+        if let Some(element) = arguments.first() {
+            let element = Rc::new(Meaning::new(super::dispatch::copy(element)));
+            work.extend(
+                values.iter().map(|value| (value, Rc::clone(&element))),
+            );
+        }
+        return Ok(true);
+    }
+    let Some(meaning) = tables.meanings.get(index) else {
+        return Ok(false);
     };
-    let Some(constructor) = meaning
-        .constructors
-        .get(record.constructor)
-        .filter(|found| found.fields.len() == record.fields.len())
-    else {
-        return false;
+    if meaning.resource {
+        return Ok(false);
+    }
+    // An opaque type's values are the host's to choose, of what it can build.
+    if meaning.constructors.is_empty() {
+        return Ok(finite_data(value, logical, pay)?
+            && host_built(value, ty, tables, pay)?);
+    }
+    let Value::Record(record) = value else {
+        return Ok(false);
     };
+    let Some(constructor) = meaning.constructors.get(record.constructor) else {
+        return Ok(false);
+    };
+    if record.meaning != index
+        || constructor.fields.len() != record.fields.len()
+    {
+        return Ok(false);
+    }
     work.extend(constructor.fields.iter().zip(&record.fields).map(
         |(field, value)| {
             let ty = super::dispatch::arguments(
@@ -384,56 +335,8 @@ fn fields<'v>(
             (value, Rc::new(Meaning::new(ty)))
         },
     ));
-    true
+    Ok(true)
 }
-
-/// Whether `value` is of meaning `index`, which is not opaque: a primitive
-/// by its kind, a sequence with its elements queued, a record with its
-/// fields queued.
-fn meaning<'v>(
-    value: &'v Value,
-    (index, arguments): (usize, &[hir::Type]),
-    (tables, prelude): (&hir::Tables, &Prelude),
-    work: &mut Vec<(&'v Value, Rc<Meaning>)>,
-) -> bool {
-    let is = |meaning: Option<usize>| meaning == Some(index);
-    if is(prelude.integer) {
-        return matches!(value, Value::Int(_) | Value::Big(_));
-    }
-    if is(prelude.f32) {
-        return matches!(value, Value::F32(n) if n.is_finite());
-    }
-    if is(prelude.f64) {
-        return matches!(value, Value::F64(n) if n.is_finite());
-    }
-    if is(prelude.string) {
-        return matches!(value, Value::Text(_));
-    }
-    if is(prelude.vec) || is(prelude.deque) {
-        let Value::Seq(values) = value else {
-            return false;
-        };
-        if let Some(element) = arguments.first() {
-            let element = Rc::new(Meaning::new(super::dispatch::copy(element)));
-            work.extend(
-                values.iter().map(|value| (value, Rc::clone(&element))),
-            );
-        }
-        return true;
-    }
-    if tables
-        .meanings
-        .get(index)
-        .is_none_or(|found| found.resource)
-    {
-        return false;
-    }
-    matches!(value, Value::Record(record) if record.meaning == index
-        && fields(record, arguments, tables, work))
-}
-
-/// The allocations `host_built` found right, by the home it asked for.
-pub(super) type Hosted = std::collections::HashSet<(usize, (u8, usize))>;
 
 /// Whether `value` is what the Host that declared the opaque type `ty`
 /// could build: a pack whose claim is `ty` itself, or data whose every
@@ -441,15 +344,13 @@ pub(super) type Hosted = std::collections::HashSet<(usize, (u8, usize))>;
 /// meaning of the Prelude or of that Host's module. A script's record
 /// handed back at `ty`, bare or packed to another claim, would select
 /// its own rows by tag where the static type names none. Each allocation
-/// visited costs one unit on `pay`, the meter of the carrier scan before;
-/// one in `seen` was found right for the same home and is not visited again.
+/// visited costs one unit on `pay`, the meter of the carrier scan before.
 // ponytail: a record of another Host module is refused too; widen to
 // every Host namespace when one needs it.
 pub(super) fn host_built<E>(
     value: &Value,
     ty: &hir::Type,
-    (tables, outside): (&hir::Tables, bool),
-    seen: &mut Hosted,
+    tables: &hir::Tables,
     pay: &mut impl FnMut(u64) -> Result<(), E>,
 ) -> Result<bool, E> {
     let hir::Type::Meaning { index, .. } = ty else {
@@ -459,14 +360,7 @@ pub(super) fn host_built<E>(
         return Ok(false);
     };
     if let Value::Packed(packed) = value {
-        let target = packed.target_type();
-        let named = if outside {
-            let target = Meaning::new(filled(target, Some(tables)));
-            instance(ty, target.as_type())
-        } else {
-            equal(ty, target)
-        };
-        if named {
+        if super::dispatch::equal(packed.target_type(), ty) {
             pay(1)?;
             return Ok(true);
         }
@@ -477,11 +371,12 @@ pub(super) fn host_built<E>(
                 || Some(meaning.namespace) == tables.prelude_namespace
         })
     };
+    let mut seen = std::collections::HashSet::new();
     let mut values = vec![value];
     let mut types = Vec::new();
     while let Some(value) = values.pop() {
         if let Some(identity) = allocation(value) {
-            if !seen.insert((home, identity)) {
+            if !seen.insert(identity) {
                 continue;
             }
             pay(1)?;

@@ -3,23 +3,14 @@
 //! constructor and its field count, a primitive's kind, through every
 //! part. Limits are the host's; a parameter or a function type admits
 //! any value of its kind, an opaque type any data the Host could build.
-//! What a parameter or an opaque type holds is compared in turn when it comes
-//! from outside and no function holds it: a packed value's content with the
-//! type it states, a record's fields with the declared ones.
-use super::immediate::finite;
-use super::resource::{concrete, instance};
+//! A NaN or an infinity fits none of them where the walk over the data
+//! meets it, which does not open each packed value.
 use crate::value::typework::{self, materialize};
 use crate::{
     hir,
     value::{current, Prelude, Value},
 };
-use alloc::{
-    collections::{BTreeMap, BTreeSet},
-    format,
-    string::String,
-    vec,
-    vec::Vec,
-};
+use alloc::{collections::BTreeMap, format, string::String, vec, vec::Vec};
 use core::fmt::Write as _;
 
 /// Whether `value` has the shape of `ty`; one value at a time from a
@@ -34,27 +25,11 @@ pub fn fits(
     fit(value, ty, tables, prelude, meter, Mode::Ordinary)
 }
 #[derive(Clone, Copy)]
-pub(super) enum Mode {
-    /// A value from outside, at the ordinary price.
+enum Mode {
     Ordinary,
-    /// A value from outside, at the price of a proof or of resources.
-    Entering,
-    /// A value of the run itself, whose parts were compared when they came in.
-    Inside,
+    Source,
+    Retained,
 }
-/// What opaque types and type parameters already settled for the values below
-/// them, so that a deep value is not scanned again at each layer.
-#[derive(Default)]
-struct Settled {
-    /// The length of the work list below each such value, and whether that
-    /// value is data only. A value that is not had its references checked.
-    regions: Vec<(usize, bool)>,
-    /// The allocations `host_built` found right, by the home it asked for.
-    hosted: Hosted,
-    /// Which parts hold no resource, below a value that holds one.
-    parts: current::DataParts,
-}
-pub(super) type Hosted = BTreeSet<(usize, (u8, usize))>;
 pub fn source_receiver(
     value: &Value,
     ty: &hir::Type,
@@ -62,7 +37,7 @@ pub fn source_receiver(
     prelude: &Prelude,
     meter: &typework::Work,
 ) -> Result<bool, crate::value::Reason> {
-    fit(value, ty, tables, prelude, meter, Mode::Inside)
+    fit(value, ty, tables, prelude, meter, Mode::Source)
 }
 pub fn retained_receiver(
     value: &Value,
@@ -75,7 +50,7 @@ pub fn retained_receiver(
     if field && !matches!(value, Value::Record(_)) {
         return Ok(false);
     }
-    fit(value, ty, tables, prelude, meter, Mode::Inside)
+    fit(value, ty, tables, prelude, meter, Mode::Retained)
 }
 fn fit(
     value: &Value,
@@ -89,32 +64,7 @@ fn fit(
         value,
         ty,
         (tables, prelude, meter),
-        (mode, Settled::default()),
-        |_, _| Ok(()),
-        |_, _, _| Ok(None),
-    )
-    .map(|(valid, _)| valid)
-}
-/// Whether the parts of `value` have the types they state, below a type `ty`
-/// that does not tell them and already accepted `value` with `hosted`.
-pub(super) fn parts_fit(
-    value: &Value,
-    ty: &hir::Type,
-    (data, hosted): (bool, Hosted),
-    tables: &hir::Tables,
-    prelude: &Prelude,
-    meter: &typework::Work,
-) -> Result<bool, crate::value::Reason> {
-    let settled = Settled {
-        regions: vec![(0, data)],
-        hosted,
-        ..Settled::default()
-    };
-    visit(
-        value,
-        ty,
-        (tables, prelude, meter),
-        (Mode::Entering, settled),
+        mode,
         |_, _| Ok(()),
         |_, _, _| Ok(None),
     )
@@ -128,12 +78,9 @@ pub struct PackedExpectation {
 }
 /// Inspect domains with scoped Packed evidence. The second result flags an
 /// unresolved membership obligation, never successful admission.
-///
-/// The content of opaque types is compared for a value from `outside` only,
-/// not for one that a function holds.
 pub fn inspect<'a>(
     value: &'a Value,
-    (ty, outside): (&hir::Type, bool),
+    ty: &hir::Type,
     tables: &hir::Tables,
     prelude: &Prelude,
     meter: &typework::Work,
@@ -148,16 +95,11 @@ pub fn inspect<'a>(
     )
         -> Result<Option<PackedExpectation>, crate::value::Reason>,
 ) -> Result<(bool, bool), crate::value::Reason> {
-    let mode = if outside {
-        Mode::Entering
-    } else {
-        Mode::Inside
-    };
     self::visit(
         value,
         ty,
         (tables, prelude, meter),
-        (mode, Settled::default()),
+        Mode::Source,
         visit,
         packed,
     )
@@ -167,7 +109,7 @@ fn visit<'a>(
     value: &'a Value,
     ty: &hir::Type,
     context: (&hir::Tables, &Prelude, &typework::Work),
-    (mode, mut settled): (Mode, Settled),
+    mode: Mode,
     mut visit: impl FnMut(
         &'a Value,
         crate::hir::owned::Forest,
@@ -191,12 +133,10 @@ fn visit<'a>(
             &ordinary
         };
     let captured = hir::Tables::default();
-    // A type that a value of the run states is read as it was stored; for one
-    // from outside, what later lines fixed is filled in on both sides.
-    let syntax = if matches!(mode, Mode::Inside) {
-        &captured
-    } else {
+    let syntax = if matches!(mode, Mode::Ordinary) {
         tables
+    } else {
+        &captured
     };
     let scan = if matches!(mode, Mode::Ordinary) {
         meter
@@ -211,33 +151,23 @@ fn visit<'a>(
         syntax,
         mode,
     };
-    let mut pending = Vec::new();
-    if let Some((_, data)) = settled.regions.last().copied() {
-        if !context.stated(value, ty, data, (&mut pending, &mut settled))? {
-            return Ok((false, false));
-        }
-    } else {
-        paid.layout_edges(1)?;
-        paid.transfer_alloc::<(&Value, Forest)>(1)?;
-        pending
-            .push((value, materialize(ty, &[], &[], syntax, paid, &mut Ok)?));
-    }
+    paid.layout_edges(1)?;
+    paid.transfer_alloc::<(&Value, Forest)>(1)?;
+    let mut pending =
+        vec![(value, materialize(ty, &[], &[], syntax, paid, &mut Ok)?)];
     // Each allocation's types fitted so far, by its identity: one lookup
     // per allocation and one comparison per type it already met, so the
     // fit is linear in the value and pays that work where it pays its
-    // data walk. A part of a union has a milder rule below an opaque type
-    // than at its own type, so the types met there are kept apart.
-    let mut seen: BTreeMap<((u8, usize), bool), Vec<Forest>> = BTreeMap::new();
+    // data walk.
+    let mut seen: BTreeMap<(u8, usize), Vec<Forest>> = BTreeMap::new();
     let mut deferred = false;
     while let Some((value, owned)) = pending.pop() {
-        settled.leave(pending.len());
         paid.layout_nodes(1)?;
         paid.layout_pay(1)?;
         let ty = &owned.0[0];
-        let below = !settled.regions.is_empty();
         if let Some(identity) = current::allocation(value) {
             context.charge(1)?;
-            let met = seen.entry((identity, below)).or_default();
+            let met = seen.entry(identity).or_default();
             let mut known = false;
             for expected in met.iter() {
                 context.charge(1)?;
@@ -257,7 +187,7 @@ fn visit<'a>(
         let valid = context.part(
             value,
             ty,
-            (&mut pending, &mut settled),
+            &mut pending,
             &mut packed,
             &mut deferred,
         )?;
@@ -278,23 +208,6 @@ struct Fit<'a> {
     syntax: &'a hir::Tables,
     mode: Mode,
 }
-/// The values still to fit, and what is settled for them.
-type Queue<'q, 'a> = (
-    &'q mut Vec<(&'a Value, crate::hir::owned::Forest)>,
-    &'q mut Settled,
-);
-impl Settled {
-    /// Forget the opaque values whose parts are all done; `left` values
-    /// wait below the one that is next.
-    fn leave(&mut self, left: usize) {
-        while self.regions.last().is_some_and(|(start, _)| left < *start) {
-            self.regions.pop();
-        }
-        if self.regions.is_empty() {
-            self.hosted.clear();
-        }
-    }
-}
 impl Fit<'_> {
     /// The fit's own bookkeeping, on the meter its data walk pays.
     fn charge(&self, units: u64) -> Result<(), crate::value::Reason> {
@@ -305,19 +218,17 @@ impl Fit<'_> {
         }
     }
 
+    /// Whether `value` holds no resource, and no NaN or infinity either.
     fn data_only(&self, value: &Value) -> Result<bool, crate::value::Reason> {
-        if matches!(self.mode, Mode::Ordinary) {
-            current::logical_data_only(value, self.scan)
-        } else {
-            current::data_only(value, self.scan)
-        }
+        let logical = matches!(self.mode, Mode::Ordinary);
+        current::finite_data_only(value, self.scan, logical)
     }
 
     fn part<'a>(
         &self,
         value: &'a Value,
         ty: &hir::Type,
-        (pending, settled): Queue<'_, 'a>,
+        pending: &mut Vec<(&'a Value, crate::hir::owned::Forest)>,
         packed_policy: &mut impl FnMut(
             &'a Value,
             &[hir::Type],
@@ -350,7 +261,7 @@ impl Fit<'_> {
                 | hir::Type::Not(_)
                 | hir::Type::Sum(_),
                 _,
-            ) => return self.wildcard(value, ty, (pending, settled)),
+            ) => self.data_only(value)?,
             (hir::Type::Tuple(parts), Value::Tuple(values)) => {
                 if parts.len() == values.len() {
                     for (part, value) in parts.iter().zip(values.iter()) {
@@ -373,9 +284,8 @@ impl Fit<'_> {
                 }
             }
             (hir::Type::Packed(parts), Value::Packed(packed)) => {
-                let below = !settled.regions.is_empty();
                 let projected = packed_policy(value, parts, packed)?;
-                let raw = if let Some(projected) = &projected {
+                let source = if let Some(projected) = &projected {
                     if projected.source.0.len() != 1 {
                         return Err(crate::value::Reason::Defect(
                             "invalid packed proof source".into(),
@@ -385,77 +295,39 @@ impl Fit<'_> {
                 } else {
                     packed.source_type()
                 };
-                // Inside a run no type is filled in, so none is copied for a
-                // value that does not fit.
-                let copy = || materialize(raw, &[], &[], syntax, paid, &mut Ok);
-                let filled = if matches!(self.mode, Mode::Inside) {
-                    None
-                } else {
-                    Some(copy()?)
-                };
-                let part = filled.as_ref().map_or(raw, |ty| &ty.0[0]);
-                let named = if below {
-                    self.open_part(ty, parts, part)?
-                } else {
-                    self.part_of(parts, part)?
-                };
-                if !named {
-                    if !projected.as_ref().is_some_and(|found| found.defer) {
-                        return Ok(false);
+                let mut part = None;
+                for candidate in parts {
+                    if typework::equal_current(candidate, source, paid)? {
+                        part = Some(candidate);
+                        break;
                     }
-                    *deferred = true;
                 }
-                paid.layout_edges(1)?;
-                paid.transfer_vec::<(&Value, crate::hir::owned::Forest)>(1)?;
-                let source = filled.map_or_else(copy, Ok)?;
-                pending.push((packed.value(), source));
-                true
+                if let Some(part) = part {
+                    queue(packed.value(), part)?;
+                    true
+                } else if projected
+                    .as_ref()
+                    .is_some_and(|projection| projection.defer)
+                {
+                    queue(packed.value(), source)?;
+                    *deferred = true;
+                    true
+                } else {
+                    false
+                }
             }
             (hir::Type::Meaning { index, arguments }, value) => {
-                return self.nominal(
-                    value,
-                    ty,
-                    (*index, arguments),
-                    (pending, settled),
-                );
+                return self.nominal(value, ty, (*index, arguments), pending);
             }
             _ => false,
         })
-    }
-    fn part_of(
-        &self,
-        parts: &[hir::Type],
-        source: &hir::Type,
-    ) -> Result<bool, crate::value::Reason> {
-        for part in parts {
-            if typework::equal_current(part, source, self.paid)? {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-    /// Whether `source` is one of the `parts` of `union`, below a type that
-    /// does not tell them. A bare record does not tell its type parameters
-    /// either, and generic code may pack a value of the union once more.
-    fn open_part(
-        &self,
-        union: &hir::Type,
-        parts: &[hir::Type],
-        source: &hir::Type,
-    ) -> Result<bool, crate::value::Reason> {
-        for part in parts.iter().chain([union]) {
-            if instance(part, source, self.paid)? {
-                return Ok(true);
-            }
-        }
-        Ok(false)
     }
     fn nominal<'a>(
         &self,
         value: &'a Value,
         ty: &hir::Type,
         nominal: (usize, &[hir::Type]),
-        (pending, settled): Queue<'_, 'a>,
+        pending: &mut Vec<(&'a Value, crate::hir::owned::Forest)>,
     ) -> Result<bool, crate::value::Reason> {
         let Self {
             tables,
@@ -508,201 +380,72 @@ impl Fit<'_> {
                 false
             }
         } else if meaning.constructors.is_empty() {
-            self.opaque(value, ty, (pending, settled))?
+            self.opaque(value, ty)?
         } else if let Value::Record(record) = value {
-            record.meaning == *index
-                && self.fields(record, arguments, pending)?
+            if record.meaning != *index {
+                false
+            } else if let Some(constructor) =
+                meaning.constructors.get(record.constructor)
+            {
+                if constructor.fields.len() == record.fields.len() {
+                    for (field, value) in
+                        constructor.fields.iter().zip(&record.fields)
+                    {
+                        paid.layout_edges(1)?;
+                        paid.transfer_vec::<(&Value, crate::hir::owned::Forest)>(1)?;
+                        pending.push((
+                            value,
+                            materialize(
+                                &field.ty,
+                                &meaning.parameters,
+                                arguments,
+                                syntax,
+                                paid,
+                                &mut Ok,
+                            )?,
+                        ));
+                    }
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
+            }
         } else {
             false
         })
     }
-    /// Queue a record's fields at their declared types; false when it has
-    /// no such constructor or another number of fields.
-    fn fields<'a>(
+    fn opaque(
         &self,
-        record: &'a crate::value::Record,
-        arguments: &[hir::Type],
-        pending: &mut Vec<(&'a Value, crate::hir::owned::Forest)>,
-    ) -> Result<bool, crate::value::Reason> {
-        let Self { paid, syntax, .. } = *self;
-        let Some(meaning) = self.tables.meanings.get(record.meaning) else {
-            return Ok(false);
-        };
-        let Some(constructor) = meaning
-            .constructors
-            .get(record.constructor)
-            .filter(|found| found.fields.len() == record.fields.len())
-        else {
-            return Ok(false);
-        };
-        for (field, value) in constructor.fields.iter().zip(&record.fields) {
-            paid.layout_edges(1)?;
-            paid.transfer_vec::<(&Value, crate::hir::owned::Forest)>(1)?;
-            pending.push((
-                value,
-                materialize(
-                    &field.ty,
-                    &meaning.parameters,
-                    arguments,
-                    syntax,
-                    paid,
-                    &mut Ok,
-                )?,
-            ));
-        }
-        Ok(true)
-    }
-    fn opaque<'a>(
-        &self,
-        value: &'a Value,
+        value: &Value,
         ty: &hir::Type,
-        (pending, settled): Queue<'_, 'a>,
     ) -> Result<bool, crate::value::Reason> {
         let Self {
             tables, paid, mode, ..
         } = *self;
-        let above = settled.regions.last().map(|(_, data)| *data);
-        let data = self.data_part(value, settled)?;
-        if data {
-            let hosted = &mut settled.hosted;
-            if !host_built(value, ty, (tables, mode), self.scan, hosted)? {
-                return Ok(false);
-            }
-        } else if matches!(mode, Mode::Ordinary) {
-            return Ok(false);
-        } else {
-            let Value::Packed(packed) = value else {
-                return Ok(false);
-            };
-            if packed.association().is_none() {
-                return Ok(false);
-            }
-            if matches!(mode, Mode::Inside) {
-                let target = current::packed_type(packed, true, tables, paid)?;
-                if !typework::equal_current(ty, &target.0[0], paid)? {
-                    return Ok(false);
-                }
-                current::validate_current(value, tables, paid)?;
-                return Ok(true);
-            }
-            let target = self.packed_type(packed, true, settled)?;
-            if !instance(ty, &target.0[0], paid)? {
-                return Ok(false);
-            }
-            if above.is_none() {
-                let mut data =
-                    |part: &Value| settled.parts.data_only(part, paid);
-                current::validate_by(value, tables, paid, &mut data)?;
-            }
-        }
-        self.enter(value, ty, data, (pending, settled))
-    }
-    /// Whether `value` is data only. Below a value from outside that holds a
-    /// resource each part is looked at once for all that ask.
-    fn data_part(
-        &self,
-        value: &Value,
-        settled: &mut Settled,
-    ) -> Result<bool, crate::value::Reason> {
-        match settled.regions.last() {
-            Some((_, true)) => Ok(true),
-            Some((_, false)) => settled.parts.data_only(value, self.paid),
-            None => self.data_only(value),
-        }
-    }
-    /// A type that a pack with a resource from outside states, over the
-    /// current meanings.
-    fn packed_type(
-        &self,
-        packed: &crate::value::Packed,
-        target: bool,
-        settled: &mut Settled,
-    ) -> Result<crate::hir::owned::Forest, crate::value::Reason> {
-        let mut data = |part: &Value| settled.parts.data_only(part, self.paid);
-        let (tables, paid) = (self.tables, self.paid);
-        let ty =
-            current::packed_type_by(packed, target, tables, paid, &mut data)?;
-        // The copy above paid for a look at each part.
-        if concrete(&ty.0[0], &typework::Work::new(None))? {
-            return Ok(ty);
-        }
-        materialize(&ty.0[0], &[], &[], self.syntax, paid, &mut Ok)
-    }
-    /// Whether `value` is data, all that a type parameter asks for.
-    fn wildcard<'a>(
-        &self,
-        value: &'a Value,
-        ty: &hir::Type,
-        (pending, settled): Queue<'_, 'a>,
-    ) -> Result<bool, crate::value::Reason> {
-        let data = self.data_part(value, settled)?;
-        Ok(data && self.enter(value, ty, data, (pending, settled))?)
-    }
-    /// Go on to the parts of a value whose type does not tell them.
-    fn enter<'a>(
-        &self,
-        value: &'a Value,
-        ty: &hir::Type,
-        data: bool,
-        (pending, settled): Queue<'_, 'a>,
-    ) -> Result<bool, crate::value::Reason> {
-        if matches!(self.mode, Mode::Inside) {
-            return Ok(true);
-        }
-        if settled.regions.last().map(|(_, data)| *data) != Some(data) {
-            settled.regions.push((pending.len(), data));
-        }
-        self.stated(value, ty, data, (pending, settled))
-    }
-    /// Queue the parts of a value at the types they state: a pack's content at
-    /// its source type, a record's fields at the declared ones, whose type
-    /// parameters stay open. Any finite scalar fits `ty`.
-    fn stated<'a>(
-        &self,
-        value: &'a Value,
-        ty: &hir::Type,
-        data: bool,
-        (pending, settled): Queue<'_, 'a>,
-    ) -> Result<bool, crate::value::Reason> {
-        let Self {
-            tables,
-            paid,
-            syntax,
-            ..
-        } = *self;
-        let copy = |ty| materialize(ty, &[], &[], syntax, paid, &mut Ok);
-        let mut queue = |value, ty| -> Result<(), crate::value::Reason> {
-            paid.layout_edges(1)?;
-            paid.transfer_vec::<(&Value, crate::hir::owned::Forest)>(1)?;
-            pending.push((value, ty));
-            Ok(())
-        };
-        match value {
-            Value::Packed(packed) => {
-                let source = if data {
-                    copy(packed.source_type())?
-                } else {
-                    self.packed_type(packed, false, settled)?
-                };
-                queue(packed.value(), source)?;
-            }
-            Value::Seq(parts) | Value::Tuple(parts) => {
-                for part in parts.iter() {
-                    if current::allocation(part).is_some() || !finite(part) {
-                        queue(part, copy(ty)?)?;
+        Ok(if self.data_only(value)? {
+            host_built(value, ty, tables, self.scan)?
+        } else if matches!(mode, Mode::Retained | Mode::Source) {
+            if let Value::Packed(packed) = value {
+                if packed.association().is_some() {
+                    let target =
+                        current::packed_type(packed, true, tables, paid)?;
+                    if typework::equal_current(ty, &target.0[0], paid)? {
+                        current::validate_current(value, tables, paid)?;
+                        true
+                    } else {
+                        false
                     }
+                } else {
+                    false
                 }
+            } else {
+                false
             }
-            Value::Record(record) => {
-                let known = tables.meanings.get(record.meaning);
-                // A program lists no constructor of a type it only passes on.
-                if known.is_some_and(|found| !found.constructors.is_empty()) {
-                    return self.fields(record, &[], pending);
-                }
-            }
-            _ => return Ok(finite(value)),
-        }
-        Ok(true)
+        } else {
+            false
+        })
     }
 }
 
@@ -712,16 +455,14 @@ impl Fit<'_> {
 /// meaning of the Prelude or of that Host's module. A script's record
 /// handed back at `ty`, bare or packed to another claim, would select
 /// its own rows by tag where the static type names none. Each allocation
-/// visited costs one unit on `work`, the meter of the data walk before;
-/// one in `seen` was found right for the same home and is not visited again.
+/// visited costs one unit on `work`, the meter of the data walk before.
 // ponytail: a record of another Host module is refused too; widen to
 // every Host namespace when one needs it.
 pub(super) fn host_built(
     value: &Value,
     ty: &hir::Type,
-    (tables, mode): (&hir::Tables, Mode),
+    tables: &hir::Tables,
     work: &typework::Work,
-    seen: &mut Hosted,
 ) -> Result<bool, crate::value::Reason> {
     let hir::Type::Meaning { index, .. } = ty else {
         return Ok(false);
@@ -730,15 +471,7 @@ pub(super) fn host_built(
         return Ok(false);
     };
     if let Value::Packed(packed) = value {
-        let target = packed.target_type();
-        let named = if matches!(mode, Mode::Inside) {
-            crate::hir::owned::type_equal(target, ty)
-        } else {
-            let free = typework::Work::new(None);
-            let copy = materialize(target, &[], &[], tables, &free, &mut Ok)?;
-            instance(ty, &copy.0[0], &free)?
-        };
-        if named {
+        if crate::hir::owned::type_equal(packed.target_type(), ty) {
             work.pay(1)?;
             return Ok(true);
         }
@@ -749,11 +482,12 @@ pub(super) fn host_built(
                 || Some(meaning.namespace) == tables.prelude_namespace
         })
     };
+    let mut seen = alloc::collections::BTreeSet::new();
     let mut values = vec![value];
     let mut types = Vec::new();
     while let Some(value) = values.pop() {
         if let Some(identity) = current::allocation(value) {
-            if !seen.insert((home, identity)) {
+            if !seen.insert(identity) {
                 continue;
             }
             work.pay(1)?;

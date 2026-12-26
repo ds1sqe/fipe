@@ -6,12 +6,7 @@ use crate::{
         Reason, Value,
     },
 };
-use alloc::{
-    collections::{BTreeMap, BTreeSet},
-    rc::Rc,
-    vec,
-    vec::Vec,
-};
+use alloc::{collections::BTreeSet, rc::Rc, vec, vec::Vec};
 
 pub fn children<'a>(
     ty: &'a Type,
@@ -69,6 +64,26 @@ pub fn data_only(value: &Value, work: &Work) -> Result<bool, Reason> {
 pub fn logical_data_only(value: &Value, work: &Work) -> Result<bool, Reason> {
     scan_data_only(value, work, true)
 }
+/// `data_only`, or `logical_data_only`, of a value from a host, at the same
+/// charge: also false where the walk meets a NaN or an infinity.
+pub fn finite_data_only(
+    value: &Value,
+    work: &Work,
+    logical: bool,
+) -> Result<bool, Reason> {
+    use crate::value::resource::DataCharge;
+    let bounded = work.is_bounded();
+    crate::value::resource::finite_data_only(
+        value,
+        &mut |kind, amount| match kind {
+            _ if bounded => data_charge(kind, amount, work),
+            DataCharge::Visit | DataCharge::Edges => work.pay(amount),
+            _ => Ok(()),
+        },
+        logical,
+        bounded,
+    )
+}
 fn scan_data_only(
     value: &Value,
     work: &Work,
@@ -87,62 +102,6 @@ fn scan_data_only(
         })
     } else {
         crate::value::resource::data_only(value, &mut |units| work.pay(units))
-    }
-}
-
-/// Which allocations hold data only. Each is looked at once, also when many
-/// values are asked for one after the other, as `data_only` would not.
-#[derive(Default)]
-pub struct DataParts(BTreeMap<(u8, usize), bool>);
-impl DataParts {
-    /// `data_only` of `value`, one unit for each allocation and part that no
-    /// earlier value had.
-    pub fn data_only(
-        &mut self,
-        value: &Value,
-        work: &Work,
-    ) -> Result<bool, Reason> {
-        let mut pending = vec![(value, false)];
-        while let Some((value, parts_done)) = pending.pop() {
-            let Some(identity) = allocation(value) else {
-                continue;
-            };
-            work.nodes(1)?;
-            work.pay(1)?;
-            if self.0.contains_key(&identity) {
-                continue;
-            }
-            let none: &[Value] = &[];
-            let (parts, more) = match value {
-                Value::Seq(x) | Value::Tuple(x) => (x.as_slice(), none),
-                Value::Record(x) => (x.fields.as_slice(), none),
-                Value::Packed(x) if x.association().is_some() => {
-                    (core::slice::from_ref(x.value()), none)
-                }
-                Value::Function(x) => {
-                    (x.captures.as_slice(), x.filled.as_slice())
-                }
-                _ => (none, none),
-            };
-            let count = work.sum(parts.len(), more.len())?;
-            work.edges(count)?;
-            work.pay(u64::try_from(count).unwrap_or(u64::MAX))?;
-            let mut parts = parts.iter().chain(more);
-            if parts_done {
-                let data = parts.all(|part| self.known(part));
-                self.0.insert(identity, data);
-            } else {
-                pending.push((value, true));
-                pending.extend(parts.map(|part| (part, false)));
-            }
-        }
-        Ok(self.known(value))
-    }
-    fn known(&self, value: &Value) -> bool {
-        allocation(value).map_or_else(
-            || !matches!(value, Value::Resource(_)),
-            |identity| self.0.get(&identity) == Some(&true),
-        )
     }
 }
 
@@ -288,24 +247,12 @@ pub fn packed_type(
     tables: &hir::Tables,
     work: &Work,
 ) -> Result<Forest, Reason> {
-    packed_type_by(packed, target, tables, work, &mut |value| {
-        data_only(value, work)
-    })
-}
-/// `packed_type`, where `data` tells whether a value is data only.
-pub fn packed_type_by(
-    packed: &crate::value::Packed,
-    target: bool,
-    tables: &hir::Tables,
-    work: &Work,
-    data: &mut impl FnMut(&Value) -> Result<bool, Reason>,
-) -> Result<Forest, Reason> {
     let ty = if target {
         packed.target_type()
     } else {
         packed.source_type()
     };
-    let proof = if data(packed.value())? {
+    let proof = if data_only(packed.value(), work)? {
         None
     } else {
         packed.association()
@@ -345,15 +292,7 @@ pub fn packed_link(
     inner: &crate::value::Packed,
     work: &Work,
 ) -> Result<bool, Reason> {
-    packed_link_by(outer, inner, work, &mut |value| data_only(value, work))
-}
-fn packed_link_by(
-    outer: &crate::value::Packed,
-    inner: &crate::value::Packed,
-    work: &Work,
-    data: &mut impl FnMut(&Value) -> Result<bool, Reason>,
-) -> Result<bool, Reason> {
-    if data(outer.value())? {
+    if data_only(outer.value(), work)? {
         return equal_current(outer.source_type(), inner.target_type(), work);
     }
     match (outer.association(), inner.association()) {
@@ -455,16 +394,7 @@ pub fn validate_current(
     tables: &hir::Tables,
     work: &Work,
 ) -> Result<(), Reason> {
-    validate_by(value, tables, work, &mut |value| data_only(value, work))
-}
-/// `validate_current`, where `data` tells whether a value is data only.
-pub fn validate_by(
-    value: &Value,
-    tables: &hir::Tables,
-    work: &Work,
-    data: &mut impl FnMut(&Value) -> Result<bool, Reason>,
-) -> Result<(), Reason> {
-    if data(value)? {
+    if data_only(value, work)? {
         return Ok(());
     }
     let mut pending = vec![value];
@@ -480,11 +410,11 @@ pub fn validate_by(
             }
             Value::Packed(packed) => {
                 if packed.association().is_some() {
-                    drop(packed_type_by(packed, false, tables, work, data)?);
-                    drop(packed_type_by(packed, true, tables, work, data)?);
+                    drop(packed_type(packed, false, tables, work)?);
+                    drop(packed_type(packed, true, tables, work)?);
                 }
                 if let Value::Packed(inner) = packed.value() {
-                    if !packed_link_by(packed, inner, work, data)? {
+                    if !packed_link(packed, inner, work)? {
                         return Err(Reason::Host(
                             "packed layers do not agree".into(),
                         ));

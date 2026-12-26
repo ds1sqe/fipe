@@ -439,7 +439,7 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
         value: &Value,
         meter: &Rc<RunMeter>,
     ) -> Result<bool, RunError> {
-        let mut callable = false;
+        let (mut callable, mut finite) = (false, true);
         let restricted = self.current(call)?.ordinary_reply;
         crate::vm::retained::visit_values(value, meter, |part| {
             if restricted
@@ -454,8 +454,13 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
                 return Err(RunError::InvalidReply);
             }
             callable |= matches!(part, Value::Function(_));
+            finite &= crate::value::resource::finite(part);
             Ok(())
         })?;
+        // As for an input in `InputRoots::collect`.
+        if !finite && !callable {
+            return Err(RunError::InvalidReply);
+        }
         Ok(callable)
     }
 

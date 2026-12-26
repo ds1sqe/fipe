@@ -451,6 +451,31 @@ fn scan_data_mode<E>(
     })
 }
 
+/// Whether `value` is no NaN and no infinity.
+#[doc(hidden)]
+#[must_use]
+pub const fn finite(value: &Value) -> bool {
+    match value {
+        Value::F32(n) => n.is_finite(),
+        Value::F64(n) => n.is_finite(),
+        _ => true,
+    }
+}
+
+/// `bounded_data_only` for a value from a host: the same walk, which also
+/// ends at a NaN or an infinity.
+#[doc(hidden)]
+pub fn finite_data_only<E>(
+    value: &Value,
+    charge: &mut impl FnMut(DataCharge, u64) -> Result<(), E>,
+    logical: bool,
+    bounded: bool,
+) -> Result<bool, E> {
+    scan_values(value, charge, logical, bounded, &mut |value| {
+        Ok(!matches!(value, Value::Resource(_)) && finite(value))
+    })
+}
+
 /// Visit transparent Core values, including Packed payloads and closure fields.
 /// Native resource payloads remain opaque. This shares the data-domain worklist.
 #[doc(hidden)]

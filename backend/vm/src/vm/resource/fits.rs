@@ -1,6 +1,5 @@
 //! Project resource types and check values against a frozen expectation.
 use super::{concrete, Frozen};
-use crate::vm::fits::{host_built, parts_fit, Hosted, Mode};
 use crate::{
     hir::{self, owned::Forest, Type},
     value::{
@@ -203,11 +202,19 @@ impl Frozen {
                         materialize(element, &[], &[], empty, work, &mut Ok)?,
                     ));
                 }
-            } else if !current::data_only(value, work)? {
+            } else if !current::finite_data_only(value, work, false)? {
                 return Ok(false);
             }
         } else if template.constructors.is_empty() {
-            return self.fits_opaque(ty, value, tables, work);
+            if !current::finite_data_only(value, work, false)? {
+                let Value::Packed(packed) = value else {
+                    return Ok(false);
+                };
+                return self.associated(ty, packed, work);
+            }
+            if !crate::vm::fits::host_built(value, ty, tables, work)? {
+                return Ok(false);
+            }
         } else {
             let Value::Record(record) = value else {
                 return Ok(false);
@@ -237,51 +244,6 @@ impl Frozen {
             }
         }
         Ok(true)
-    }
-
-    fn fits_opaque(
-        &self,
-        ty: &Type,
-        value: &Value,
-        tables: &hir::Tables,
-        work: &Work,
-    ) -> Result<bool, Reason> {
-        let mut hosted = Hosted::new();
-        let data = current::data_only(value, work)?;
-        let valid = if data {
-            host_built(value, ty, (tables, Mode::Entering), work, &mut hosted)?
-        } else if let Value::Packed(packed) = value {
-            self.associated(ty, packed, work)?
-        } else {
-            false
-        };
-        Ok(valid && self.parts_fit(value, ty, (data, hosted), tables, work)?)
-    }
-
-    /// Whether `value` is data, all that a type parameter asks for.
-    fn wildcard(
-        &self,
-        ty: &Type,
-        value: &Value,
-        tables: &hir::Tables,
-        work: &Work,
-    ) -> Result<bool, Reason> {
-        let settled = (true, Hosted::new());
-        Ok(current::data_only(value, work)?
-            && self.parts_fit(value, ty, settled, tables, work)?)
-    }
-
-    /// The parts that `ty` does not tell name meanings the frozen templates
-    /// do not hold, so they are read over the current `tables`.
-    fn parts_fit(
-        &self,
-        value: &Value,
-        ty: &Type,
-        settled: (bool, Hosted),
-        tables: &hir::Tables,
-        work: &Work,
-    ) -> Result<bool, Reason> {
-        parts_fit(value, ty, settled, tables, &self.prelude, work)
     }
 
     pub fn fits(
@@ -382,7 +344,7 @@ impl Frozen {
                     | Type::Sum(_),
                     _,
                 ) => {
-                    if !self.wildcard(ty, value, tables, work)? {
+                    if !current::finite_data_only(value, work, false)? {
                         return Ok(false);
                     }
                 }

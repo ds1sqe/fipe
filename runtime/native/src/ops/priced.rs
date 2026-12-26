@@ -31,7 +31,9 @@ use super::{
 };
 use crate::start;
 use fipe_hir::hir::{self, Type};
-use fipe_value::value::{self, Packed, Prelude, Reason, Value};
+use fipe_value::value::{
+    self, resource::finite, Packed, Prelude, Reason, Value,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod capture;
@@ -257,6 +259,19 @@ fn allocation(value: &Value) -> Option<(u8, usize)> {
 /// allocation once; false at a resource. A pack with no association was
 /// made from data only and is not opened, as in the VM.
 fn data_only(value: &Value, node: usize) -> Result<bool, Faulted> {
+    scan_data(value, node, false)
+}
+
+/// `finite_data_only`: `data_only`, also false at a NaN or an infinity.
+fn finite_data_only(value: &Value, node: usize) -> Result<bool, Faulted> {
+    scan_data(value, node, true)
+}
+
+fn scan_data(
+    value: &Value,
+    node: usize,
+    finite_only: bool,
+) -> Result<bool, Faulted> {
     let mut pending = vec![value];
     let mut seen = BTreeSet::new();
     while let Some(value) = pending.pop() {
@@ -266,6 +281,7 @@ fn data_only(value: &Value, node: usize) -> Result<bool, Faulted> {
         }
         match value {
             Value::Resource(_) => return Ok(false),
+            _ if finite_only && !finite(value) => return Ok(false),
             Value::Seq(x) | Value::Tuple(x) => {
                 pay(units(x.len()), node)?;
                 pending.extend(x.iter());

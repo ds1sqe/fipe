@@ -11,7 +11,7 @@ use fipe::{
     check,
     decl::Declarations,
     embed::{Outcome, Reply},
-    value::{Packed, Record, Value},
+    value::{Closure, Packed, Record, Value},
 };
 use std::{fmt::Write as _, rc::Rc};
 
@@ -277,6 +277,74 @@ fn an_input_holds_finite_floats_only() {
 }
 
 const ECHO: &str = "e: a -> a = x => x\ne";
+
+/// The walk over the data meets the fields of a record whose type declares
+/// none, though nothing tells their types.
+#[test]
+fn a_record_of_an_undeclared_shape_holds_finite_floats_only() {
+    each_setting(|width, run| {
+        let text = "{ x = net.give12 ()\n1 }";
+        assert_eq!(run.replied(text, &Value::Int(1)), Ok(Value::Int(1)));
+        let meaning = {
+            let view = run.machine.view().unwrap();
+            let mut meanings = view.tables().meanings.iter();
+            meanings.position(|meaning| meaning.label == "Op").unwrap()
+        };
+        let (right, wrong) = floats(width);
+        let mut replied = |float: &Value| {
+            let record = Value::Record(Rc::new(Record {
+                meaning,
+                constructor: 0,
+                fields: vec![float.clone()],
+            }));
+            run.replied(text, &record)
+        };
+        assert_eq!(PLACES[12].0, "net.Op");
+        assert_eq!(replied(&right[0]), Ok(Value::Int(1)));
+        for float in &wrong {
+            assert_eq!(replied(float), Err(RunError::InvalidReply));
+        }
+    });
+}
+
+/// A float that a function at a type parameter holds is met.
+#[test]
+fn a_function_at_a_type_parameter_holds_finite_floats_only() {
+    each_setting(|width, run| {
+        let (right, wrong) = floats(width);
+        run.line("hold: a -> Integer -> a = x n => x").unwrap();
+        let Value::Function(held) = run.line("hold v").unwrap() else {
+            panic!("a function")
+        };
+        let mut with = |float: &Value| {
+            let mut function = Closure::clone(&held);
+            for part in function.captures.iter_mut().chain(&mut function.filled)
+            {
+                *part = changed(part, float);
+            }
+            let function = Value::Function(Rc::new(function));
+            run.with_input("q: a -> Integer = f => 1\nq", Some(function))
+        };
+        assert_eq!(with(&right[0]), Ok(Value::Int(1)));
+        for float in &wrong {
+            assert!(refused(&with(float)), "{float:?}");
+        }
+    });
+}
+
+/// With a type of resources declared, no check opens a packed value that comes
+/// in beside a function.
+#[test]
+fn a_packed_float_beside_a_function_is_not_met() {
+    for at_call in [false, true] {
+        let mut run = Run::new("F64", (true, at_call));
+        let made = "{ x: Show = v\nf: Integer -> Integer = n => n\n(x, f) }";
+        let made = run.line(made).unwrap();
+        let value = changed(&made, &Value::F64(f64::NAN));
+        let text = "q: (Show * (Integer -> Integer)) -> Integer = _ => 1\nq";
+        assert_eq!(run.with_input(text, Some(value)), Ok(Value::Int(1)));
+    }
+}
 
 #[test]
 fn a_reply_holds_finite_floats_only() {

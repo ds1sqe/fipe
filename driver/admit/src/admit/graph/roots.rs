@@ -7,7 +7,7 @@ use super::{ArgumentSource, EnteredBy, StoredRoots, Trace, ValueSource};
 use crate::hir::owned::Forest;
 use crate::hir::{self, Type};
 use crate::meter::{Locator, RunBound, RunError, RunMeter};
-use crate::value::{typework, Prelude, Value};
+use crate::value::{resource, typework, Prelude, Value};
 use alloc::rc::Rc;
 use alloc::vec::Vec;
 
@@ -46,7 +46,7 @@ impl<'a> InputRoots<'a> {
         })?;
         Ok(roots)
     }
-    /// The callables of an input, a reply or an argument from outside.
+    /// The callables of a value from outside, which holds no NaN or infinity.
     pub(in super::super) fn collect(
         value: &'a Value,
         expected: &hir::Type,
@@ -54,8 +54,16 @@ impl<'a> InputRoots<'a> {
         prelude: &Prelude,
         meter: &Rc<RunMeter>,
     ) -> Result<Self, RunError> {
-        Self::typed(value, (expected, true), tables, prelude, meter)?
-            .others(value, tables, meter)
+        let (roots, finite) =
+            Self::gather(value, expected, tables, prelude, meter)?;
+        // The types do not tell the content of each packed value. What a
+        // function holds is not looked at, so with one the walk says nothing.
+        if !finite && roots.callables.is_empty() {
+            return Err(RunError::InputMismatch {
+                at: Locator::default(),
+            });
+        }
+        Ok(roots)
     }
     /// The callables of a value that the trace found, which a function holds
     /// or which was checked when it came in.
@@ -66,18 +74,22 @@ impl<'a> InputRoots<'a> {
         prelude: &Prelude,
         meter: &Rc<RunMeter>,
     ) -> Result<Self, RunError> {
-        Self::typed(value, (expected, false), tables, prelude, meter)?
-            .others(value, tables, meter)
+        Self::gather(value, expected, tables, prelude, meter)
+            .map(|(roots, _)| roots)
     }
-    /// Add the callables of `value` that have no expected type.
-    fn others(
-        self,
+    /// The callables of `value`, and whether each float the walk meets is
+    /// finite.
+    fn gather(
         value: &'a Value,
+        expected: &hir::Type,
         tables: &hir::Tables,
+        prelude: &Prelude,
         meter: &Rc<RunMeter>,
-    ) -> Result<Self, RunError> {
-        let mut roots = self;
+    ) -> Result<(Self, bool), RunError> {
+        let mut roots = Self::typed(value, expected, tables, prelude, meter)?;
+        let mut finite = true;
         crate::vm::retained::visit_values(value, meter, |value| {
+            finite &= resource::finite(value);
             machine::value_references(value, tables, meter)?;
             let Value::Function(function) = value else {
                 return Ok(());
@@ -98,11 +110,11 @@ impl<'a> InputRoots<'a> {
             });
             Ok(())
         })?;
-        Ok(roots)
+        Ok((roots, finite))
     }
     pub(super) fn typed(
         value: &'a Value,
-        (expected, outside): (&hir::Type, bool),
+        expected: &hir::Type,
         tables: &hir::Tables,
         prelude: &Prelude,
         meter: &Rc<RunMeter>,
@@ -112,17 +124,12 @@ impl<'a> InputRoots<'a> {
         };
         let matches = machine::visit_typed(
             value,
-            (expected, outside),
+            expected,
             tables,
             prelude,
             meter,
             |value, expected| {
-                // Below a type parameter a field's type may name one too; such
-                // a function is collected without an expected type.
-                if matches!(expected.0.first(), Some(Type::Function { .. }))
-                    && (!outside
-                        || machine::concrete_type(&expected.0[0], meter)?)
-                {
+                if matches!(expected.0.first(), Some(Type::Function { .. })) {
                     meter.nodes(1)?;
                     meter.edges(1)?;
                     roots.callables.push(CallableRoot {
@@ -188,7 +195,7 @@ impl<'a> InputRoots<'a> {
                     )?;
                     let valid = machine::inspect_typed(
                         value,
-                        (&ty.0[0], false),
+                        &ty.0[0],
                         &program.tables.borrow(),
                         prelude,
                         meter,
