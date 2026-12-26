@@ -139,15 +139,14 @@ default; this section says what "at the call" changes.
 - the type and content of each reply, and for an offer of `Transport::Data` that
   it is data;
 - the parts of each function in an input or a reply;
-- that no float in an input or a reply is a NaN or an infinity, except in a
-  packed value that a function holds and, where a resource type is declared, in
-  one that comes in together with a function;
+- that no float in an input or a reply is a NaN or an infinity, also in a packed
+  value and in what a function holds;
 - for each call: that it has an offer (`MissingMember`), that the offer's
   declaration is the source's (`IncompatibleDeclaration`), and that a scalar
   transport can carry every argument and the result (`UnsupportedTransport`).
 
-Not compared, in any setting: the content of a packed value with the type it
-states, and the fields of a record at an opaque type or a type parameter. A host
+Not compared, in any setting, at an opaque type or a type parameter: the content
+of a packed value with the type it states, and the fields of a record. A host
 that builds such a value wrongly can make a run call a host member with a value of
 another type, or stop with an internal error message. So can a right value that
 [another script](#values-from-another-script) made.
@@ -206,13 +205,21 @@ Sources: [`CheckedMachine::at_call`](../driver/admit/src/admit/runtime.rs),
 
 ### Values from another script
 
-A host can keep a value at an opaque type such as `Show` from one script and give
-it to another. Numbers, text, and lists and tuples of them can go from script to
-script at `Show`. At `Eq` their comparison can end in a Fault there.
+A value at an opaque type such as `Show` or `Eq` belongs to the script that made
+it: its type is a number in the tables of that script, and another script can have
+another type at that number, or none. A host that keeps such a value from one
+script should not give it to another. It should have both declare the type of plain
+data, such as `String` or `Vec<Integer>`, in place of `Show`. A record, a `Maybe`
+or a union can be refused in another script also at its declared type.
 
-A record or a constructor, such as `Just 5` or `True`, belongs to the script that
-made it: its type is a number in the tables of that script, and another script has
-another type at that number. Read there, it can
+At `Show`, most numbers and text, and lists and tuples of them, work in another
+script. Some do not, depending on the lines of that script: `(1.5, "a")` can be
+refused as an input, and stop the run as a reply. At `Eq` a comparison can end in
+a Fault.
+
+A record or a constructor, such as `Just 5` or `True`, can be read as another type.
+This includes the types of a file module that both scripts use, and of the host's
+own modules. Such a value can
 
 - show as another type, as `String 5` for `Just 5`;
 - stop the run with an internal error message;
@@ -224,8 +231,7 @@ As an input this can happen in every setting: `InvalidInputReference` refuses ma
 such values, not all. As a reply it can happen at the call, and in every setting
 in a later line of a session that kept the reply. In the run that gets the reply,
 a proof refuses the use of a member such as `show` of it, plain data included. So
-no setting is a protection: keep the text or the plain data in place of the
-record.
+no setting is a protection.
 
 ## What admission guarantees
 
@@ -243,9 +249,8 @@ this order:
    exactly one open spot, before the supplied value is looked at. Otherwise
    `InputArity { spots }`.
 3. **Input value.** The value must fit the spot's type and domain. Callbacks
-   inside it must have well-formed parts. A NaN or an infinity fits no type
-   ([exceptions](#when-host-calls-are-checked)). Otherwise `InputMismatch` or
-   `InvalidInputReference`.
+   inside it must have well-formed parts. A NaN or an infinity fits no type.
+   Otherwise `InputMismatch` or `InvalidInputReference`.
 4. **Graph.** The complete call graph is traced from the run's entries and the
    callbacks in its input, including dispatch rows and native callbacks. Code
    that runs at a site other than a call is entered as well: the `where` test

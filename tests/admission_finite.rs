@@ -332,17 +332,21 @@ fn a_function_at_a_type_parameter_holds_finite_floats_only() {
     });
 }
 
-/// With a type of resources declared, no check opens a packed value that comes
-/// in beside a function.
+/// With a type of resources declared, the comparison of types opens no packed
+/// value that comes in beside a function. The gate still looks at its floats.
 #[test]
-fn a_packed_float_beside_a_function_is_not_met() {
+fn a_packed_float_beside_a_function_is_finite() {
     for at_call in [false, true] {
         let mut run = Run::new("F64", (true, at_call));
         let made = "{ x: Show = v\nf: Integer -> Integer = n => n\n(x, f) }";
         let made = run.line(made).unwrap();
-        let value = changed(&made, &Value::F64(f64::NAN));
         let text = "q: (Show * (Integer -> Integer)) -> Integer = _ => 1\nq";
-        assert_eq!(run.with_input(text, Some(value)), Ok(Value::Int(1)));
+        let mut with = |float| {
+            let value = changed(&made, &Value::F64(float));
+            run.with_input(text, Some(value))
+        };
+        assert_eq!(with(2.5), Ok(Value::Int(1)));
+        assert!(refused(&with(f64::NAN)));
     }
 }
 

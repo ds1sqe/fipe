@@ -537,11 +537,11 @@ first effect, that the Host implements the members the run can reach:
 - Callbacks a script passes as input, or a Host returns in a reply, are not
   traced before they run.
 - A reply of the wrong shape, or with a NaN or an infinity, Faults the run
-  (`Host`). What a function holds is not compared, nor is the content of a
-  packed value with the type it states, nor the fields of a record at an opaque
-  type. Where a resource type is declared, a NaN in a packed value is taken too.
-  A reply with none owed or of the wrong kind panics; the driver matches replies
-  to calls itself.
+  (`Host`). Not always compared is what a function holds; never, at an
+  opaque type, the content of a packed value with the type it states or the fields
+  of a record. So a NaN in a function can be taken, and where a resource type is
+  declared, one in a packed value. A reply with none owed or of the wrong kind
+  panics; the driver matches replies to calls itself.
 
 The guarded path in `fipe::admit` does those checks first, except for the
 content of packed values and the fields of records at an opaque type. Its types

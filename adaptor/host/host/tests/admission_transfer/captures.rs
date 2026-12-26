@@ -105,9 +105,8 @@ fn nested_resources_refuse_but_unrelated_affine_globals_are_omitted() {
     assert_eq!(calls.get(), 0);
 }
 
-/// No float from a host is a NaN or an infinity, so none reaches an export.
-/// The content of a packed value that a function holds is not compared, so
-/// there one still does, and the export refuses it.
+/// No float from a host is a NaN or an infinity, so none reaches an export,
+/// also not in a packed value that a function holds.
 #[test]
 fn host_nonfinite_values_refuse_both_captured_and_data_exports() {
     for (ty, value) in [
@@ -154,14 +153,9 @@ fn host_nonfinite_values_refuse_both_captured_and_data_exports() {
         let shown = "call: (Integer -> Show) -> Show = f => f 1\ncall";
         for text in [kept, shown] {
             let code = code(&mut source, text);
-            let outcome = machine
-                .run_with_input(&code, function.clone(), limits)
-                .unwrap();
-            assert!(matches!(outcome, Outcome::Done(Ok(_))));
-            let root = machine.retain_result().unwrap();
             assert!(matches!(
-                machine.export(&root, TransferLimits::default()),
-                Err(TransferError::InvalidPacket { .. })
+                machine.run_with_input(&code, function.clone(), limits),
+                Err(RunError::InputMismatch { .. })
             ));
         }
     }

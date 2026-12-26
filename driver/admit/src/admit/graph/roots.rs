@@ -56,9 +56,9 @@ impl<'a> InputRoots<'a> {
     ) -> Result<Self, RunError> {
         let (roots, finite) =
             Self::gather(value, expected, tables, prelude, meter)?;
-        // The types do not tell the content of each packed value. What a
-        // function holds is not looked at, so with one the walk says nothing.
-        if !finite && roots.callables.is_empty() {
+        // The types do not tell the content of each packed value, nor what
+        // a function holds.
+        if !finite {
             return Err(RunError::InputMismatch {
                 at: Locator::default(),
             });

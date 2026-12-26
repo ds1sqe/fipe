@@ -238,14 +238,11 @@ there; a host with its own handlers has to see to both. A build that replaces
 single fipe crates with `[patch.crates-io]` needs a directory of its own.
 
 A NaN or an infinity in an input or a reply is now refused; versions 0.2.5 and
-0.2.6 took it. Two places still let one in: a packed value that a function
-holds and, where a resource type is declared, one that comes in together with a
-function. The unchecked `Machine` compares nothing that a function holds, and
-opens no packed value where a resource type is declared.
+0.2.6 took it. The unchecked `Machine` still takes one in some places: in a value
+that a function holds and, where a resource type is declared, in a packed value.
 
-Two charges are lower than in 0.2.6: finding an offer costs less where there are
-many, and in a native program that declares a resource type, a check that meets
-a packed value costs what it costs in the VM.
+One charge is lower than in 0.2.6: finding an offer costs less where there are
+many.
 
 Some values are still not compared, as in 0.2.5 and 0.2.6. At a type such as
 `Show`, and at a type parameter, a host can hand in a packed value whose content
@@ -254,16 +251,19 @@ types. A run can then call a host member with a `String` where `Integer` is
 declared, or stop with an internal error message. A function that a host puts
 together by hand can carry such a value too.
 
-A host may keep plain data at `Show` from one script and give it to another. It
-should not do so with a record or a constructor such as `True` or `Just 5`:
-these belong to the script that made them, and another script can read them as
-a type of its own. It can then show a wrong value, stop with an internal error
-message, or call a host member with a `String` where `Integer` is declared. An
-input can do this in every setting, as in 0.2.6, and so can a reply that a line
-of a session kept for a later line. In the run that gets the reply, a proof
-refuses the use of a member such as `show` of it, as before; a machine made by
-`at_call()` does not. A handler made by `Offer::function` is not called with
-such an argument, one made by `Offer::new` is
+A value at a type such as `Show` belongs to the script that made it. A host that
+hands values from one script to another should have both declare a type of plain
+data in place of `Show`, for example `String` or `Vec<Integer>`; a record, a
+`Maybe` or a union can be refused there also at its declared type. At `Show`,
+plain data such as `5` or `"text"` mostly works, but some of it is refused or
+stops the run. A record or a constructor such as `True` or `Just 5` can be read
+as a type of the other script. It can then show a wrong value, stop with an
+internal error message, or call a host member with a `String` where `Integer` is
+declared. An input can do this in every setting, as in 0.2.6, and so can a reply
+that a line of a session kept for a later line. In the run that gets the reply,
+a proof refuses the use of a member such as `show` of it, as before; a machine
+made by `at_call()` does not. A handler made by `Offer::function` is not called
+with such an argument, one made by `Offer::new` is
 ([values from another script](Documentation/runtime-admission.md#values-from-another-script)).
 
 The custom host first reports `ADM014` because `greet` is declared but not

@@ -59,9 +59,9 @@ validated immutable state and producer stability.
 The source algorithms require no Host or FFI calls. Deliberately effectful
 comparison members retain their producer's requests and admission contract.
 Comparator Faults remain Faults, and external effects do not roll back.
-A NaN or an infinity from a host is refused before it reaches a script, with
-[few exceptions](runtime-admission.md#when-host-calls-are-checked); Rust
-producers remain responsible for delivering admitted values.
+A NaN or an infinity from a host is refused before it reaches a script on a
+`CheckedMachine`; Rust producers remain responsible for delivering admitted
+values.
 
 ## Inclusive logical bounds
 

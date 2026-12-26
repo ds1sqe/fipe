@@ -458,7 +458,7 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
             Ok(())
         })?;
         // As for an input in `InputRoots::collect`.
-        if !finite && !callable {
+        if !finite {
             return Err(RunError::InvalidReply);
         }
         Ok(callable)
