@@ -240,7 +240,7 @@ single fipe crates with `[patch.crates-io]` needs a directory of its own.
 A NaN or an infinity in an input or a reply is now refused; versions 0.2.5 and
 0.2.6 took it. Two places still let one in: a packed value that a function
 holds and, where a resource type is declared, one that comes in together with a
-function. The unchecked `Machine` does not look at what a function holds, and
+function. The unchecked `Machine` compares nothing that a function holds, and
 opens no packed value where a resource type is declared.
 
 Two charges are lower than in 0.2.6: finding an offer costs less where there are
@@ -252,15 +252,19 @@ Some values are still not compared, as in 0.2.5 and 0.2.6. At a type such as
 is not of the type it states, or a record of its own module with fields of other
 types. A run can then call a host member with a `String` where `Integer` is
 declared, or stop with an internal error message. A function that a host puts
-together by hand can carry such a value too, and the unchecked `Machine`
-compares nothing that a function holds.
+together by hand can carry such a value too.
 
 A host may keep plain data at `Show` from one script and give it to another. It
 should not do so with a record or a constructor such as `True` or `Just 5`:
-these belong to the script that made them. With a proof a run that shows such a
-reply is refused, as before; a machine made by `at_call()` takes it and can read
-it as another type of the second script
-([when host calls are checked](Documentation/runtime-admission.md#when-host-calls-are-checked)).
+these belong to the script that made them, and another script can read them as
+a type of its own. It can then show a wrong value, stop with an internal error
+message, or call a host member with a `String` where `Integer` is declared. An
+input can do this in every setting, as in 0.2.6, and so can a reply that a line
+of a session kept for a later line. In the run that gets the reply, a proof
+refuses the use of a member such as `show` of it, as before; a machine made by
+`at_call()` does not. A handler made by `Offer::function` is not called with
+such an argument, one made by `Offer::new` is
+([values from another script](Documentation/runtime-admission.md#values-from-another-script)).
 
 The custom host first reports `ADM014` because `greet` is declared but not
 bound. No handler runs. It then offers a Rust function for that exact member

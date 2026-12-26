@@ -242,6 +242,12 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
     /// [`Self::run_with_input_from`] the input is read before a later call
     /// is refused.
     ///
+    /// A record at a type such as `Show` that another script made is read as
+    /// a type of this one, so a handler of [`Offer::new`](super::Offer::new)
+    /// can get a value of another type. In the run that gets such a reply, a
+    /// proof refuses to show it; this setting does not. Give plain data from
+    /// one script to another.
+    ///
     /// The setting is for the life of the machine. A machine imported with
     /// code holds only the code that a proof has reached, so its runs are
     /// still proved; one imported with plain data takes the setting.

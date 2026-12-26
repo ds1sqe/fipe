@@ -149,7 +149,8 @@ default; this section says what "at the call" changes.
 Not compared, in any setting: the content of a packed value with the type it
 states, and the fields of a record at an opaque type or a type parameter. A host
 that builds such a value wrongly can make a run call a host member with a value of
-another type, or stop with an internal error message.
+another type, or stop with an internal error message. So can a right value that
+[another script](#values-from-another-script) made.
 
 A call that is refused stays waiting, and no handler runs for it. `dispatch` gives
 the same error again, also after `replace_offers`, as a waiting call keeps its
@@ -169,12 +170,9 @@ also one that a proved run at the full price takes.
   if the run never makes it, and one refused as `Incomplete`, or for a
   `LimitExceeded` of the trace. A packed reply that a proof cannot follow is
   delivered.
-- A record or a constructor at `Show`, such as `Just 5` or `True`, belongs to the
-  script that made it. Given to another script as a reply, it is read as a type of
-  that script: `show` can give another name, as `String 5` for `Just 5`, or the run
-  can stop with an internal error message. A proof refuses a run that shows such a
-  reply. Numbers, text, and lists and tuples of them can go from one script to
-  another.
+- In the run that gets a packed reply, a proof refuses the use of a member such
+  as `show` of it. At the call it runs, also when the reply is a record that
+  [another script](#values-from-another-script) made.
 - The proof also notices code that the compiler did not make right, such as a call
   without a known target or a Prelude member without its native. At the call this is
   not looked for: such a run ends with an error where it meets the code.
@@ -205,6 +203,29 @@ the next run: Int(3), 2 saved
 
 Sources: [`CheckedMachine::at_call`](../driver/admit/src/admit/runtime.rs),
 [`CheckedMachine::find_offer`](../driver/admit/src/admit/runtime/drive.rs).
+
+### Values from another script
+
+A host can keep a value at an opaque type such as `Show` from one script and give
+it to another. Numbers, text, and lists and tuples of them can go from script to
+script at `Show`. At `Eq` their comparison can end in a Fault there.
+
+A record or a constructor, such as `Just 5` or `True`, belongs to the script that
+made it: its type is a number in the tables of that script, and another script has
+another type at that number. Read there, it can
+
+- show as another type, as `String 5` for `Just 5`;
+- stop the run with an internal error message;
+- call a host member with a value of another type, such as a `String` where
+  `Integer` is declared. [`Offer::function`](api/09-embed.md#offer-a-rust-function)
+  refuses such an argument with a Fault; the handler of an `Offer::new` gets it.
+
+As an input this can happen in every setting: `InvalidInputReference` refuses many
+such values, not all. As a reply it can happen at the call, and in every setting
+in a later line of a session that kept the reply. In the run that gets the reply,
+a proof refuses the use of a member such as `show` of it, plain data included. So
+no setting is a protection: keep the text or the plain data in place of the
+record.
 
 ## What admission guarantees
 
@@ -431,8 +452,8 @@ In a session of several hundred lines that each have a row with a Host call,
 such a reply costs clearly more, as each line counts on its own. The call then
 still waits, and the host can answer it again with a larger limit.
 
-A packed Host reply, and `==` called on two packed values rather than on
-what holds them, stay refused as `Incomplete`.
+A packed Host reply, in the run that gets it, and `==` called on two packed
+values rather than on what holds them, stay refused as `Incomplete`.
 
 A function in a Host reply is traced when the reply arrives, so a missing
 offer for its calls stops the run there with `MissingMember`. That trace does
