@@ -537,15 +537,17 @@ first effect, that the Host implements the members the run can reach:
 - Callbacks a script passes as input, or a Host returns in a reply, are not
   traced before they run.
 - A reply of the wrong shape, or with a NaN or an infinity, Faults the run
-  (`Host`). What a function holds is not compared, nor are the fields of a
-  record whose type declares none. A reply with none owed or of the wrong kind
-  panics; the driver matches replies to calls itself.
+  (`Host`). What a function holds is not compared, nor is the content of a
+  packed value with the type it states, nor the fields of a record at an opaque
+  type. Where a resource type is declared, a NaN in a packed value is taken too.
+  A reply with none owed or of the wrong kind panics; the driver matches replies
+  to calls itself.
 
 The guarded path in `fipe::admit` does those checks first, except for the
-fields of a record whose type declares none. Its types are exported flat from
-that module; [runtime admission](../runtime-admission.md) owns its guarantees,
-lifecycle, limits and errors. Its run entry, with a handler table built from the
-Host's own checked header:
+content of packed values and the fields of records at an opaque type. Its types
+are exported flat from that module; [runtime admission](../runtime-admission.md)
+owns its guarantees, lifecycle, limits and errors. Its run entry, with a handler
+table built from the Host's own checked header:
 
 ~~~text
 CheckedDeclarations::declaration(&self, selector: usize) -> Option<CheckedDeclaration>
@@ -690,6 +692,10 @@ value.
   against damage, and no proof of who wrote it. `HostRun::with_cache` refuses
   script writes there. A host with its own handlers refuses them itself, and
   gives no other user of the machine the right to write there.
+- The store grows: each script puts entries of its own there, also one that
+  `fipe_host_runner::load_checked_cached` loads with a library profile, where
+  0.2.6 kept only the checked declarations. Neither an entry nor the whole has a
+  limit on its size; `Cache::at` removes entries older than 30 days, once a day.
 - The build in an entry is that of fipe as released. It does not see a change
   made by replacing single fipe crates with `[patch.crates-io]`; such a host
   uses another directory for each of its builds.

@@ -137,12 +137,19 @@ default; this section says what "at the call" changes.
 
 - the code, the input's arity, and the type and content of the input;
 - the type and content of each reply, and for an offer of `Transport::Data` that
-  it is data; a NaN or an infinity in an input or a reply fits no type;
-- the parts of each function in an input or a reply, but not the content of a
-  packed value that the function holds;
+  it is data;
+- the parts of each function in an input or a reply;
+- that no float in an input or a reply is a NaN or an infinity, except in a
+  packed value that a function holds and, where a resource type is declared, in
+  one that comes in together with a function;
 - for each call: that it has an offer (`MissingMember`), that the offer's
   declaration is the source's (`IncompatibleDeclaration`), and that a scalar
   transport can carry every argument and the result (`UnsupportedTransport`).
+
+Not compared, in any setting: the content of a packed value with the type it
+states, and the fields of a record at an opaque type or a type parameter. A host
+that builds such a value wrongly can make a run call a host member with a value of
+another type, or stop with an internal error message.
 
 A call that is refused stays waiting, and no handler runs for it. `dispatch` gives
 the same error again, also after `replace_offers`, as a waiting call keeps its
@@ -162,6 +169,12 @@ also one that a proved run at the full price takes.
   if the run never makes it, and one refused as `Incomplete`, or for a
   `LimitExceeded` of the trace. A packed reply that a proof cannot follow is
   delivered.
+- A record or a constructor at `Show`, such as `Just 5` or `True`, belongs to the
+  script that made it. Given to another script as a reply, it is read as a type of
+  that script: `show` can give another name, as `String 5` for `Just 5`, or the run
+  can stop with an internal error message. A proof refuses a run that shows such a
+  reply. Numbers, text, and lists and tuples of them can go from one script to
+  another.
 - The proof also notices code that the compiler did not make right, such as a call
   without a known target or a Prelude member without its native. At the call this is
   not looked for: such a run ends with an error where it meets the code.
@@ -209,7 +222,8 @@ this order:
    exactly one open spot, before the supplied value is looked at. Otherwise
    `InputArity { spots }`.
 3. **Input value.** The value must fit the spot's type and domain. Callbacks
-   inside it must have well-formed parts. Otherwise `InputMismatch` or
+   inside it must have well-formed parts. A NaN or an infinity fits no type
+   ([exceptions](#when-host-calls-are-checked)). Otherwise `InputMismatch` or
    `InvalidInputReference`.
 4. **Graph.** The complete call graph is traced from the run's entries and the
    callbacks in its input, including dispatch rows and native callbacks. Code

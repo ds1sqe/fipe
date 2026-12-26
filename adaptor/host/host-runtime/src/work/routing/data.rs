@@ -40,7 +40,7 @@ impl Drop for MetadataPending {
 impl Running {
     /// Run on after the owed call took its answer. A later call that
     /// `dispatch` refuses ends the run, since the answer is not given back.
-    // ponytail: the Fault has no place in the source; no public way leads here
+    // The Fault has no place in the source; no public way leads here
     // until a Context can set its machine to look calls up as it makes them.
     fn run_on(
         &mut self,

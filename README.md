@@ -104,11 +104,12 @@ million.
 
 Some messages change. An error in a nested type was printed again and again,
 513 times at 9 levels, and is now printed a few times. A second line at an
-unrelated place can now be missing, and a wrong type in a host's module may be
-reported only once the script's other errors are corrected. A module type whose
-field gives a type too many arguments, as in `Maybe<Integer, Bool>`, is now
-reported where the check could stop with the internal message
-"checked nominal arity".
+unrelated place can now be missing, and a line at the start of the script can be
+new, where it uses a value of another file whose type has too many arguments. A
+wrong type in a host's module may be reported only once the script's other
+errors are corrected. A module type whose field gives a type too many arguments,
+as in `Maybe<Integer, Bool>`, is now reported where the check could stop with
+the internal message "checked nominal arity".
 
 No limit bounds the time of a check, so whoever takes scripts from others needs
 a time limit on the process. The time still doubles with each member of one
@@ -236,24 +237,30 @@ directory that another user can write into, and refuses a script's writes
 there; a host with its own handlers has to see to both. A build that replaces
 single fipe crates with `[patch.crates-io]` needs a directory of its own.
 
-Values from a host are compared further. Versions 0.2.5 and 0.2.6 have a
-defect: at a type such as `Show` they compared only the type a packed value
-states, not its content, so a run could call a host member with a `String`
-where `Integer` is declared, or stop with an internal error message. Such a
-value is now refused. So is a record at `Show` where a host has put a function
-of `[Integer; n + 1] -> Integer` into a field of type
-`[Integer; 3] -> Integer`: a call of that field stopped the run, and now the
-record cannot be used for its other fields either. A NaN or an infinity in an
-input or a reply is refused too. Charges move: a value at a type such as `Show`
-costs more fuel, and finding an offer costs less where there are many, so check
-a pinned limit.
+A NaN or an infinity in an input or a reply is now refused; versions 0.2.5 and
+0.2.6 took it. Two places still let one in: a packed value that a function
+holds and, where a resource type is declared, one that comes in together with a
+function. The unchecked `Machine` does not look at what a function holds, and
+opens no packed value where a resource type is declared.
 
-Some places are still not compared. On `CheckedMachine` they are what a
-function holds below an opaque type or a type parameter, the content of a
-packed value that a function holds, and the fields of a record whose type
-declares none. The unchecked `Machine` compares neither those fields nor
-anything a function holds. So a function that a host puts together by hand can
-still carry a value that is not as declared.
+Two charges are lower than in 0.2.6: finding an offer costs less where there are
+many, and in a native program that declares a resource type, a check that meets
+a packed value costs what it costs in the VM.
+
+Some values are still not compared, as in 0.2.5 and 0.2.6. At a type such as
+`Show`, and at a type parameter, a host can hand in a packed value whose content
+is not of the type it states, or a record of its own module with fields of other
+types. A run can then call a host member with a `String` where `Integer` is
+declared, or stop with an internal error message. A function that a host puts
+together by hand can carry such a value too, and the unchecked `Machine`
+compares nothing that a function holds.
+
+A host may keep plain data at `Show` from one script and give it to another. It
+should not do so with a record or a constructor such as `True` or `Just 5`:
+these belong to the script that made them. With a proof a run that shows such a
+reply is refused, as before; a machine made by `at_call()` takes it and can read
+it as another type of the second script
+([when host calls are checked](Documentation/runtime-admission.md#when-host-calls-are-checked)).
 
 The custom host first reports `ADM014` because `greet` is declared but not
 bound. No handler runs. It then offers a Rust function for that exact member
