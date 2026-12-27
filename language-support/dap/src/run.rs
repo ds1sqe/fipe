@@ -9,16 +9,16 @@
 #![deny(clippy::wildcard_enum_match_arm)]
 use crate::replay::Replay;
 use fipe_admit::admit::{
-    AcquireError, CallId, CheckedDeclarations, CheckedMachine, Executable,
-    HostCall, InputDescriptor, Offer, OfferLimits, Offers, RunError, RunLimits,
-    RunView, Transport,
+    AcquireError, CallId, CheckedDeclarations, CheckedMachine, Checkpoint,
+    Executable, HostCall, InputDescriptor, Offer, OfferLimits, Offers,
+    RunError, RunLimits, RunView, Transport,
 };
 use fipe_embed::embed::Reply;
 use fipe_hir::hir;
 use fipe_host_runner::{HostRun, Refusal};
 use fipe_value::value::Value;
 use fipe_vm::vm::{Frame, Stop};
-use std::{rc::Rc, time::Duration};
+use std::{any::Any, rc::Rc, time::Duration};
 
 /// What the adapter reads of a run.
 pub trait Observe {
@@ -61,11 +61,22 @@ pub trait Run {
     fn next_stop(&mut self) -> Result<Stop, RunError>;
     /// Dispatch the owed call to its handler. Return the delivered reply
     /// or [`Called::Parked`] if the host parked the call. A parked call
-    /// stays owed until [`Run::poll`] delivers its reply.
+    /// stays owed until [`Run::poll`] delivers its reply. No handler runs
+    /// for a call that was made before the run went back: `made` is the
+    /// reply it got, or the host still works on it.
     ///
     /// # Errors
     /// A dispatch or reply the machine refuses, a host defect.
-    fn call(&mut self) -> Result<Called, RunError>;
+    fn call(
+        &mut self,
+        made: Option<Result<Value, String>>,
+    ) -> Result<Called, RunError>;
+    /// The machine as it is, to go back to. The type of the checkpoint names
+    /// the host, which a `dyn Run` does not.
+    fn checkpoint(&self) -> Box<dyn Any>;
+    /// Go on from a `checkpoint` of this run. The host does not go back and
+    /// keeps its parked work.
+    fn go_back(&mut self, checkpoint: &dyn Any);
     /// Deliver the parked call's reply once the host has it: the reply
     /// delivered, or the machine's refusal of it; `None` while it is
     /// not ready or nothing is parked.
@@ -148,8 +159,11 @@ impl Answers for fipe_host::Host {
 struct Hosted<H: 'static> {
     machine: CheckedMachine<'static, H, Reply>,
     host: H,
-    /// The call the host parked, owed until its reply is delivered.
+    /// The call the host parked, owed until its reply is delivered. `None`
+    /// also while the run stands before that call after it went back.
     parked: Option<CallId>,
+    /// Whether the host still works on the last call it was given.
+    working: bool,
 }
 
 impl<H: Answers> Hosted<H> {
@@ -194,15 +208,32 @@ impl<H: Answers> Run for Hosted<H> {
     fn next_stop(&mut self) -> Result<Stop, RunError> {
         self.machine.next_stop(RunLimits::default())
     }
-    fn call(&mut self) -> Result<Called, RunError> {
-        let (call, reply) = self
-            .host
-            .dispatch(&mut self.machine, RunLimits::default())?;
+    fn call(
+        &mut self,
+        made: Option<Result<Value, String>>,
+    ) -> Result<Called, RunError> {
+        let limits = RunLimits::default();
+        let (call, reply) = if made.is_some() || self.working {
+            (self.machine.take_call(limits)?, made.map(Reply::Value))
+        } else {
+            self.host.dispatch(&mut self.machine, limits)?
+        };
         let Some(reply) = reply else {
+            self.working = true;
             self.parked = Some(call);
             return Ok(Called::Parked);
         };
         self.deliver(&call, reply).map(Called::Now)
+    }
+    fn checkpoint(&self) -> Box<dyn Any> {
+        let checkpoint = self.machine.checkpoint();
+        Box::new(checkpoint.expect("no external engine runs the program"))
+    }
+    fn go_back(&mut self, checkpoint: &dyn Any) {
+        let checkpoint: &Checkpoint<'static, H, Reply> =
+            checkpoint.downcast_ref().expect("a checkpoint of this run");
+        self.machine = checkpoint.start(self.machine.budget());
+        self.parked = None;
     }
     fn poll(&mut self) -> Option<Result<Result<Value, String>, RunError>> {
         self.parked.as_ref()?;
@@ -210,6 +241,7 @@ impl<H: Answers> Run for Hosted<H> {
         let reply = self.host.poll(view.tables());
         drop(view);
         let reply = reply?;
+        self.working = false;
         let call = self.parked.take()?;
         Some(self.deliver(&call, reply))
     }
@@ -223,6 +255,7 @@ impl<H: Answers> Run for Hosted<H> {
     }
     fn terminate(&mut self) {
         self.parked = None;
+        self.working = false;
         self.machine.abandon();
         self.host.drain();
     }
@@ -304,6 +337,7 @@ fn hosted<H: Answers>(
         machine,
         host,
         parked: None,
+        working: false,
     }))
 }
 

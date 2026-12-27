@@ -1,15 +1,24 @@
 //! Machine stops, host calls and the events sent to the client.
 use super::{
-    installed, output, Debuggee, Mode, Phase, PipeState, Place, Track, THREAD,
+    installed, output, Debuggee, Effect, Mode, Phase, PipeState, Place, Track,
+    THREAD,
 };
-use crate::{lines, protocol::Outgoing, run::Called};
+use crate::{
+    lines,
+    protocol::{diagnostic, Outgoing},
+    run::Called,
+};
 use fipe_admit::admit;
+use fipe_base::error::cli;
 use fipe_embed::embed::Request;
 use fipe_hir::hir::Tables;
 use fipe_value::value::{structural::show, Prelude, Value};
 use fipe_vm::vm;
 use serde_json::json;
-use std::fmt::Write as _;
+use std::{
+    fmt::{Display, Write as _},
+    rc::Rc,
+};
 
 impl Debuggee {
     /// Send the values of the top-level lines that ended since the last
@@ -76,18 +85,31 @@ impl Debuggee {
 
     /// Dispatch a host call to its handler, deliver the reply and send
     /// the trace line. For a parked call, send the line when
-    /// [`Debuggee::advance`] delivers the reply.
+    /// [`Debuggee::advance`] delivers the reply. A call made before the
+    /// run went back gets the reply it got then, and nothing is sent.
     pub(super) fn call(&mut self, request: &Request, out: &mut Outgoing) {
         let line = call_line(request, self.view().tables());
-        match self.run.call() {
+        let made = self.effects.get(self.calls);
+        // With the same replies the run is the same.
+        if made.is_some_and(|made| callee(&made.line) != callee(&line)) {
+            let error = diagnostic(
+                &cli::DAP_DEFECT,
+                "the run went back and came to another host call",
+            );
+            self.defect(&error, out);
+            return;
+        }
+        debug_assert!(made.is_none_or(|made| made.line.starts_with(&line)));
+        match self.run.call(made.map(|made| made.reply.clone())) {
             Ok(Called::Now(reply)) => self.called(line, Ok(reply), out),
             Ok(Called::Parked) => self.parked = Some(line),
             Err(error) => self.called(line, Err(error), out),
         }
     }
 
-    /// Send a host call's trace `line` with the reply delivered, or end
-    /// the run on the machine's refusal.
+    /// Send a host call's trace `line` with the reply delivered, unless it
+    /// was sent before the run went back, or end the run on the machine's
+    /// refusal.
     pub(super) fn called(
         &mut self,
         mut line: String,
@@ -98,10 +120,14 @@ impl Debuggee {
             Ok(reply) => reply,
             Err(error) => {
                 self.send_sink(out);
-                self.defect(&error, out);
+                self.defect(&error.diagnostic(), out);
                 return;
             }
         };
+        self.calls += 1;
+        if self.calls <= self.effects.len() {
+            return;
+        }
         {
             let view = self.view();
             match &reply {
@@ -115,21 +141,17 @@ impl Debuggee {
         }
         self.send_sink(out);
         output(out, "console", &format!("{line}\n"));
-        self.effects.push(line);
+        self.effects.push(Effect { line, reply });
     }
 
-    /// End a run the machine refused to go on with after admission (a
-    /// host reply or call it cannot take): a defect, not the program's
-    /// Fault, so the run ends with it on `stderr`.
-    pub(super) fn defect(
-        &mut self,
-        error: &admit::RunError,
-        out: &mut Outgoing,
-    ) {
+    /// End a run that cannot go on after admission (the machine refused a
+    /// host reply or call): a defect, not the program's Fault, so the run
+    /// ends with it on `stderr`.
+    pub(super) fn defect(&mut self, error: &dyn Display, out: &mut Outgoing) {
         output(
             out,
             "stderr",
-            &format!("the run cannot continue: {}\n", error.diagnostic()),
+            &format!("the run cannot continue: {error}\n"),
         );
         self.end(out);
     }
@@ -202,8 +224,18 @@ impl Debuggee {
         self.current = Some(node);
         let (line_entered, pipe_entered) =
             self.arrive(node, before, line, pipe);
-        let hits: Vec<u64> =
-            self.breakpoint_hits(line, pipe, line_entered, pipe_entered);
+        if line_entered {
+            self.keep(node);
+        }
+        let hits = match self.mode {
+            Mode::Back { .. } | Mode::Seek { .. } => Vec::new(),
+            Mode::Continue { .. }
+            | Mode::Next(_)
+            | Mode::StepIn(_)
+            | Mode::StepOut { .. } => {
+                self.breakpoint_hits(line, pipe, line_entered, pipe_entered)
+            }
+        };
         let step = self.step_reason(
             depth,
             before,
@@ -218,7 +250,7 @@ impl Debuggee {
             Some("breakpoint")
         };
         if let Some(reason) = reason {
-            self.stopped(reason, &hits, out);
+            self.stopped(reason, &hits, None, out);
         }
     }
 
@@ -256,6 +288,7 @@ impl Debuggee {
                 ))
             .then_some("step"),
             Mode::StepOut { depth: from } => (depth < from).then_some("step"),
+            Mode::Back { .. } | Mode::Seek { .. } => None,
         }
     }
 
@@ -294,10 +327,10 @@ impl Debuggee {
                 .and_then(|caller| caller.line);
             // A caller that never stopped here gets a track of no body.
             self.tracks
-                .resize_with(index, || Track::new(usize::MAX, None));
-            self.tracks.push(Track::new(body, inherited));
+                .resize_with(index, || Rc::new(Track::new(usize::MAX, None)));
+            self.tracks.push(Rc::new(Track::new(body, inherited)));
         }
-        let track = &mut self.tracks[index];
+        let track = Rc::make_mut(&mut self.tracks[index]);
         if before {
             track.positions.insert(position);
         }
@@ -307,6 +340,8 @@ impl Debuggee {
         // A node outside every pipe (a stage's piped value, say) leaves
         // the frame at its pipe; a new line leaves it.
         if line_entered {
+            self.arrivals += 1;
+            track.arrived.insert(line, self.arrivals);
             track.line = line;
             track.pipe = pipe;
         } else if pipe.is_some() {
@@ -329,7 +364,9 @@ impl Debuggee {
             state.output = Some(value.clone());
             state.done = true;
         }
-        self.seen.insert(node, value);
+        if self.pipes.iter().any(|pipe| pipe.left == node) {
+            self.seen.insert(node, value);
+        }
     }
 
     /// The run is about to run `node`: a pipe takes its input once.
@@ -350,6 +387,7 @@ impl Debuggee {
         &mut self,
         reason: &str,
         hits: &[u64],
+        text: Option<&str>,
         out: &mut Outgoing,
     ) {
         self.phase = Phase::Stopped;
@@ -361,6 +399,9 @@ impl Debuggee {
         });
         if !hits.is_empty() {
             body["hitBreakpointIds"] = json!(hits);
+        }
+        if let Some(text) = text {
+            body["text"] = json!(text);
         }
         out.event("stopped", body);
     }
@@ -383,6 +424,11 @@ fn stepped(
     depth == place.depth
         && ((pipe_entered && pipe.is_some() && pipe != place.pipe)
             || (before && line_entered && line != place.line))
+}
+
+/// The member a trace line of a host call names.
+fn callee(line: &str) -> Option<&str> {
+    line.split(' ').nth(1)
 }
 
 /// A host call's trace line up to the reply.

@@ -15,6 +15,31 @@ pub(super) struct Breakpoint {
 }
 
 impl Debuggee {
+    /// The breakpoints on `line`, by id: those of its stages too, since
+    /// a kept moment is before the whole line.
+    pub(super) fn breakpoints_on(
+        &self,
+        line: Option<(usize, usize)>,
+    ) -> Vec<u64> {
+        self.breakpoints
+            .iter()
+            .filter(|breakpoint| self.is_on(breakpoint, line))
+            .map(|breakpoint| breakpoint.id)
+            .collect()
+    }
+
+    fn is_on(
+        &self,
+        breakpoint: &Breakpoint,
+        line: Option<(usize, usize)>,
+    ) -> bool {
+        line.is_some_and(|(namespace, line)| {
+            line == breakpoint.line
+                && self.files.slot(self.view().tables(), namespace)
+                    == Some(breakpoint.slot)
+        })
+    }
+
     /// The breakpoints an arrival on `line` and `pipe` hits, by id, in
     /// the order they were set.
     pub(super) fn breakpoint_hits(
@@ -28,16 +53,7 @@ impl Debuggee {
             .iter()
             .filter(|breakpoint| {
                 breakpoint.pipe.map_or_else(
-                    || {
-                        line_entered
-                            && line.is_some_and(|(namespace, line)| {
-                                line == breakpoint.line
-                                    && self
-                                        .files
-                                        .slot(self.view().tables(), namespace)
-                                        == Some(breakpoint.slot)
-                            })
-                    },
+                    || line_entered && self.is_on(breakpoint, line),
                     |at| pipe_entered && pipe == Some(at),
                 )
             })

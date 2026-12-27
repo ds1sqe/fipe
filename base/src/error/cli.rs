@@ -817,12 +817,13 @@ server::with_server! {
          directory.";
 
     DAP_DEFECT: "CLI109", "cli.dap.defect", Defect,
-        "The debug adapter could not obtain the expected program or \
-         library.",
+        "The debug adapter came to a state it did not expect.",
         "A source profile that requires a library must supply it. A \
-         successful check without diagnostics must provide an executable.",
-        "Report the full launch diagnostic, the Fipe version and the \
-         smallest program and launch settings that show the problem.";
+         successful check without diagnostics must provide an executable. \
+         A run that went back must come to the same host calls again.",
+        "Report the full diagnostic, the Fipe version and the smallest \
+         program and launch settings that show the problem. After going \
+         back, add the requests that led there.";
 
     DAP_LIST: "CLI110", "cli.dap.list", Usage,
         "A debugger launch setting needs a list.",

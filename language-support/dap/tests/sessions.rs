@@ -101,6 +101,8 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
+#[path = "sessions/back.rs"]
+mod back;
 #[path = "sessions/hosts.rs"]
 mod hosts;
 #[path = "sessions/launch.rs"]

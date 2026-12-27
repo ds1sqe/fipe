@@ -9,15 +9,18 @@ use std::{
 /// call, a live sleep of `nanos`, and an instant before that sleep
 /// started.
 fn parked(name: &str, nanos: u64) -> (Session, Instant) {
+    let sleep = format!("time_effects.sleep (time_types.Duration {nanos})\n");
+    parked_in(name, &sleep, 1)
+}
+
+/// As `parked`, in a program that starts with a sleep, with a checkpoint at
+/// every `each`th line.
+fn parked_in(name: &str, text: &str, each: usize) -> (Session, Instant) {
     let dir = std::env::temp_dir()
         .join(format!("fipe-dap-{name}-{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
     let program = dir.join("sleep.fipe");
-    fs::write(
-        &program,
-        format!("time_effects.sleep (time_types.Duration {nanos})\n"),
-    )
-    .unwrap();
+    fs::write(&program, text).unwrap();
     let mut session = Session::default();
     for request in [
         json!({ "seq": 1, "type": "request", "command": "initialize" }),
@@ -27,6 +30,7 @@ fn parked(name: &str, nanos: u64) -> (Session, Instant) {
     ] {
         assert_eq!(session.handle(&request), Control::Continue);
     }
+    session.checkpoint_each(each);
     let started = Instant::now();
     session.advance(10_000);
     fs::remove_dir_all(dir).unwrap();
@@ -60,6 +64,51 @@ fn terminate_while_parked_drains_the_live_host() {
         .map(|m| m["event"].as_str().unwrap().to_string())
         .collect();
     assert_eq!(events[events.len() - 2..], ["exited", "terminated"]);
+}
+
+/// Before its reply and after it, a sleep the run went back before is not
+/// started again.
+#[test]
+fn going_back_over_a_live_sleep_starts_no_second_timer() {
+    let text =
+        "time_effects.sleep (time_types.Duration 1_000_000_000)\n1 + 1\n";
+    for each in [1, 7, usize::MAX] {
+        let (mut session, _) = parked_in("back", text, each);
+        let ask = |session: &mut Session, command: &str| {
+            let request =
+                json!({ "seq": 4, "type": "request", "command": command });
+            session.handle(&request);
+            session.advance(10_000);
+            let sent = session.out.take();
+            assert_eq!(sent[0]["success"], true, "{command}: {sent:?}");
+            sent
+        };
+        ask(&mut session, "pause");
+        ask(&mut session, "reverseContinue");
+        assert_eq!(physical(&mut session), 1, "the timer goes on");
+        assert_eq!(session.park_timeout(), None);
+        // The run waits for the same timer again.
+        let mut sent = ask(&mut session, "next");
+        assert!(session.running(), "{sent:?}");
+        assert!(session.park_timeout().is_some());
+        assert_eq!(physical(&mut session), 1);
+        session.settle();
+        sent.extend(session.out.take());
+        let line = "call time_effects.sleep (1000000000) -> Ok ()\n";
+        let slept = |sent: &[Value]| {
+            sent.iter().filter(|m| m["body"]["output"] == line).count()
+        };
+        assert_eq!(slept(&sent), 1, "{sent:?}");
+        assert_eq!(sent.last().unwrap()["event"], "stopped");
+        assert_eq!(physical(&mut session), 0);
+        // It has its reply now: the run does not wait at all.
+        ask(&mut session, "reverseContinue");
+        let sent = ask(&mut session, "next");
+        assert_eq!(sent.last().unwrap()["event"], "stopped");
+        assert_eq!((slept(&sent), physical(&mut session)), (0, 0));
+        let sent = ask(&mut session, "continue");
+        assert_eq!(sent.last().unwrap()["event"], "terminated");
+    }
 }
 
 #[test]

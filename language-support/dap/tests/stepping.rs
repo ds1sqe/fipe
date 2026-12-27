@@ -12,6 +12,8 @@ mod common;
 use common::root;
 use std::path::PathBuf;
 
+#[path = "stepping/back.rs"]
+mod back;
 #[path = "stepping/pause.rs"]
 mod pause;
 

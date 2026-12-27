@@ -9,6 +9,7 @@
 #![deny(clippy::wildcard_enum_match_arm)]
 mod breakpoints;
 mod frames;
+mod moments;
 mod stops;
 mod variables;
 
@@ -25,10 +26,12 @@ use fipe_host_runner::exit_code;
 use fipe_host_runner::Refusal;
 use fipe_value::value::{structural::show, Value};
 use fipe_vm::vm::{Fault, Stop};
+use moments::Moment;
 use serde_json::{json, Value as Json};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    time::Duration,
+    rc::Rc,
+    time::{Duration, Instant},
 };
 
 /// The one thread a run has.
@@ -45,6 +48,15 @@ enum Mode {
     StepIn(Place),
     /// Back into the caller.
     StepOut { depth: usize },
+    /// After going back, without a word: to the arrival `to`.
+    Back { to: usize },
+    /// The same, from arrival `from` to `last`, for the last one of them on
+    /// a line with a breakpoint.
+    Seek {
+        from: usize,
+        last: usize,
+        found: Option<usize>,
+    },
 }
 
 /// Where a step started: its frame depth, line and pipe.
@@ -70,7 +82,7 @@ pub enum Phase {
 
 /// What the run last did at each pipe: the value it fed the pipe, the
 /// value the pipe gave, and whether that value is the latest.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct PipeState {
     input: Option<Value>,
     output: Option<Value>,
@@ -84,7 +96,7 @@ struct PipeState {
 /// A line is arrived at once per frame each time the frame moves onto
 /// it: a node announced again (a compound node at its join, after its
 /// body ran) is not an arrival.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Track {
     body: usize,
     /// The positions it stopped before. Control in a body only goes
@@ -92,6 +104,8 @@ struct Track {
     positions: BTreeSet<(usize, usize)>,
     /// The nodes it stopped at.
     nodes: BTreeSet<usize>,
+    /// The number of its last arrival at each line.
+    arrived: BTreeMap<Option<(usize, usize)>, usize>,
     line: Option<(usize, usize)>,
     pipe: Option<usize>,
 }
@@ -102,10 +116,19 @@ impl Track {
             body,
             positions: BTreeSet::new(),
             nodes: BTreeSet::new(),
+            arrived: BTreeMap::new(),
             line,
             pipe: None,
         }
     }
+}
+
+/// A host call the run made.
+struct Effect {
+    /// Its trace line, with the reply.
+    line: String,
+    /// The reply, for when the run goes back and comes here again.
+    reply: Result<Value, String>,
 }
 
 /// An admitted program and its run.
@@ -124,20 +147,43 @@ pub struct Debuggee {
     parked: Option<String>,
     breakpoints: Vec<Breakpoint>,
     next_id: u64,
-    /// The trace so far: one line per host call with its reply.
-    effects: Vec<String>,
-    /// The last value written under each node.
+    /// Every host call made, also those the run went back before.
+    effects: Vec<Effect>,
+    /// How many of `effects` come before the place where the run is.
+    calls: usize,
+    /// The last value written under each node on the left of a pipe.
     seen: BTreeMap<usize, Value>,
     states: BTreeMap<usize, PipeState>,
-    /// Each body frame's line and pipe, outermost first.
-    tracks: Vec<Track>,
+    /// Each body frame's line and pipe, outermost first. A stop changes
+    /// the innermost only, so the kept moments share the others.
+    tracks: Vec<Rc<Track>>,
     /// The node of the last stop or the Fault. `None` when it belongs to a
     /// frame the client does not see, or to a default of another module: then
     /// the innermost frame the client sees is at its own statement. Read it
     /// by [`Debuggee::top_node`].
     current: Option<usize>,
-    /// How many of the machine's main-line values were sent.
+    /// The number of the last arrival at a line, before where the run is.
+    arrivals: usize,
+    /// Checkpoints at some of the arrivals, in their order.
+    moments: Vec<Moment>,
+    /// How long the run worked up to `since`: the time spent in `advance`, so
+    /// no wait for the client or for a sleep. It goes back with the run.
+    worked: Duration,
+    /// When `worked` was noted last, or `advance` began. Within `advance`,
+    /// [`Debuggee::worked_now`] reads both.
+    since: Instant,
+    /// How long the run has worked when the next checkpoint is due. The time
+    /// decides only which arrivals have one: going back to any of them gives
+    /// the same.
+    due: Duration,
+    /// For tests, in place of `due`: how many arrivals apart they are.
+    each: Option<usize>,
+    /// How many of the machine's main-line values were sent. It stays when
+    /// the run goes back, as does `sent_fault`: what was sent once is not
+    /// sent again.
     sent_lines: usize,
+    /// Whether the Fault's description was sent as output.
+    sent_fault: bool,
     references: References,
 }
 
@@ -199,11 +245,19 @@ impl Debuggee {
             breakpoints: Vec::new(),
             next_id: 0,
             effects: Vec::new(),
+            calls: 0,
             seen: BTreeMap::new(),
             states: BTreeMap::new(),
             tracks: Vec::new(),
             current: None,
+            arrivals: 0,
+            moments: Vec::new(),
+            worked: Duration::ZERO,
+            since: Instant::now(),
+            due: Duration::ZERO,
+            each: None,
             sent_lines: 0,
+            sent_fault: false,
             references: References::default(),
         })
     }
@@ -255,6 +309,12 @@ impl Debuggee {
         self.run.terminate();
         self.send_sink(out);
         self.end(out);
+    }
+
+    /// For tests: a checkpoint at the first and every `each`th arrival at a
+    /// line, whatever the clock says.
+    pub(crate) const fn checkpoint_each(&mut self, each: usize) {
+        self.each = Some(each);
     }
 
     /// The live host's running engine jobs; zero under a replay.
@@ -311,14 +371,23 @@ impl Debuggee {
     /// running and this returns; a pause asked meanwhile stops the run
     /// first, and the reply waits for the resume.
     pub fn advance(&mut self, stops: usize, out: &mut Outgoing) {
+        self.since = Instant::now();
+        self.run_on(stops, out);
+        self.worked = self.worked_now();
+    }
+
+    fn run_on(&mut self, stops: usize, out: &mut Outgoing) {
         for _ in 0..stops {
             if !self.running() {
                 return;
             }
             if self.pause {
                 self.pause = false;
-                self.stopped("pause", &[], out);
+                self.stopped("pause", &[], None, out);
                 return;
+            }
+            if self.arrived_back(out) {
+                continue;
             }
             if self.parked.is_some() {
                 let Some(reply) = self.run.poll() else {
@@ -331,7 +400,7 @@ impl Debuggee {
             let stop = match self.run.next_stop() {
                 Ok(stop) => stop,
                 Err(error) => {
-                    self.defect(&error, out);
+                    self.defect(&error.diagnostic(), out);
                     return;
                 }
             };
@@ -368,8 +437,11 @@ impl Debuggee {
                     let description = self.located(&fault);
                     // The conformance host writes a Fault to the error
                     // output; the trace ends with it.
-                    output(out, "console", &format!("{description}\n"));
-                    output(out, "stderr", &format!("{description}\n"));
+                    if !self.sent_fault {
+                        output(out, "console", &format!("{description}\n"));
+                        output(out, "stderr", &format!("{description}\n"));
+                        self.sent_fault = true;
+                    }
                     out.event(
                         "stopped",
                         json!({

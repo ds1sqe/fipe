@@ -101,15 +101,17 @@ control characters visibly. The shorter `stopped.text` and
 
 | Request | What it does |
 | --- | --- |
-| `initialize` | answers `supportsConfigurationDoneRequest`, `supportsBreakpointLocationsRequest`, `supportsExceptionInfoRequest` and `supportsTerminateRequest`; `linesStartAt1` and `columnsStartAt1` set how every line and column is counted both ways (from one by default) |
+| `initialize` | answers `supportsConfigurationDoneRequest`, `supportsBreakpointLocationsRequest`, `supportsExceptionInfoRequest`, `supportsTerminateRequest` and `supportsStepBack`; `linesStartAt1` and `columnsStartAt1` set how every line and column is counted both ways (from one by default) |
 | `launch` | checks and admits the program, then sends `initialized`. A refusal gives the diagnostic or admission reason. With `stopOnEntry` the adapter stops before the first node, including an imported module's initialization. A program with no nodes returns `()` and ends without an entry stop |
 | `setBreakpoints` | a line, or a line and the column of a pipe mark (`\|`, `\|:`, `\|!`, `\|\|`, `&&`) for a stage; a column with no mark, or a line nothing runs on, is not verified; a line breakpoint stops each time a frame arrives at its line, not again while the line runs a closure written on it or when the run comes back to a `with` or pattern on it after their code; every call arrives anew, a recursive one included |
 | `breakpointLocations` | the pipe marks of the lines asked for: the stage columns |
 | `configurationDone` | runs the program to a breakpoint, its end or its Fault |
-| `continue` | runs to the next breakpoint, the end or a Fault; after a Fault the run cannot go on, so `continue`, `next`, `stepIn` and `stepOut` end it (`exited` with code 1, `terminated`) |
+| `continue` | runs to the next breakpoint, the end or a Fault; after a Fault the run cannot go on, so `continue`, `next`, `stepIn` and `stepOut` end it (`exited` with code 1, `terminated`); go back first to look at it |
 | `next` | to the next stage or line in this frame, or back in a caller |
 | `stepIn` | as `next`, or into the body of the function a stage or call enters (a host call or a prelude operation has none, and is stepped over) |
 | `stepOut` | back into the caller |
+| `stepBack` | to the line that ran before the one where the program stands, in whatever frame it ran, or from inside a function written on the present line to the start of that line; after a Fault, to the line that failed, with all its frames, or to the last line that ran if the budget was used up before the run arrived at the next one. See [Going back](#going-back) |
+| `reverseContinue` | to the last line before that one with a breakpoint on it, or the first line. A stage breakpoint counts for its line, and the stop is where the line starts |
 | `pause` | stops a running program at its next stop; during a live `sleep` it stops at once, and the sleep's reply waits for the resume |
 | `threads` | the one thread, `1` |
 | `stackTrace` | the body frames, innermost first, named by their definition, `main`, a module's init or `arm at line:column`; at a pipe the column is its mark; after a Fault, one frame where it happened |
@@ -154,14 +156,60 @@ observation: a session stepped line by line through an example sends
 the host calls, value or Fault, success and error output of its trace
 fixture (`tests/stepping.rs`).
 
+## Going back
+
+`stepBack` and `reverseContinue` can go back to every line that ran, in any
+frame, however long ago. They stop with the reason `step`, or `breakpoint`
+when the line has one. At the first line the `text` of the `stopped` event is
+`no line ran before this one`, and another step back stays there. From a line
+gone back to, `continue`, the steps, `pause` and new breakpoints work as
+before.
+
+The adapter keeps checkpoints of the machine at some of the lines. To go
+back it starts the nearest one before the wanted line and runs on to it,
+without output and without stopping at a breakpoint. `reverseContinue` looks
+through the lines from the last to the first, so it takes longer the further
+back the breakpoint lies: up to about the time of the run for one at its
+start. Meanwhile the program counts as running: `terminate` ends it, and
+`pause` stops it at the line it has come to, with the reason `pause`.
+
+The host does not go back. A file stays written and a sleep is not
+undone. When the program comes to a call it made before, the call gets the
+reply it got then (`CheckedMachine::take_call`), live and under a trace: no
+handler runs, and a sleep that still runs is waited for, not started again.
+So the program does what it did before. Its trace lines, output and Fault
+description are sent once. After `terminated` there is nothing to go back
+to.
+
+A checkpoint shares its values with the run, but has its own list of frames
+and of the results so far of a `map`, `filter`, `sort` or `count`. The next
+one is made after 20 times the time the last one took, and at least a
+millisecond later. Only the time in which the program runs counts, not a
+`sleep` or a wait for the client. With them a run of 100,000 rounds takes up
+to 1.15 times as long.
+
+At most 64 are kept. Of more, the one whose two neighbours lie closest goes,
+but never the first or the newest, so they stay spread over the time of the
+run. From any line of a `fold`, `map` or `sort` over 100,000 items `stepBack`
+took less than a tenth of that time.
+
+A checkpoint also keeps the values that were in use at its line, though the
+run has let go of them since. So a program with large values takes more
+memory here than under `fipe run`, up to 64 times as much for the values of
+one line and for the results so far of a `map` or `sort`. In one session
+each, 80 rounds that made a list of 2.6 million items and let it go took
+4,200 MiB, and 190 MiB without checkpoints. Over 1,000,000 items, with 100
+steps by hand near the end and back over them, a `map` took 870 MiB and a
+`sort` 1,750 MiB; without checkpoints it is 240 and 250 MiB.
+
 ## What it does not do
 
 - `evaluate` reads a name only: no expression, field access, call or
   assignment, since checking an expression in a paused frame's scope
   would be a second checker.
-- No `setVariable`, `restart`, `goto`, `stepBack`, data or function
-  breakpoints, conditions or hit counts, `loadedSources` or
-  `disassemble`; each is refused as unsupported.
+- No `setVariable`, `restart`, `goto`, data or function breakpoints,
+  conditions or hit counts, `loadedSources` or `disassemble`; each is
+  refused as unsupported.
 - Under a trace, writes to a sink (`put`, `append`) are replayed as
   host calls, not applied: the success output holds the lines' values
   only, which is what the examples' fixtures hold. Live, they land

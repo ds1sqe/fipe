@@ -45,12 +45,11 @@ impl Debuggee {
                 scopes.push(scope("Pipe", reference));
             }
         }
-        let effects = self
-            .effects
+        let effects = self.effects[..self.calls]
             .iter()
             .enumerate()
-            .map(|(index, line)| {
-                ((index + 1).to_string(), Item::Text(line.clone()))
+            .map(|(index, effect)| {
+                ((index + 1).to_string(), Item::Text(effect.line.clone()))
             })
             .collect();
         let reference = self.references.add(effects);

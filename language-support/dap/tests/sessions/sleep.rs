@@ -2,9 +2,8 @@
 
 use super::*;
 
-/// The binary over stdio with a Standard program that sleeps, each
-/// message it sends stamped when it arrives.
-struct Sleeper {
+/// The binary over stdio, each message it sends stamped when it arrives.
+pub struct Sleeper {
     child: std::process::Child,
     stdin: std::process::ChildStdin,
     arrived: std::sync::mpsc::Receiver<(Instant, Value)>,
@@ -23,6 +22,15 @@ impl Sleeper {
             format!("time_effects.sleep (time_types.Duration {nanos})\n"),
         )
         .unwrap();
+        let mut sleeper = Self::start(
+            json!({ "program": program, "hostProfile": "standard" }),
+        );
+        let (done, _) = sleeper.until(|m| m["command"] == "configurationDone");
+        (sleeper, done)
+    }
+
+    /// Launch with `arguments` and configure it.
+    pub fn start(arguments: Value) -> Self {
         let spawn = SPAWN.lock().unwrap();
         let mut child = Command::new(env!("CARGO_BIN_EXE_fipe-dap"))
             .stdin(Stdio::piped())
@@ -50,17 +58,13 @@ impl Sleeper {
             seq: 0,
         };
         sleeper.send("initialize", Value::Null);
-        sleeper.send(
-            "launch",
-            json!({ "program": program, "hostProfile": "standard" }),
-        );
+        sleeper.send("launch", arguments);
         sleeper.send("configurationDone", Value::Null);
-        let (done, _) = sleeper.until(|m| m["command"] == "configurationDone");
-        (sleeper, done)
+        sleeper
     }
 
     /// Send a request; the moment it was sent.
-    fn send(&mut self, command: &str, arguments: Value) -> Instant {
+    pub fn send(&mut self, command: &str, arguments: Value) -> Instant {
         self.seq += 1;
         let mut request =
             json!({ "seq": self.seq, "type": "request", "command": command });
@@ -73,7 +77,10 @@ impl Sleeper {
     /// The first message `matches` takes, and its arrival. The bound
     /// only catches a hung adapter: checking over the Standard library
     /// takes seconds in a debug build.
-    fn until(&mut self, matches: impl Fn(&Value) -> bool) -> (Instant, Value) {
+    pub fn until(
+        &mut self,
+        matches: impl Fn(&Value) -> bool,
+    ) -> (Instant, Value) {
         loop {
             let (at, message) = self
                 .arrived
@@ -87,7 +94,7 @@ impl Sleeper {
     }
 
     /// Every message sent so far.
-    fn seen(&mut self) -> &[Value] {
+    pub fn seen(&mut self) -> &[Value] {
         while let Ok((_, message)) = self.arrived.try_recv() {
             self.seen.push(message);
         }
@@ -95,7 +102,7 @@ impl Sleeper {
     }
 
     /// Disconnect; whether the adapter exited cleanly.
-    fn disconnect(mut self) -> bool {
+    pub fn disconnect(mut self) -> bool {
         self.send("disconnect", Value::Null);
         drop(self.stdin);
         self.child.wait().unwrap().success()

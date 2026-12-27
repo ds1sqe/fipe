@@ -100,18 +100,7 @@ impl Session {
     fn request(&mut self, request: &Value, command: &str) -> Control {
         let arguments = &self.incoming(command, &request["arguments"]);
         let result = match command {
-            "initialize" => {
-                self.lines_from_zero =
-                    arguments["linesStartAt1"].as_bool() == Some(false);
-                self.columns_from_zero =
-                    arguments["columnsStartAt1"].as_bool() == Some(false);
-                Ok(json!({
-                    "supportsConfigurationDoneRequest": true,
-                    "supportsBreakpointLocationsRequest": true,
-                    "supportsExceptionInfoRequest": true,
-                    "supportsTerminateRequest": true,
-                }))
-            }
+            "initialize" => Ok(self.initialize(arguments)),
             "launch" => match launch(arguments) {
                 Ok(debuggee) => {
                     self.debuggee = Some(Box::new(debuggee));
@@ -157,6 +146,8 @@ impl Session {
                     })
                 })
             }
+            "stepBack" | "reverseContinue" => self
+                .with(|debuggee| debuggee.back(command).map(|()| Value::Null)),
             "pause" => self.with(|debuggee| {
                 if debuggee.running() {
                     debuggee.pause();
@@ -199,6 +190,21 @@ impl Session {
         });
         self.out.respond(request, result);
         Control::Continue
+    }
+
+    /// Note how the client counts; what the adapter supports.
+    fn initialize(&mut self, arguments: &Value) -> Value {
+        self.lines_from_zero =
+            arguments["linesStartAt1"].as_bool() == Some(false);
+        self.columns_from_zero =
+            arguments["columnsStartAt1"].as_bool() == Some(false);
+        json!({
+            "supportsConfigurationDoneRequest": true,
+            "supportsBreakpointLocationsRequest": true,
+            "supportsExceptionInfoRequest": true,
+            "supportsTerminateRequest": true,
+            "supportsStepBack": true,
+        })
     }
 
     /// Answer `setBreakpoints` or `breakpointLocations`.
@@ -416,6 +422,15 @@ impl Session {
             if let Some(debuggee) = self.debuggee.as_ref() {
                 debuggee.wait();
             }
+        }
+    }
+
+    /// For tests: checkpoints of the program at its first and every `each`th
+    /// arrival at a line, whatever the clock says.
+    #[doc(hidden)]
+    pub fn checkpoint_each(&mut self, each: usize) {
+        if let Some(debuggee) = self.debuggee.as_mut() {
+            debuggee.checkpoint_each(each);
         }
     }
 
