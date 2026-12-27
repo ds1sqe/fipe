@@ -1,7 +1,7 @@
 //! Machine stops, host calls and the events sent to the client.
 use super::{
-    installed, output, Debuggee, Effect, Mode, Phase, PipeState, Place, Track,
-    THREAD,
+    installed, output, Debuggee, Effect, Held, Mode, Phase, PipeState, Place,
+    Track, THREAD,
 };
 use crate::{
     lines,
@@ -87,8 +87,11 @@ impl Debuggee {
     /// the trace line. For a parked call, send the line when
     /// [`Debuggee::advance`] delivers the reply. A call made before the
     /// run went back gets the reply it got then, and nothing is sent.
-    pub(super) fn call(&mut self, request: &Request, out: &mut Outgoing) {
-        let line = call_line(request, self.view().tables());
+    pub(super) fn call(&mut self, request: Request, out: &mut Outgoing) {
+        let line = call_line(&request, self.view().tables());
+        // Not after the reply: up to then the machine holds the arguments
+        // too, so this lets none of them go.
+        drop(request);
         let made = self.effects.get(self.calls);
         // With the same replies the run is the same.
         if made.is_some_and(|made| callee(&made.line) != callee(&line)) {
@@ -178,7 +181,7 @@ impl Debuggee {
     pub(super) fn at(
         &mut self,
         node: usize,
-        value: Option<Value>,
+        value: Option<Held>,
         out: &mut Outgoing,
     ) {
         self.current = None;
@@ -352,7 +355,7 @@ impl Debuggee {
 
     /// A value written under `node`: the latest value there, a pipe's
     /// output, or a new input to the pipes it feeds.
-    fn wrote(&mut self, node: usize, value: Value) {
+    fn wrote(&mut self, node: usize, value: Held) {
         for pipe in self.pipes.iter().filter(|pipe| pipe.left == node) {
             let state = self.states.entry(pipe.node).or_default();
             if state.done {

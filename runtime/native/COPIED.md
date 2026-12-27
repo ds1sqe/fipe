@@ -32,14 +32,14 @@ source is still hashed, and the drift fixtures of the backend
 | `src/ops/calls.rs` | `backend/vm/src/vm/calls.rs` | `f306990d087a99d5` | the callee kinds and native calls |
 | `src/ops/calls.rs` | `backend/vm/src/vm/step.rs` | `882dc564bed2e5c2` | a call terminator: its witnesses and result type substituted |
 | `src/ops/calls.rs` | `backend/vm/src/vm/drive.rs` | `7641bf16595ef8f8` | what an invocation runs |
-| `src/ops/calls.rs` | `backend/vm/src/vm.rs` | `3570bbcce263b780` | a host call and its reply, with the `with` environment and the main lines kept; a module's init body before the main |
+| `src/ops/calls.rs` | `backend/vm/src/vm.rs` | `5a9e4ea57cba25b8` | a host call and its reply, with the `with` environment and the main lines kept; a module's init body before the main |
 | `src/ops/calls/rows.rs` | `backend/vm/src/vm/calls/rows.rs` | `7b36cc4dcf0beac0` | dispatch, receiver adapters, selected rows and definition invocation |
 | `src/ops/calls/rows.rs` | `backend/vm/src/vm/pending/invoke.rs` | `13bba49deafec0ab` | supplied targets and caller result |
 | `src/ops/calls/values.rs` | `backend/vm/src/vm/calls/values.rs` | `94c28491ad9119db` | receiver admission, eval/apply and ordered guard admission, partial/beyond transfers |
 | `src/ops/calls/values.rs` | `backend/vm/src/vm/pending.rs` | `ee8b13a6dbce3467` | lazy source-owner/index guard selection and ordered current-argument updates; synchronous instead of resumed frames |
 | `src/ops/calls/callables.rs` | `program/value/src/value/typework.rs` | `53bd68818d7a81c0` | charged iterative semantic C/closure meanings and raw predicate Type materialization: Read/Finish, substitution, limbs, Session modes and guarded partial roots |
 | `src/ops/calls/callables.rs` | `backend/vm/src/vm/resource.rs` | `788f2623986ee8c6` | guarded closure copies and the choice of how to copy each closure meaning |
-| `src/ops/mod.rs` | `backend/vm/src/vm.rs` | `3570bbcce263b780` | a Fault at a node; a frame's witnesses substituted in a type |
+| `src/ops/mod.rs` | `backend/vm/src/vm.rs` | `5a9e4ea57cba25b8` | a Fault at a node; a frame's witnesses substituted in a type |
 | `src/ops/mod.rs` | `backend/vm/src/vm/step.rs` | `882dc564bed2e5c2` | the `Line`, `Store`, `Push` and `Pop` statements; the excluded-block `Defect` |
 | `src/ops/mod.rs` | `program/value/src/value/typework.rs` | `53bd68818d7a81c0` | the test for charging the full resource price |
 | `src/ops/dispatch.rs` | `backend/vm/src/vm/dispatch.rs` | `a069daf3359d67d7` | a row by a witness or a value's tag; a packed receiver unpacked |
@@ -62,17 +62,17 @@ source is still hashed, and the drift fixtures of the backend
 | `src/ops/entries.rs` | `backend/vm/src/vm/step.rs` | `882dc564bed2e5c2` | the `Enter` statement |
 | `src/ops/casts.rs` | `backend/vm/src/vm/casts.rs` | `2bb144514d3aa316` | the casts' rows |
 | `src/ops/fits.rs` | `backend/vm/src/vm/fits.rs` | `fbc560f1be7c371c` | the shape a reply must have, whole |
-| `src/ops/fits.rs` | `program/value/src/value/resource.rs` | `daad7ee0ad3dbd3c` | proof-independent logical data traversal and visit and edge charges in the native carrier scan |
+| `src/ops/fits.rs` | `program/value/src/value/resource.rs` | `68a3bd7f7be26021` | proof-independent logical data traversal and visit and edge charges in the native carrier scan |
 | `src/ops/fits.rs` | `program/value/src/value/current.rs` | `f1f6679362f7ed08` | allocation identities used to memoize receiver and reply fits |
 | `src/abi.rs` | `backend/vm/src/vm/frames.rs` | `879d3adceb0ad866` | a frame's locals as it opens |
-| `src/start.rs` | `backend/vm/src/vm.rs` | `3570bbcce263b780` | input fit before main and replacement of its last line with the applied result |
+| `src/start.rs` | `backend/vm/src/vm.rs` | `5a9e4ea57cba25b8` | input fit before main and replacement of its last line with the applied result |
 | `src/ops/priced.rs` | `backend/vm/src/vm/resource.rs` | `788f2623986ee8c6` | the frozen reply and input expectation and its meaning templates |
 | `src/ops/priced.rs` | `program/value/src/value/current.rs` | `f1f6679362f7ed08` | packed metadata, current type, pack validation |
 | `src/ops/priced/typework.rs` | `program/value/src/value/typework.rs` | `53bd68818d7a81c0` | charged type materialization, equality and substitution used by resource pricing |
 | `src/ops/priced/receiver.rs` | `backend/vm/src/vm/fits.rs` | `fbc560f1be7c371c` | a source or retained receiver fitted at the full price |
 | `src/ops/priced/unpacking.rs` | `backend/vm/src/vm/dispatch.rs` | `a069daf3359d67d7` | operand preflight, charged unpacking and the resource pair |
-| `src/ops/priced.rs` | `program/value/src/value/resource.rs` | `daad7ee0ad3dbd3c` | data-only traversal of shared values and its visit and edge charges |
-| `src/ops/priced.rs` | `backend/vm/src/vm.rs` | `3570bbcce263b780` | the remaining budget available for resource work |
+| `src/ops/priced.rs` | `program/value/src/value/resource.rs` | `68a3bd7f7be26021` | data-only traversal of shared values and its visit and edge charges |
+| `src/ops/priced.rs` | `backend/vm/src/vm.rs` | `5a9e4ea57cba25b8` | the remaining budget available for resource work |
 | `src/ops/priced.rs` | `backend/vm/src/vm/assign.rs` | `1d0c83a9d1feef88` | validation of a packed field receiver before reading its payload |
 | `src/ops/priced/matches.rs` | `backend/vm/src/vm/resource/matches.rs` | `a2e1fc7dd57eaaca` | concrete types, pattern matching and dispatch row selection |
 | `src/ops/priced/matches.rs` | `backend/vm/src/vm/dispatch.rs` | `a069daf3359d67d7` | charged selection by type, head meaning or packed layer |
@@ -774,3 +774,22 @@ charges of `data_only`. `ops/fits.rs`, `priced/receiver.rs` and
 `priced/fits.rs` have the same conditions at the same places. For both walks
 to meet the same floats, the one in `priced.rs` no longer opens a pack without
 an association, as the VM does not; it then costs what the VM's does.
+
+## Release of deep values review
+
+In `program/value/src/value/resource.rs` only `Values` changes, the list that
+lets values go without recursion: `drain` puts the value itself on no list, so
+it allocates only for the content of a packed value, and a list without nested
+values is dropped in place. The data scans that `ops/fits.rs` and
+`ops/priced.rs` copy, and their charges, are the same. The runtime has no copy
+of `Values`; its records and packed values are those of `fipe-value` and are
+let go by their own `Drop`.
+
+`backend/vm/src/vm.rs` lets an input or a reply that it refuses go through
+`Values`. Its checks and charges are the same, so `ops/calls.rs`,
+`ops/mod.rs`, `ops/priced.rs` and `start.rs` keep theirs. At the end of a run
+the runtime lets the result, the globals and the values of the lines go with
+`Value::release`; in pipe mode the result and the lines are dropped plainly,
+after a frame that takes 256 layers at most. A slot of a frame is still
+dropped plainly: lists directly in lists use the stack of the run there, 256
+MiB unless `FIPE_STACK` says less.

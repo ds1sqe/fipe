@@ -1,6 +1,8 @@
 //! Admission and Host call dispatch for runs executed by an external engine.
 
-use super::{CheckedMachine, Executable, RunError, RunMeter, Value};
+use super::{
+    CheckedMachine, Executable, RetainedEntry, RunError, RunMeter, Value,
+};
 use crate::{
     admit::{AcquireError, HostCall, InputDescriptor},
     meter::Locator,
@@ -84,8 +86,10 @@ impl<H, R> CheckedMachine<'_, H, R> {
             }
             None => None,
         };
-        self.enter(code, input.clone(), limits, true)?;
-        Ok(input)
+        let mut input = input.map(RetainedEntry);
+        let value = input.as_ref().map(|input| input.0.clone());
+        self.enter(code, value, limits, true)?;
+        Ok(input.as_mut().map(RetainedEntry::take))
     }
 
     /// The program [`Self::begin_external`] installed, body for body as

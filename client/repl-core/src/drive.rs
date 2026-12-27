@@ -523,7 +523,13 @@ impl<H> Repl<H> {
                 })));
                 return;
             }
-            outcome = self.dispatch();
+            let next = self.dispatch();
+            // The reply can end the run, which leaves its values only here.
+            if let Ok(Outcome::Request(request)) =
+                core::mem::replace(&mut outcome, next)
+            {
+                request.release();
+            }
         }
     }
 

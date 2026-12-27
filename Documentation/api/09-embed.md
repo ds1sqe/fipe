@@ -302,6 +302,46 @@ field. `BodyFrame` keeps no `Drop`, so its public fields move out as before; the
 machine releases its frames' values and witnesses iteratively. Native frames
 also drop their private result witness iteratively.
 
+`value::Record` and `value::Packed` let go of the values they hold iteratively
+too. A script can build a value with a million layers in three lines. A host
+that drops such a result needs no deep stack for the layers that are records,
+packed values or functions, as in `type L { Nil, Cons(h: Integer, t: L) }`.
+A type can also be a list or a tuple of itself, such as
+`type Nest: Vec<Nest> where (len self) < 5`. Its values are lists directly in
+lists, and a plain drop uses stack for each of them. `Value::release` lets a
+value of any shape go without a deep stack, and `embed::Request::release` does
+so with the `arguments` and the `environment` of a call, `vm::Stop::release`
+with whatever a stop holds. A host that runs scripts it does not trust calls
+them for all it was given and drops: a result, a request, a stop, the result
+and the trace of an `Observation`, the reply of a `Dispatched` that it does not
+pass on, and the values in the reports of a work scope:
+
+```rust
+use fipe::{
+    check, decl::Declarations, embed::Outcome, lex::lex, parse::parse, vm::Machine,
+};
+
+let script = "type Nest: Vec<Nest> where (len self) < 5
+build: Integer -> Nest -> Nest = n l =>
+    if n == 0 { l } else { build (n - 1) [l] }
+build 100000 []";
+let module = parse(lex(script)).unwrap();
+let unit = check::check(&module, &Declarations::new(), &[], check::Options::default()).unwrap();
+let mut machine = Machine::new(None);
+let Outcome::Done(Ok(result)) = machine.run(&check::program(&unit)) else {
+    panic!("the script ends with a value")
+};
+drop(machine);
+result.release();
+```
+
+A machine does this with every value it holds or refuses, and a work scope with
+every value it keeps. `Record` implements `Drop`: take its fields with
+`core::mem::take(&mut record.fields)`, since moving or destructuring them out
+of an owned record no longer compiles (E0509).
+`==` and `{:?}` on a `Value` still use stack for each layer;
+`value::structural::eq`, `cmp` and `show` do not.
+
 `value::Guard` also implements `Drop` to dispose of its predicate tree iteratively.
 Its public fields and value/wire representation are unchanged, but moving its
 non-`Copy` fields out of an owned guard, including by destructuring or struct

@@ -1,5 +1,5 @@
 //! Scopes and values available at a stop.
-use super::{installed, Debuggee, Phase, PipeState};
+use super::{installed, Debuggee, Held, Phase, PipeState};
 use crate::{
     inspect::{self, Item},
     lines,
@@ -131,10 +131,13 @@ impl Debuggee {
         let node = self.top_node()?;
         let pipe = lines::pipe_of(node, tables, &self.pipes)?;
         let state = self.states.get(&pipe.node);
-        let input = state.and_then(|state| state.input.clone());
+        let input = state
+            .and_then(|state| state.input.as_ref())
+            .map(|held| held.0.clone());
         let output = state
             .filter(|state| state.done)
-            .and_then(|state| state.output.clone());
+            .and_then(|state| state.output.as_ref())
+            .map(|held| held.0.clone());
         let side = input
             .as_ref()
             .and_then(|value| inspect::side(value, tables));
@@ -301,7 +304,7 @@ fn is_name(text: &str) -> bool {
 }
 
 fn input_is_bool(state: Option<&PipeState>, tables: &Tables) -> bool {
-    let Some(Value::Record(record)) =
+    let Some(Held(Value::Record(record))) =
         state.and_then(|state| state.input.as_ref())
     else {
         return false;

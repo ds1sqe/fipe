@@ -80,3 +80,106 @@ fn deep_container_owners_preserve_both_shared_alias_orders() {
             }
         }).unwrap().join().unwrap();
 }
+
+/// One layer around `value`: a record, a packed value, a function, a list
+/// or a tuple.
+fn layer(kind: char, value: Value) -> Value {
+    let parts = alloc::vec![Value::Int(1), value];
+    match kind {
+        'r' => Value::Record(Rc::new(super::super::Record {
+            meaning: 0,
+            constructor: 0,
+            fields: parts,
+        })),
+        'p' => {
+            let ty = Rc::new(super::super::Meaning::new(Type::Unit));
+            let content = Value::Tuple(Rc::new(parts));
+            Value::Packed(Rc::new(super::super::Packed::transfer_roots(
+                Rc::clone(&ty),
+                ty,
+                content,
+                None,
+            )))
+        }
+        'f' => Value::Function(Rc::new(super::super::Closure {
+            body: 0,
+            captures: parts,
+            meanings: Vec::new(),
+            filled: Vec::new(),
+            guards: Vec::new(),
+        })),
+        'l' => Value::seq(parts),
+        _ => Value::Tuple(Rc::new(parts)),
+    }
+}
+
+/// How many values `value` holds, itself included.
+fn size(value: &Value) -> usize {
+    let mut seen = 0;
+    let walk = bounded_values(value, &mut |_, _| Ok(()), &mut |_| {
+        seen += 1;
+        Ok::<_, core::convert::Infallible>(())
+    });
+    walk.map(|()| seen).unwrap()
+}
+
+/// A deep value with a record, a packed value or a function at every second
+/// layer or more is dropped like any other, with no `Values` around it, and
+/// what is still held elsewhere stays whole.
+#[test]
+fn a_plain_drop_of_a_deep_value_needs_no_deep_stack() {
+    let drops = || {
+        for kinds in ["r", "p", "f", "rp", "rl", "rt", "rf", "pl", "pf"] {
+            let mut value = Value::text("leaf");
+            let Value::Text(leaf) = &value else {
+                unreachable!()
+            };
+            let leaf = Rc::downgrade(leaf);
+            let mut held = Value::Unit;
+            for (n, kind) in kinds.chars().cycle().take(1_000_000).enumerate() {
+                if n == 10_000 {
+                    held = value.clone();
+                }
+                value = layer(kind, value);
+            }
+            let whole = size(&held);
+            drop(value);
+            assert_eq!(size(&held), whole, "{kinds}");
+            assert!(leaf.upgrade().is_some(), "{kinds}");
+            drop(held);
+            assert!(leaf.upgrade().is_none(), "{kinds}");
+        }
+    };
+    let small = std::thread::Builder::new().stack_size(64 * 1024);
+    small.spawn(drops).unwrap().join().unwrap();
+}
+
+/// Lists directly in lists and tuples directly in tuples have no `Drop` of
+/// their own: `release` lets them go, and only what nothing else holds.
+#[test]
+fn a_release_of_nested_lists_or_tuples_needs_no_deep_stack() {
+    let releases = || {
+        for kind in ['l', 't'] {
+            let mut value = Value::text("leaf");
+            let Value::Text(leaf) = &value else {
+                unreachable!()
+            };
+            let leaf = Rc::downgrade(leaf);
+            let mut held = Value::Unit;
+            for n in 0..1_000_000 {
+                if n == 10_000 {
+                    held = value.clone();
+                }
+                value = layer(kind, value);
+            }
+            let whole = size(&held);
+            value.release();
+            assert_eq!(size(&held), whole, "{kind}");
+            assert!(leaf.upgrade().is_some(), "{kind}");
+            held.release();
+            assert!(leaf.upgrade().is_none(), "{kind}");
+        }
+    };
+    let small = std::thread::Builder::new().stack_size(64 * 1024);
+    small.spawn(releases).unwrap().join().unwrap();
+}

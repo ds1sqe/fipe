@@ -128,6 +128,7 @@ struct Installed<'handler, H, R> {
     coverage: Option<Rc<super::transfer::source::Coverage>>,
     root: Option<RetainedEntry>,
 }
+/// A value the machine was given, let go without a deep stack.
 struct RetainedEntry(Value);
 impl RetainedEntry {
     const fn take(&mut self) -> Value {
@@ -153,6 +154,11 @@ impl<H, R> Installed<'_, H, R> {
             crate::value::resource::Values::drain(value);
             drop(crate::hir::owned::Forest(alloc::vec![ty]));
         }
+    }
+}
+impl<H, R> Drop for Installed<'_, H, R> {
+    fn drop(&mut self) {
+        self.clear_values();
     }
 }
 #[cfg(test)]
@@ -203,6 +209,12 @@ struct OwedCall<'handler, H, R> {
     dispatched: bool,
     /// The reply must hold data only.
     ordinary_reply: bool,
+}
+impl<H, R> Drop for OwedCall<'_, H, R> {
+    fn drop(&mut self) {
+        let stem = alloc::string::String::new();
+        core::mem::replace(&mut self.request, Request::File { stem }).release();
+    }
 }
 impl<'handler, H, R> CheckedMachine<'handler, H, R> {
     pub(super) fn terminal_code(&self) -> Option<Executable> {

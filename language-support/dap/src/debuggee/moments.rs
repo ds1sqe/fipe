@@ -2,10 +2,9 @@
 //! back to one of them from the nearest checkpoint before it, and runs on
 //! from there without a word: every reply it gets is kept, so it is the same
 //! run and has no effect again.
-use super::{Debuggee, Mode, Phase, PipeState, Track};
+use super::{Debuggee, Held, Mode, Phase, PipeState, Track};
 use crate::protocol::{diagnostic, Outgoing};
 use fipe_base::error::cli;
-use fipe_value::value::Value;
 use std::{
     any::Any,
     collections::BTreeMap,
@@ -35,7 +34,7 @@ pub(super) struct Moment {
     /// The node the line starts with.
     node: usize,
     calls: usize,
-    seen: BTreeMap<usize, Value>,
+    seen: BTreeMap<usize, Held>,
     states: BTreeMap<usize, PipeState>,
     tracks: Vec<Rc<Track>>,
 }

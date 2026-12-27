@@ -1,28 +1,37 @@
 use super::*;
-use crate::{lines::Files, run::Host};
-use fipe_admit::admit::Executable;
-use fipe_host::{Host as StdHost, Policy};
+use crate::{lines::Files, replay::Replay, run::Host};
+use fipe_admit::admit::{CheckedDeclarations, Executable, Limits};
+use fipe_host::{Host as StdHost, Policy, TimeGroups};
+use fipe_semantic::decl::Declarations;
 use serde_json::json;
 
 /// `text` to be run live, with nothing permitted, with a checkpoint at every
 /// line.
 fn launched(text: &str) -> Debuggee {
+    let host = Host::Live(
+        Box::new(StdHost::new(Policy::none())),
+        fipe_host::checked_declarations(),
+    );
+    launched_with(text, &fipe_host::declarations(), host)
+}
+
+fn launched_with(
+    text: &str,
+    declarations: &Declarations,
+    host: Host,
+) -> Debuggee {
     let code = Executable::check_script(
         text,
         "owner",
         vec![],
-        &fipe_host::declarations(),
+        declarations,
         fipe_check::check::Options::default(),
-        fipe_admit::admit::Limits::default(),
+        Limits::default(),
         fipe_admit::admit::ProducerLimits::default(),
     )
     .unwrap()
     .into_executable()
     .unwrap();
-    let host = Host::Live(
-        Box::new(StdHost::new(Policy::none())),
-        fipe_host::checked_declarations(),
-    );
     let mut files = Files::default();
     files.push("main", Some("owner.fipe".into()), text.into());
     let mut run = Debuggee::new(&code, files, host, None, None).unwrap();
@@ -110,4 +119,82 @@ fn a_kept_reply_is_not_given_to_another_member() {
          went back and came to another host call\n"
     );
     assert_eq!(sent.last().unwrap()["event"], "terminated");
+}
+
+/// No `Drop` is between the layers of a list of itself. The adapter keeps
+/// such a value after the run let it go. A debug build has no room here for
+/// a call for each of the 10,000 layers.
+#[test]
+fn a_list_of_itself_is_let_go_on_a_small_stack() {
+    const DEEP: &str = "\
+type Nest: Vec<Nest> where (len self) < 5
+ten: Vec<Integer> = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+more: Nest -> Nest = l => ten | fold l (a i => [a])
+deep: () -> Nest = () =>
+    ten | fold [] (a i => ten | fold a (b j => ten | fold b (c k => more c)))
+one: a -> Integer = x => 1
+";
+    let in_a_pipe = || {
+        let text = "f: Integer -> Integer = i => [deep ()] | one\nf 1\n1 + 1";
+        let mut run = launched(&format!("{DEEP}{text}\n"));
+        run.checkpoint_each(usize::MAX);
+        run.advance(usize::MAX, &mut Outgoing::default());
+        assert!(matches!(run.phase, Phase::Ended));
+        run
+    };
+    let in_a_variable = || {
+        let text = "f: Integer -> Integer = i => {\n    d = deep ()\n    one d\n}\nf 1";
+        let mut run = launched(&format!("{DEEP}{text}\n"));
+        run.checkpoint_each(usize::MAX);
+        run.set_breakpoints("owner.fipe".as_ref(), &[json!({ "line": 9 })]);
+        run.advance(usize::MAX, &mut Outgoing::default());
+        assert!(matches!(run.phase, Phase::Stopped));
+        assert_eq!(run.scopes(0)[0]["name"], "Locals");
+        run
+    };
+    let in_a_call = || {
+        let mut declarations = Declarations::new();
+        declarations
+            .module("net", "pub give: a -> Integer")
+            .unwrap();
+        let checked =
+            CheckedDeclarations::check(&declarations, &[], Limits::default());
+        // The reply does not fit, so the run ends at the call.
+        let trace = Replay::parse("call net.give (()) -> \"a\"").unwrap();
+        let host = Host::Replay(trace, checked.unwrap());
+        let text = format!("use net\n{DEEP}net.give (deep ())\n");
+        let mut run = launched_with(&text, &declarations, host);
+        run.checkpoint_each(usize::MAX);
+        run.advance(usize::MAX, &mut Outgoing::default());
+        assert!(matches!(run.phase, Phase::Faulted(_)));
+        run
+    };
+    let waiting_in_a_with = || {
+        let call = "time_effects.sleep (time_types.Duration 9000000000)";
+        let host = StdHost::new(Policy::none()).with_time(TimeGroups {
+            timer: true,
+            ..TimeGroups::default()
+        });
+        let host =
+            Host::Live(Box::new(host), fipe_host::checked_declarations());
+        let text = format!("{DEEP}with k (deep ()) {{ {call} }}\n");
+        let mut run = launched_with(&text, &fipe_host::declarations(), host);
+        run.checkpoint_each(usize::MAX);
+        run.advance(usize::MAX, &mut Outgoing::default());
+        assert!(run.parked.is_some());
+        run
+    };
+    std::thread::Builder::new()
+        .stack_size(512 * 1024)
+        .spawn(move || {
+            drop(in_a_pipe());
+            drop(in_a_variable());
+            let mut run = in_a_variable();
+            run.back("reverseContinue").unwrap();
+            drop(in_a_call());
+            drop(waiting_in_a_with());
+        })
+        .unwrap()
+        .join()
+        .unwrap();
 }

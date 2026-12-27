@@ -181,10 +181,16 @@ fn started_on(
                 Err(fault) => host.sink.fault(fault, &tables, &sources),
                 Ok(value) => host.sink.ending(value, &state.lines, &tables),
             }
-            if host.flush().is_err() {
-                return 1;
+            let written = host.flush();
+            let code = i32::from(exit_code(&result, &tables));
+            if let Ok(value) = result {
+                value.release();
             }
-            i32::from(exit_code(&result, &tables))
+            if written.is_err() {
+                1
+            } else {
+                code
+            }
         }
     }
 }

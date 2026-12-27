@@ -21,7 +21,11 @@ pub struct References {
 impl References {
     /// Forget every container: the run moved.
     pub fn clear(&mut self) {
-        self.containers.clear();
+        for (_, item) in self.containers.drain(..).flatten() {
+            if let Item::Value(value) = item {
+                value.release();
+            }
+        }
     }
 
     /// Keep a container and give its reference.
@@ -71,6 +75,12 @@ impl References {
                 })
             }
         }
+    }
+}
+
+impl Drop for References {
+    fn drop(&mut self) {
+        self.clear();
     }
 }
 

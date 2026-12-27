@@ -70,6 +70,16 @@ pub struct State {
     pub ordinary_resources: bool,
 }
 
+impl Drop for State {
+    fn drop(&mut self) {
+        let globals = self.globals.drain(..).flatten();
+        let lines = self.lines.drain(..).chain(self.environment.drain(..));
+        globals
+            .chain(lines.map(|line| line.1))
+            .for_each(Value::release);
+    }
+}
+
 impl State {
     pub fn new(program: Program, budget: Option<u64>, host: Host) -> Self {
         let tables = program.tables.borrow();

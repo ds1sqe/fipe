@@ -594,7 +594,10 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
         limits: super::RunLimits,
     ) -> Result<(), RunError> {
         let meter = Rc::new(RunMeter::new(limits));
-        let plan = self.preflight(call, &reply, &meter)?;
+        let plan = match self.preflight(call, &reply, &meter) {
+            Ok(plan) => plan,
+            Err(error) => return Err(refused(reply, error)),
+        };
         self.spent(&meter);
         self.commit(reply, plan);
         Ok(())
@@ -612,8 +615,23 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
         reply: Reply,
         limits: super::RunLimits,
     ) -> Result<Outcome<Result<Value, crate::vm::Fault>>, RunError> {
+        let plan = match self.preflight_step(call, &reply, limits) {
+            Ok(plan) => plan,
+            Err(error) => return Err(refused(reply, error)),
+        };
+        self.commit(reply, plan);
+        self.advance(limits)
+    }
+
+    /// Check a reply as [`Self::preflight`] does, and the next step's lookup.
+    fn preflight_step(
+        &self,
+        call: &CallId,
+        reply: &Reply,
+        limits: super::RunLimits,
+    ) -> Result<Option<ReplyPlan>, RunError> {
         let meter = Rc::new(RunMeter::new(limits));
-        let plan = self.preflight(call, &reply, &meter)?;
+        let plan = self.preflight(call, reply, &meter)?;
         self.spent(&meter);
         // The next step pays for handler lookup on a fresh meter (C9).
         // Checking the reply need not cover that cost. Reserve it now so a
@@ -629,8 +647,7 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
             installed.deferred.len() + added.1,
         )?;
         self.spent(&step);
-        self.commit(reply, plan);
-        self.advance(limits)
+        Ok(plan)
     }
 
     /// Run `code` after the complete admission gate of [`Self::begin`] to
@@ -737,6 +754,14 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
             }
         }
     }
+}
+
+/// Let the value of a refused reply go without a deep stack.
+fn refused(reply: Reply, error: RunError) -> RunError {
+    if let Reply::Value(Ok(value)) = reply {
+        value.release();
+    }
+    error
 }
 
 /// Charge for looking up handlers and deferred transport checks before

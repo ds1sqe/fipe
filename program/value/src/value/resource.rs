@@ -18,7 +18,7 @@ impl Values {
         core::mem::replace(&mut self.0[index], Value::Unit)
     }
     pub fn drain(value: Value) {
-        drop(Self(alloc::vec![value]));
+        Self::default().release(value);
     }
     /// Drain a final container field without cloning any strong alias.
     pub fn shared(values: &mut Rc<Vec<Value>>) {
@@ -31,51 +31,59 @@ impl Values {
         }
     }
     fn append(&mut self, mut values: Vec<Value>) {
+        // Values without parts go in place, which is cheaper than one by one.
+        if !values.iter().any(Value::has_parts) {
+            return;
+        }
         if self.0.is_empty() {
             self.0 = values;
         } else {
             self.0.append(&mut values);
         }
     }
+    /// Let one value go; what only it held joins the list.
+    fn release(&mut self, value: Value) {
+        match value {
+            Value::Seq(values) | Value::Tuple(values) => {
+                if let Ok(values) = Rc::try_unwrap(values) {
+                    self.append(values);
+                }
+            }
+            Value::Record(record) => {
+                if let Ok(mut record) = Rc::try_unwrap(record) {
+                    self.append(core::mem::take(&mut record.fields));
+                }
+            }
+            Value::Function(closure) => {
+                if let Ok(mut closure) = Rc::try_unwrap(closure) {
+                    drop(Forest(core::mem::take(&mut closure.meanings)));
+                    self.append(core::mem::take(&mut closure.filled));
+                    self.append(core::mem::take(&mut closure.captures));
+                }
+            }
+            Value::Packed(packed) => {
+                if let Ok(mut packed) = Rc::try_unwrap(packed) {
+                    self.0.push(core::mem::replace(
+                        &mut packed.value,
+                        Value::Unit,
+                    ));
+                }
+            }
+            Value::Unit
+            | Value::Resource(_)
+            | Value::Int(_)
+            | Value::Big(_)
+            | Value::F32(_)
+            | Value::F64(_)
+            | Value::Text(_)
+            | Value::Meaning(_) => (),
+        }
+    }
 }
 impl Drop for Values {
     fn drop(&mut self) {
         while let Some(value) = self.0.pop() {
-            match value {
-                Value::Seq(values) | Value::Tuple(values) => {
-                    if let Ok(values) = Rc::try_unwrap(values) {
-                        self.append(values);
-                    }
-                }
-                Value::Record(record) => {
-                    if let Ok(record) = Rc::try_unwrap(record) {
-                        self.append(record.fields);
-                    }
-                }
-                Value::Function(closure) => {
-                    if let Ok(mut closure) = Rc::try_unwrap(closure) {
-                        drop(Forest(core::mem::take(&mut closure.meanings)));
-                        self.append(core::mem::take(&mut closure.filled));
-                        self.append(core::mem::take(&mut closure.captures));
-                    }
-                }
-                Value::Packed(packed) => {
-                    if let Ok(mut packed) = Rc::try_unwrap(packed) {
-                        self.0.push(core::mem::replace(
-                            &mut packed.value,
-                            Value::Unit,
-                        ));
-                    }
-                }
-                Value::Unit
-                | Value::Resource(_)
-                | Value::Int(_)
-                | Value::Big(_)
-                | Value::F32(_)
-                | Value::F64(_)
-                | Value::Text(_)
-                | Value::Meaning(_) => (),
-            }
+            self.release(value);
         }
     }
 }

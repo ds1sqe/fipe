@@ -330,3 +330,24 @@ fn guarded_closure_session_meanings_are_semantic_but_test_syntax_is_raw() {
         assert_eq!(source.meanings, [raw]);
     }
 }
+
+/// What a run leaves behind, a global and the value of a line, may be lists
+/// directly in lists: the state lets them go without a deep stack.
+#[test]
+fn the_state_of_a_run_lets_nested_lists_go_on_a_small_stack() {
+    let ends = || {
+        let (_, program) =
+            fipe_native::codec::Unit::new("()", vec![], vec![]).unwrap();
+        let nested = || {
+            (0..100_000).fold(Value::seq(Vec::new()), |layers, _| {
+                Value::seq(vec![layers])
+            })
+        };
+        let mut state = State::new(program, None, Host::unreached());
+        state.globals.push(Some(nested()));
+        state.lines.push((0, nested()));
+        drop(state);
+    };
+    let small = std::thread::Builder::new().stack_size(2 << 20);
+    small.spawn(ends).unwrap().join().unwrap();
+}

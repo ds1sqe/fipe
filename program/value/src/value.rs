@@ -89,12 +89,47 @@ impl Value {
                 .collect(),
         )
     }
+
+    /// Let the value go without a deep stack, whatever its shape and depth.
+    /// What is still held elsewhere stays whole.
+    ///
+    /// Records, packed values and functions do this when they are dropped.
+    /// A list or a tuple cannot: a plain drop of one uses stack for each
+    /// list or tuple nested directly in another. A script can nest them
+    /// without limit, with a type that is a list of itself, so a host that
+    /// runs scripts it does not trust calls this for every result it drops.
+    ///
+    /// ```
+    /// use fipe_value::value::Value;
+    /// let mut value = Value::seq(Vec::new());
+    /// for _ in 0..1_000_000 {
+    ///     value = Value::seq(vec![value]);
+    /// }
+    /// value.release();
+    /// ```
+    pub fn release(self) {
+        resource::Values::drain(self);
+    }
+
+    /// Whether the value holds other values.
+    const fn has_parts(&self) -> bool {
+        matches!(
+            self,
+            Self::Seq(_)
+                | Self::Tuple(_)
+                | Self::Record(_)
+                | Self::Function(_)
+                | Self::Packed(_)
+        )
+    }
 }
 
 pub use crate::hir::owned::Meaning;
 
 /// An immutable packed payload. Its types describe the captured source context;
 /// they are not current-table identities or permission to use a resource.
+///
+/// The payload is let go iteratively when the last holder drops it.
 #[derive(Clone)]
 pub struct Packed {
     source: Rc<Meaning>,
@@ -215,6 +250,12 @@ impl Packed {
         }
     }
 }
+impl Drop for Packed {
+    fn drop(&mut self) {
+        let value = core::mem::replace(&mut self.value, Value::Unit);
+        resource::Values::drain(value);
+    }
+}
 impl PartialEq for Packed {
     fn eq(&self, other: &Self) -> bool {
         hir::owned::type_equal(self.source_type(), other.source_type())
@@ -231,11 +272,36 @@ impl fmt::Debug for Packed {
 }
 
 /// A constructed value of a meaning, by constructor index.
+///
+/// The fields are let go iteratively when the last holder drops the record,
+/// so records nested in records need no deep stack. For lists nested directly
+/// in lists see [`Value::release`]. Because `Record` implements `Drop`, take
+/// the fields of an owned one with `core::mem::take`:
+///
+/// ```
+/// use fipe_value::value::{Record, Value};
+/// let mut record = Record {
+///     meaning: 0,
+///     constructor: 0,
+///     fields: vec![Value::Int(1)],
+/// };
+/// let fields = core::mem::take(&mut record.fields);
+/// assert_eq!(fields, [Value::Int(1)]);
+/// ```
 #[derive(Clone, Debug, PartialEq)]
 pub struct Record {
     pub meaning: usize,
     pub constructor: usize,
     pub fields: Vec<Value>,
+}
+
+impl Drop for Record {
+    fn drop(&mut self) {
+        // Most records hold no value with parts and pay for this look only.
+        if self.fields.iter().any(Value::has_parts) {
+            drop(resource::Values(core::mem::take(&mut self.fields)));
+        }
+    }
 }
 
 /// A body with what it captured; `filled` is the prefix of spots a

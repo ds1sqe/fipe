@@ -56,6 +56,18 @@ pub enum Stop {
     Done(Result<Value, Fault>),
 }
 
+impl Stop {
+    /// Let go of the stop without a deep stack, as [`Value::release`] does:
+    /// for a host that gave up the run, and may be the last to hold them.
+    pub fn release(self) {
+        match self {
+            Self::After(_, value) | Self::Done(Ok(value)) => value.release(),
+            Self::Request(request) => request.release(),
+            Self::Before(_) | Self::Done(Err(_)) => (),
+        }
+    }
+}
+
 /// Why a run cannot take host input: its last top-level line is not a
 /// function of one open spot.
 ///

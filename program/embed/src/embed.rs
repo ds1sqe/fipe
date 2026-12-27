@@ -24,6 +24,40 @@ pub enum Request {
         environment: Vec<(usize, Value)>,
     },
 }
+impl Request {
+    /// Let the arguments and the environment of a call go without a deep
+    /// stack, as [`Value::release`] does with one value.
+    ///
+    /// ```
+    /// use fipe_embed::embed::Request;
+    /// use fipe_value::value::Value;
+    ///
+    /// let nested = (0..1_000_000)
+    ///     .fold(Value::seq(Vec::new()), |inner, _| Value::seq(vec![inner]));
+    /// let request = Request::Call {
+    ///     declaration: 0,
+    ///     arguments: vec![nested.clone()],
+    ///     environment: vec![(0, nested)],
+    /// };
+    /// request.release();
+    /// ```
+    pub fn release(self) {
+        // Name every field: a new one with values must be let go here too.
+        match self {
+            Self::File { stem: _ } => (),
+            Self::Call {
+                declaration: _,
+                arguments,
+                environment,
+            } => {
+                arguments.into_iter().for_each(Value::release);
+                for (_, value) in environment {
+                    value.release();
+                }
+            }
+        }
+    }
+}
 
 /// The driver's answer to the pending [`Request`].
 #[derive(Clone, Debug, PartialEq)]

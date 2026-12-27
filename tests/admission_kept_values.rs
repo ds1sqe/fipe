@@ -75,7 +75,7 @@ impl Run {
                             return Reply::Value(Ok(value));
                         }
                         Reply::Value(Ok(match (&*name, call.arguments()) {
-                            ("one", _) => host.kept.clone().unwrap(),
+                            ("one" | "text", _) => host.kept.clone().unwrap(),
                             ("mk", _) => Value::Int(1),
                             other => panic!("no answer for {other:?}"),
                         }))
@@ -101,6 +101,18 @@ impl Run {
         run
     }
 
+    fn code(&mut self, text: &str) -> Executable {
+        let Outcome::Done(Ok(report)) = self.source.line(text) else {
+            panic!("{text}: no file modules are used")
+        };
+        assert!(
+            report.diagnostics().is_empty(),
+            "{text}: {:?}",
+            report.diagnostics()
+        );
+        report.into_executable().unwrap()
+    }
+
     fn with_input(
         &mut self,
         text: &str,
@@ -115,15 +127,7 @@ impl Run {
         input: Option<Value>,
         limits: RunLimits,
     ) -> Result<Value, RunError> {
-        let Outcome::Done(Ok(report)) = self.source.line(text) else {
-            panic!("{text}: no file modules are used")
-        };
-        assert!(
-            report.diagnostics().is_empty(),
-            "{text}: {:?}",
-            report.diagnostics()
-        );
-        let code = report.into_executable().unwrap();
+        let code = self.code(text);
         let mut outcome = match input {
             Some(input) => self.machine.run_with_input(&code, input, limits)?,
             None => self.machine.run(&code, limits)?,
@@ -232,6 +236,171 @@ fn the_charge_grows_with_the_number_of_parts() {
         });
         assert!(many <= 100 * few, "{index}: {few}, then {many}");
     }
+}
+
+/// The lines before `LONG`, which makes a list of 100,000 cells in a script.
+const BEFORE_LONG: [&str; 4] = [
+    "type L { Nil, Cons(h: Integer, t: L) }",
+    "ten: Vec<Integer> = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]",
+    "none: Vec<Integer> = []\nr = ten | fold none (l n => l ++ ten)",
+    "more: L -> L = x => r | fold x (a m => r | fold a (l n => Cons n l))",
+];
+const LONG: &str = "ten | fold Nil (l n => more l)";
+
+/// Records and packed values by turns, 100,000 layers of them.
+fn deep(run: &mut Run) -> Value {
+    let t = run.show("T 1");
+    let nest = run.show("{ x: Show = T 1\nN x }");
+    (0..50_000).fold(t, |value, _| fields(&nest, vec![value]))
+}
+
+/// Runs `lines` on a stack where one frame for each layer would not fit.
+fn on_a_small_stack(lines: fn()) {
+    let small = std::thread::Builder::new().stack_size(512 * 1024);
+    small.spawn(lines).unwrap().join().unwrap();
+}
+
+/// A host may let go of deep records and packed values on a small stack: a
+/// result, a value it keeps, an input and a reply.
+#[test]
+fn a_deep_value_is_let_go_on_a_small_stack() {
+    on_a_small_stack(|| {
+        let mut run = Run::new();
+        for line in BEFORE_LONG {
+            run.line(line).unwrap();
+        }
+        let result = run.line(LONG).unwrap();
+        let input = deep(&mut run);
+        let input =
+            run.with_input("q: Show -> Integer = x => 1\nq", Some(input));
+        assert_eq!(input, Ok(Value::Int(1)));
+        run.host.kept = Some(deep(&mut run));
+        let reply = run.line("{ x = net.one ()\n1 }");
+        assert_eq!(reply, Ok(Value::Int(1)));
+        let kept = run.host.kept.take();
+        // What the machine still holds of them goes with it.
+        drop(run);
+        drop(kept);
+        let Value::Record(first) = &result else {
+            panic!("a record")
+        };
+        assert_eq!(first.fields[0], Value::Int(10));
+        drop(result);
+    });
+}
+
+/// So may a machine that is dropped before its run ends: while a call with
+/// such an argument waits, and entered with such an input.
+#[test]
+fn a_machine_that_holds_a_deep_value_is_dropped_on_a_small_stack() {
+    on_a_small_stack(|| {
+        let mut run = Run::with(&format!("{NET}\npub give: a -> Integer"));
+        for line in BEFORE_LONG {
+            run.line(line).unwrap();
+        }
+        let code = run.code(&format!("net.give ({LONG})"));
+        let waits = run.machine.run(&code, LIMITS).unwrap();
+        assert!(matches!(waits, Outcome::Request(_)));
+        drop(waits);
+        drop(run);
+    });
+    on_a_small_stack(|| {
+        let mut run = Run::new();
+        let input = deep(&mut run);
+        let code = run.code("q: Show -> Integer = x => 1\nq");
+        run.machine.begin_with_input(&code, input, LIMITS).unwrap();
+        drop(run);
+    });
+}
+
+/// The lines after `BEFORE_LONG` and before `NESTED`, which makes 100,000
+/// lists, each directly in the next: no record is between them.
+const BEFORE_NESTED: [&str; 2] = [
+    "type Nest: Vec<Nest> where (len self) < 5\nzero: Nest = []",
+    "wrap: Nest -> Nest = l => [l]\n\
+     more_nest: Nest -> Nest = x => r | fold x (a m => r | fold a (l n => wrap l))",
+];
+const NESTED: &str = "ten | fold zero (l n => more_nest l)";
+const TAKES_NESTED: &str = "q: Nest -> Integer = x => 1\nq";
+
+/// A session with the lines before `NESTED`.
+fn nesting() -> Run {
+    let net = "\npub give: a -> Integer\npub text: () -> String";
+    let mut run = Run::with(&format!("{NET}{net}"));
+    for line in BEFORE_LONG.into_iter().chain(BEFORE_NESTED) {
+        run.line(line).unwrap();
+    }
+    run
+}
+
+/// What `NESTED` makes, held by the caller alone: another line ran since.
+fn nested(run: &mut Run) -> Value {
+    let value = run.line(NESTED).unwrap();
+    run.line("1").unwrap();
+    value
+}
+
+/// Lists directly in lists go with `Value::release`, and a machine does the
+/// same with those it was given: an input that the next line replaces, and an
+/// input or a reply that it refuses.
+#[test]
+fn a_list_of_itself_is_let_go_on_a_small_stack() {
+    on_a_small_stack(|| {
+        let mut run = nesting();
+        nested(&mut run).release();
+
+        let input = nested(&mut run);
+        let taken = run.with_input(TAKES_NESTED, Some(input));
+        assert_eq!(taken, Ok(Value::Int(1)));
+        run.line("1").unwrap();
+
+        let input = nested(&mut run);
+        let text = "t: String -> Integer = x => 1\nt";
+        assert!(refused(&run.with_input(text, Some(input))));
+
+        let reply = nested(&mut run);
+        run.host.kept = Some(Value::text("kept"));
+        let code = run.code("net.text ()");
+        let waits = run.machine.run(&code, LIMITS).unwrap();
+        assert!(matches!(waits, Outcome::Request(_)));
+        let call = run.machine.dispatch(&mut run.host, LIMITS).unwrap();
+        let (call, _) = call.into_parts();
+        let reply = Reply::Value(Ok(reply));
+        let ended = run.machine.reply(&call, reply, LIMITS);
+        assert!(matches!(ended, Err(RunError::InvalidReply)));
+    });
+}
+
+/// So does a machine that is dropped with such an input, or while a call
+/// waits with such an argument or in a `with` block with such a value. So
+/// does its checkpoint.
+#[test]
+fn a_machine_that_holds_a_list_of_itself_is_dropped_on_a_small_stack() {
+    on_a_small_stack(|| {
+        let mut run = nesting();
+        let input = nested(&mut run);
+        let code = run.code(TAKES_NESTED);
+        run.machine.begin_with_input(&code, input, LIMITS).unwrap();
+        drop(run);
+    });
+    on_a_small_stack(|| {
+        let argument = format!("net.give ({NESTED})");
+        let within = format!("with nest ({NESTED}) {{ net.give 1 }}");
+        for (call, copied) in
+            [(&argument, false), (&within, false), (&within, true)]
+        {
+            let mut run = nesting();
+            let code = run.code(call);
+            let waits = run.machine.run(&code, LIMITS).unwrap();
+            let Outcome::Request(request) = waits else {
+                panic!("a call")
+            };
+            request.release();
+            let copy = copied.then(|| run.machine.checkpoint().unwrap());
+            drop(run);
+            drop(copy);
+        }
+    });
 }
 
 const ECHO: &str = "e: a -> a = x => x\ne";

@@ -1,3 +1,4 @@
+extern crate std;
 use crate::{
     check::{self, NativeRoute, Standalone},
     decl::Declarations,
@@ -6,14 +7,14 @@ use crate::{
         Outcome::{Done, Request},
         Reply,
     },
-    hir::Ingress,
+    hir::{Ingress, Type},
     token::Span,
     value::{
         resource::{ResourceDomain, ResourceStep},
-        Prelude, Reason, Value,
+        Meaning, Prelude, Reason, Value,
     },
 };
-use alloc::{rc::Rc, string::String};
+use alloc::{rc::Rc, string::String, vec};
 
 fn checked(source: &str) -> Standalone {
     let mut header = Declarations::new();
@@ -140,6 +141,44 @@ pub generic: () -> Wrap<Integer -> Integer>",
             assert!(!vm.machine.ordinary_resources, "{source}");
         });
     }
+}
+
+/// A reply beyond the data transport is let go on a stack where one frame for
+/// each of its 100,000 layers would not fit.
+#[test]
+fn a_deep_reply_beyond_the_data_transport_is_let_go_on_a_small_stack() {
+    let runs = || {
+        let mut header = Declarations::new();
+        header
+            .module(
+                "api",
+                "pub type resource Key\npub type Op\npub get: () -> Op",
+            )
+            .unwrap();
+        let code = Standalone::check(
+            &crate::parse::parse(crate::lex::lex("use api\napi.get ()"))
+                .unwrap(),
+            &header,
+            &[],
+            check::Options::default(),
+            None,
+        )
+        .unwrap();
+        assert_eq!(code.assessment.get().unwrap().ingress, Ingress::Data);
+        let meaning = Value::Meaning(Rc::new(Meaning::new(Type::Unit)));
+        let nested =
+            (0..100_000).fold(meaning, |inner, _| Value::seq(vec![inner]));
+        code.with_data_machine(None, |_, vm| {
+            assert!(matches!(vm.start(None).unwrap(), Request(_)));
+            let Done(Err(fault)) = vm.reply(Reply::Value(Ok(nested))) else {
+                panic!("a refused reply")
+            };
+            let reason = "the reply exceeds the data transport";
+            assert_eq!(fault.reason, Reason::Host(reason.into()));
+        });
+    };
+    let small = std::thread::Builder::new().stack_size(512 * 1024);
+    small.spawn(runs).unwrap().join().unwrap();
 }
 
 #[test]

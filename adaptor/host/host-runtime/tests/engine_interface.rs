@@ -84,6 +84,74 @@ fn time_types_and_arithmetic_run_in_scope_and_release_tasks() {
     assert_eq!(host.accounting().unwrap(), before);
 }
 
+/// A type can be a list of itself, with no `Drop` between the layers of a
+/// value. A scope lets go of those it keeps: in a `with` block around a call
+/// that waits, as a result and as a reported `Err`. A debug build has no room
+/// here for a frame for each of the 10,000 layers.
+#[test]
+fn a_scope_lets_go_of_a_list_of_itself_on_a_small_stack() {
+    const DEEP: &str = "\
+use std.time
+type Nest: Vec<Nest> where (len self) < 5
+none: Integer -> Nest = i => []
+one: Nest -> Nest = l => [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] | fold l (a i => [a])
+two: Nest -> Nest = l => [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] | fold l (a i => one a)
+three: Nest -> Nest = l => [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] | fold l (a i => two a)
+deep: Integer -> Nest = i => [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] | fold (none 0) (a i => three a)
+wait: Integer -> Integer = i => time.sleep (time.Duration 1000) | { Ok _ => 1, Err _ => 0 }";
+    let runs = || {
+        let time = TimeGroups {
+            timer: true,
+            ..TimeGroups::default()
+        };
+        let selection = Selection {
+            time: Some(time),
+            ..Selection::default()
+        };
+        let mut context = Context::new(&selection, SOURCES, DEEP).unwrap();
+        for source in [
+            "with nest (deep 0) { wait 1 }",
+            "deep 0",
+            "{ r: Result<Integer, Nest> = Err (deep 0)\nr }",
+        ] {
+            let mut limits = Limits::default();
+            limits.fuel = u64::MAX;
+            let clock = ClockSource::custom(100, 1_000_000_000).unwrap();
+            let mut host =
+                Host::with_clock_source(limits.clone(), clock).unwrap();
+            host.grant_time(time);
+            let mut scope = host.scope(limits).unwrap();
+            let checked = context.prepare(source).unwrap();
+            let (task, mut progress) = scope
+                .execute(
+                    &mut context,
+                    &mut host,
+                    &checked,
+                    None,
+                    OperationOptions::None,
+                )
+                .unwrap();
+            while matches!(progress, ScopedProgress::Yielded) {
+                progress = scope.observe(&mut host, &task).unwrap();
+            }
+            if let ScopedProgress::Done(report) = progress {
+                let TaskEnd::Computed { value, .. } = report.end else {
+                    panic!("{source}: {:?}", report.end)
+                };
+                value.release();
+                let reported = scope.report_err(&mut host, &task);
+                assert_eq!(reported.is_ok(), source.contains("Err"));
+            } else {
+                assert_eq!(host.physical(), 1, "{source}");
+            }
+            drop(scope);
+            drop(host);
+        }
+    };
+    let small = std::thread::Builder::new().stack_size(512 * 1024);
+    small.spawn(runs).unwrap().join().unwrap();
+}
+
 #[cfg(not(feature = "native-io"))]
 #[test]
 fn scope_stop_and_drive_without_operations() {

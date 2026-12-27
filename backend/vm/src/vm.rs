@@ -60,7 +60,10 @@ use crate::{
     embed::{run::borrowed_input_spot, Outcome, Reply, Request},
     hir::{self, Withdrawn},
     mir,
-    value::{resource::ResourceError, typework, Prelude, Reason, Value},
+    value::{
+        resource::{ResourceError, Values},
+        typework, Prelude, Reason, Value,
+    },
 };
 use alloc::{collections::VecDeque, rc::Rc, vec::Vec};
 pub use frames::{BodyFrame, Frame, NativeFrame};
@@ -294,24 +297,7 @@ impl Machine {
     }
     fn clear_stops(&mut self) {
         while let Some(stop) = self.stops.pop_front() {
-            match stop {
-                Stop::After(_, value) | Stop::Done(Ok(value)) => {
-                    crate::value::resource::Values::drain(value);
-                }
-                Stop::Request(Request::Call {
-                    arguments,
-                    environment,
-                    ..
-                }) => {
-                    drop(crate::value::resource::Values(arguments));
-                    for (_, value) in environment {
-                        crate::value::resource::Values::drain(value);
-                    }
-                }
-                Stop::Before(_)
-                | Stop::Done(Err(_))
-                | Stop::Request(Request::File { .. }) => (),
-            }
+            stop.release();
         }
     }
 
@@ -452,18 +438,23 @@ impl Machine {
         program: &mir::Program,
         input: Value,
     ) -> Result<Outcome<Result<Value, Fault>>, InputError> {
+        // A refused input is let go without a deep stack.
+        let mut input = Values(alloc::vec![input]);
         {
             let tables = program.tables.borrow();
             borrowed_input_spot(program, &tables)?;
         }
         let line = program.bodies[program.main].node;
         let program = self.open(program);
-        if let Err(reason) = self.admit_input(&program, &input) {
+        if let Err(reason) = self.admit_input(&program, &input.0[0]) {
             self.end();
             return Ok(Outcome::Done(Err(Self::fault(&program, line, reason))));
         }
         self.clear_input();
-        self.input = Some(Input::Owed { value: input, line });
+        self.input = Some(Input::Owed {
+            value: input.take(0),
+            line,
+        });
         Ok(self.advance(&program))
     }
 
@@ -599,7 +590,8 @@ impl Machine {
             mut site,
         } = self.waiting.take().expect("a host request is owed");
         match reply {
-            Reply::Value(_) if refused => {
+            Reply::Value(value) if refused => {
+                value.map(Value::release).ok();
                 site.reason = Reason::Budget;
                 Err(site)
             }
@@ -614,6 +606,7 @@ impl Machine {
                     Err(reason) => Some(reason),
                 };
                 if let Some(reason) = reason {
+                    value.release();
                     site.reason = reason;
                     return Err(site);
                 }
@@ -762,6 +755,7 @@ impl Machine {
                 ) {
                     Ok(guarded) => Some(guarded),
                     Err(reason) => {
+                        input.release();
                         return self.settle(
                             program,
                             Err(Self::fault(program, line, reason)),

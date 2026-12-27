@@ -80,12 +80,23 @@ pub enum Phase {
     Ended,
 }
 
+/// A value the adapter keeps, perhaps longer than the run does. It is let go
+/// by [`Value::release`], as a list of itself needs.
+#[derive(Clone, Debug)]
+struct Held(Value);
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        std::mem::replace(&mut self.0, Value::Unit).release();
+    }
+}
+
 /// What the run last did at each pipe: the value it fed the pipe, the
 /// value the pipe gave, and whether that value is the latest.
 #[derive(Clone, Debug, Default)]
 struct PipeState {
-    input: Option<Value>,
-    output: Option<Value>,
+    input: Option<Held>,
+    output: Option<Held>,
     locked: bool,
     done: bool,
 }
@@ -152,7 +163,7 @@ pub struct Debuggee {
     /// How many of `effects` come before the place where the run is.
     calls: usize,
     /// The last value written under each node on the left of a pipe.
-    seen: BTreeMap<usize, Value>,
+    seen: BTreeMap<usize, Held>,
     states: BTreeMap<usize, PipeState>,
     /// Each body frame's line and pipe, outermost first. A stop changes
     /// the innermost only, so the kept moments share the others.
@@ -407,8 +418,10 @@ impl Debuggee {
             self.send_lines(out);
             match stop {
                 Stop::Before(node) => self.at(node, None, out),
-                Stop::After(node, value) => self.at(node, Some(value), out),
-                Stop::Request(request) => self.call(&request, out),
+                Stop::After(node, value) => {
+                    self.at(node, Some(Held(value)), out);
+                }
+                Stop::Request(request) => self.call(request, out),
                 Stop::Done(Ok(value)) => {
                     let line = {
                         let view = self.view();

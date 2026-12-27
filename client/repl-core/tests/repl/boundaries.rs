@@ -208,6 +208,38 @@ fn denied_and_unhosted_calls_report_fault_end_before_diagnostics() {
         .contains("error[RUN008] run.host: host: no host for commands.ping"));
 }
 
+/// The run that a refused call ends lets go of the `with` value first, so the
+/// REPL is the last to hold it. A debug build has no room here for a frame
+/// for each of the 10,000 layers.
+#[test]
+fn a_refused_call_inside_a_deep_with_block_needs_no_deep_stack() {
+    let run = || {
+        let mut repl = Repl::new();
+        let sources = [("commands", "pub ping: Integer -> Integer")];
+        written(test_host_sources(&mut repl, "host", &sources).unwrap());
+        let lines = "\
+type Nest: Vec<Nest> where (len self) < 5
+
+zero: Nest = []
+
+ten: Vec<Integer> = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+
+one: Nest -> Nest = l => ten | fold l (a i => [a])
+
+two: Nest -> Nest = l => ten | fold l (a i => one a)
+
+three: Nest -> Nest = l => ten | fold l (a i => two a)
+
+with k (ten | fold zero (a i => three a)) { ping 1 }
+
+";
+        let text = written(test_feed(&mut repl, lines.as_bytes()));
+        assert!(text.contains("no host for commands.ping"), "{text}");
+    };
+    let small = std::thread::Builder::new().stack_size(512 * 1024);
+    small.spawn(run).unwrap().join().unwrap();
+}
+
 #[test]
 fn checking_queries_and_file_waits_do_not_fake_runtime_boundaries() {
     let mut repl = Repl::new();

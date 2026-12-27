@@ -23,8 +23,15 @@ pub(in crate::work) struct TimerPending {
 pub(super) struct EngineOwner {
     association: Association,
     schema: TimeReply,
-    _request: Request,
+    request: Request,
     _code: Executable,
+}
+
+impl Drop for EngineOwner {
+    fn drop(&mut self) {
+        let stem = String::new();
+        std::mem::replace(&mut self.request, Request::File { stem }).release();
+    }
 }
 
 impl Execution {
@@ -107,7 +114,7 @@ impl Running {
             Some(Box::new(EngineOwner {
                 association: association(id),
                 schema: schema.clone(),
-                _request: request,
+                request,
                 _code: self.code.clone(),
             }) as Box<dyn core::any::Any>)
         };

@@ -274,9 +274,12 @@ impl Execution<'_> {
                 })
                 .is_err()
                 {
-                    reply = Reply::Value(Err(
-                        "the reply exceeds the data transport".into(),
-                    ));
+                    let refusal = "the reply exceeds the data transport";
+                    let refusal = Reply::Value(Err(refusal.into()));
+                    let refused = core::mem::replace(&mut reply, refusal);
+                    if let Reply::Value(Ok(value)) = refused {
+                        value.release();
+                    }
                 }
             }
         }

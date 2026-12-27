@@ -573,6 +573,9 @@ impl Scope {
         self.checkpoint(i);
         if self.entries[i].end.is_some() {
             host.state.borrow_mut().active_scope = None;
+            // The time ended during this step and the machine is abandoned,
+            // so nothing else may hold the value of the stop.
+            stop.release();
             return Ok(());
         }
         let mut running = handle.borrow_mut();
@@ -806,6 +809,19 @@ fn abort<T>(host: &Host, error: Refusal) -> Result<T, Refusal> {
 impl Drop for Scope {
     fn drop(&mut self) {
         self.stop(Cause::ScopeExit);
+        // A plain drop of these values could need a deep stack.
+        for entry in self.entries.drain(..) {
+            if let Some(TaskEnd::Computed { value, .. }) = entry.end {
+                value.release();
+            }
+        }
+        for failure in self.failures.drain(..) {
+            if let FailureClassification::RecoverableErr { payload, .. } =
+                failure
+            {
+                payload.release();
+            }
+        }
     }
 }
 

@@ -12,7 +12,7 @@ use crate::{
     hir::{self, owned::Forest, Type},
     mir,
     mir::Statement,
-    value::{typework, Value},
+    value::{resource::Values, typework, Value},
 };
 
 impl Machine {
@@ -36,6 +36,8 @@ impl Machine {
         program: &mir::Program,
         input: Value,
     ) -> Result<(), InputError> {
+        // A refused input is let go without a deep stack.
+        let mut input = Values(alloc::vec![input]);
         {
             let tables = program.tables.borrow();
             super::borrowed_input_spot(program, &tables)?;
@@ -43,14 +45,17 @@ impl Machine {
         let line = program.bodies[program.main].node;
         self.begin(program);
         let program = self.joined();
-        if let Err(reason) = self.admit_input(&program, &input) {
+        if let Err(reason) = self.admit_input(&program, &input.0[0]) {
             self.end();
             self.queue(Some(Outcome::Done(Err(Self::fault(
                 &program, line, reason,
             )))));
             return Ok(());
         }
-        self.input = Some(Input::Owed { value: input, line });
+        self.input = Some(Input::Owed {
+            value: input.take(0),
+            line,
+        });
         Ok(())
     }
 

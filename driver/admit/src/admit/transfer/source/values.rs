@@ -299,7 +299,7 @@ impl Product for crate::value::Value {
 }
 
 product_struct!(FrozenBig, crate::value::BigInt, { negative: bool, magnitude: crate::token::Magnitude });
-product_struct!(FrozenRecord, crate::value::Record, { meaning: usize, constructor: usize, fields: Vec<crate::value::Value> });
+product_struct!(FrozenRecord, crate::value::Record, { meaning: usize, constructor: usize, fields: Vec<crate::value::Value> }, drop);
 product_struct!(FrozenClosure, crate::value::Closure, {
     body: usize, captures: Vec<crate::value::Value>, meanings: Vec<crate::hir::Type>,
     filled: Vec<crate::value::Value>, guards: Vec<crate::value::Guard>,

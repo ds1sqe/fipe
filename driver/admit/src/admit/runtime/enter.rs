@@ -362,9 +362,11 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
         limits: super::RunLimits,
         external_run: bool,
     ) -> Result<(), RunError> {
-        let entered =
-            self.prove_entry(code, input.as_ref(), limits, external_run)?;
-        self.install_entry(entered, input, external_run);
+        let mut input = input.map(RetainedEntry);
+        let value = input.as_ref().map(|input| &input.0);
+        let entered = self.prove_entry(code, value, limits, external_run)?;
+        let value = input.as_mut().map(RetainedEntry::take);
+        self.install_entry(entered, value, external_run);
         Ok(())
     }
 
