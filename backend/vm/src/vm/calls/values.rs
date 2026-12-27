@@ -413,7 +413,7 @@ impl Machine {
                     guards: beyond,
                 },
                 back,
-                result: remaining_shape,
+                result: remaining_shape.map(Rc::new),
             }));
             Return::Resume
         };

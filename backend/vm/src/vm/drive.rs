@@ -8,7 +8,7 @@ use super::{
     Fault, Flow, Machine, Return,
 };
 use crate::{hir, mir, value::Value};
-use alloc::vec::Vec;
+use alloc::{rc::Rc, vec::Vec};
 
 /// Where a native frame answers, its call site, and its call's result
 /// type.
@@ -74,7 +74,7 @@ impl Machine {
                     return Err(invalid());
                 };
                 let mut values = crate::value::resource::Values(
-                    alloc::rc::Rc::try_unwrap(values).map_err(|_| invalid())?,
+                    Rc::try_unwrap(values).map_err(|_| invalid())?,
                 );
                 let end = arity.checked_add(1).ok_or_else(invalid)?;
                 let shape = program.bodies.get(body).ok_or_else(invalid)?;
@@ -138,9 +138,13 @@ impl Machine {
                 globals: &self.globals,
                 result: frame
                     .result
-                    .as_ref()
+                    .as_deref()
                     .map(super::shape::InvocationShape::result),
-                shape: if checked { frame.result.as_ref() } else { None },
+                shape: if checked {
+                    frame.result.as_deref()
+                } else {
+                    None
+                },
                 checked,
                 work: &work,
             };
@@ -187,7 +191,7 @@ impl Machine {
             node: start.node,
             pending,
             back: start.back,
-            result: start.result,
+            result: start.result.map(Rc::new),
         }));
         self.resume(program, None)
     }
@@ -264,7 +268,7 @@ impl Machine {
                     node,
                     pending: Pending::Global(definition),
                     back,
-                    result: shape,
+                    result: shape.map(Rc::new),
                 }));
                 self.frames.push(Frame::Body(BodyFrame::new(
                     program,

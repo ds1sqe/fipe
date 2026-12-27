@@ -125,6 +125,7 @@ panic = "abort"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fipe_copy_each_step)"] }
 
 [workspace.lints.clippy]
 excessive_nesting = "warn"

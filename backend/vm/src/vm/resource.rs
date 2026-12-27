@@ -269,6 +269,49 @@ fn copy_closure_mode(
     })
 }
 
+/// The same type for a second owner. Every type that a copy of a machine
+/// does not share is copied here: without recursion, and outside the charge
+/// and the limits of a run.
+#[must_use]
+pub fn copy_type(ty: &Type) -> Type {
+    let tables = hir::Tables::default();
+    materialize(ty, &[], &[], &tables, &Work::new(None), &mut Ok)
+        .ok()
+        .and_then(|mut copied| copied.0.pop())
+        .expect("a copy without a limit")
+}
+/// The same predicates for a second owner, copied without recursion.
+pub(super) fn copy_predicates(predicates: &[Predicate]) -> Vec<Predicate> {
+    let tables = hir::Tables::default();
+    let work = Work::new(None);
+    let mut copied = hir::owned::Predicates::default();
+    for predicate in predicates {
+        copied.0.append(
+            &mut copy_predicate(predicate, &tables, &work)
+                .expect("a copy without a limit")
+                .0,
+        );
+    }
+    core::mem::take(&mut copied.0)
+}
+/// A second closure with the parts of `closure`, copied without recursion.
+pub(super) fn copy_closure(
+    closure: &crate::value::Closure,
+) -> crate::value::Closure {
+    crate::value::Closure {
+        body: closure.body,
+        captures: closure.captures.clone(),
+        meanings: closure.meanings.iter().map(copy_type).collect(),
+        filled: closure.filled.clone(),
+        guards: copy_guards(
+            &closure.guards,
+            &hir::Tables::default(),
+            &Work::new(None),
+        )
+        .expect("a copy without a limit"),
+    }
+}
+
 impl Frozen {
     fn issued_stamp(
         &self,

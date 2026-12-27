@@ -687,7 +687,7 @@ pub fn begin_retained_call(
     let call = RetainedCall {
         root,
         input,
-        shape,
+        shape: Rc::new(shape),
         modules,
     };
     if let Some(input) = &call.input {

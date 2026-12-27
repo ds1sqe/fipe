@@ -5,6 +5,7 @@
 use super::{
     natives::{Ctx, Step},
     pending::{member_call, written_presence as written_row},
+    resource::copy_type,
 };
 use crate::hir::Derived;
 use crate::{
@@ -63,7 +64,7 @@ impl Drop for Build {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(super) enum Shape {
     Tuple,
     Array(usize),
@@ -73,6 +74,62 @@ pub(super) enum Shape {
     },
     /// The one type a default is asked of.
     Top,
+}
+
+impl Clone for Build {
+    fn clone(&self) -> Self {
+        Self {
+            shape: self.shape.clone(),
+            parts: self.parts.iter().map(copy_type).collect(),
+            built: self.built.clone(),
+        }
+    }
+}
+
+impl Clone for Walk {
+    fn clone(&self) -> Self {
+        let copied = |types: &Option<Forest>| {
+            let types = types.as_ref()?;
+            Some(Forest(types.0.iter().map(copy_type).collect()))
+        };
+        match self {
+            Self::Eq { work } => Self::Eq {
+                work: work
+                    .iter()
+                    .map(|(a, b, ty)| (a.clone(), b.clone(), copied(ty)))
+                    .collect(),
+            },
+            Self::Cmp { work } => Self::Cmp {
+                work: work
+                    .iter()
+                    .map(|item| match item {
+                        Order::Pair(a, b, ty) => {
+                            Order::Pair(a.clone(), b.clone(), copied(ty))
+                        }
+                        Order::Decided(order) => Order::Decided(*order),
+                    })
+                    .collect(),
+            },
+            Self::Show {
+                work,
+                out,
+                argument,
+            } => Self::Show {
+                work: work
+                    .iter()
+                    .map(|piece| match piece {
+                        Piece::Value(value, argument, ty) => {
+                            Piece::Value(value.clone(), *argument, copied(ty))
+                        }
+                        Piece::Text(text) => Piece::Text(text.clone()),
+                    })
+                    .collect(),
+                out: out.clone(),
+                argument: *argument,
+            },
+            Self::Default { work } => Self::Default { work: work.clone() },
+        }
+    }
 }
 
 impl Drop for Walk {

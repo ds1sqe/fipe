@@ -25,7 +25,7 @@ pub enum After {
 
 /// A composite predicate in progress: the stack of combinators above
 /// the leaf being decided.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Run {
     stack: Vec<Node>,
     value: Value,
@@ -43,6 +43,16 @@ enum RunRoot {
     Owned(crate::hir::owned::Predicates),
     Guard(super::pending::GuardJob),
 }
+impl Clone for RunRoot {
+    fn clone(&self) -> Self {
+        match self {
+            Self::Owned(forest) => Self::Owned(crate::hir::owned::Predicates(
+                super::resource::copy_predicates(&forest.0),
+            )),
+            Self::Guard(job) => Self::Guard(job.clone()),
+        }
+    }
+}
 impl RunRoot {
     fn predicate(&self) -> &Predicate {
         match self {
@@ -56,6 +66,15 @@ struct Node {
     kind: Kind,
     parts: Vec<Predicate>,
     next: usize,
+}
+impl Clone for Node {
+    fn clone(&self) -> Self {
+        Self {
+            kind: self.kind,
+            parts: super::resource::copy_predicates(&self.parts),
+            next: self.next,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

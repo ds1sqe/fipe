@@ -31,6 +31,13 @@ impl Machine {
     /// One step of the top frame.
     #[doc(hidden)]
     pub fn step(&mut self, program: &mir::Program) -> Result<Flow, Fault> {
+        // For tests only (`scripts/ci.sh features`): each step runs on a copy
+        // while the machine it was taken of still holds every value.
+        #[cfg(fipe_copy_each_step)]
+        let _before = {
+            let copy = self.copy();
+            core::mem::replace(self, copy)
+        };
         match self.frames.last() {
             Some(Frame::Body(_)) => self.step_body(program),
             Some(Frame::Native(_)) => self.resume(program, None),

@@ -26,3 +26,26 @@ fn nested_once_final_owners_drop_without_recursive_native_destruction() {
         .join()
         .unwrap();
 }
+
+/// The last step puts the arguments into the closure, and stops with an
+/// error when another frame holds that closure too.
+#[test]
+fn a_copy_of_a_partial_application_has_a_closure_of_its_own() {
+    let closure = Rc::new(crate::value::Closure {
+        body: 0,
+        captures: Vec::new(),
+        meanings: Vec::new(),
+        filled: alloc::vec![Value::Int(7)],
+        guards: Vec::new(),
+    });
+    let original = Arguments::partial(closure, GuardJobs::default()).unwrap();
+    let copy = original.clone();
+    for mut arguments in [original, copy] {
+        assert_eq!(arguments.values, [Value::Int(7)]);
+        let Some(ArgumentsFinish::Partial(closure)) = &mut arguments.finish
+        else {
+            panic!("a copy ends as the original does")
+        };
+        assert!(Rc::get_mut(closure).is_some());
+    }
+}

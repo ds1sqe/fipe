@@ -162,6 +162,12 @@ case "$mode" in
         RUSTFLAGS="-D warnings" cargo_ci check -p fipe-host-runtime --features test-support --lib --locked --offline
         RUSTFLAGS="-D warnings" cargo_ci check -p fipe-host-runtime --features test-support --all-targets --locked --offline
         cargo_ci check -p fipe-host-runtime --no-default-features --features runner --locked --offline
+        # Every step then runs on a copy of the machine. A machine that waits
+        # for a reply takes no step: `tests/checkpoint.rs` covers it.
+        RUSTFLAGS="-D warnings --cfg fipe_copy_each_step" cargo_ci test \
+            -p fipe-vm -p fipe-check -p fipe-admit --lib --locked --offline --no-fail-fast
+        RUSTFLAGS="-D warnings --cfg fipe_copy_each_step" cargo_ci test \
+            -p fipe --no-default-features --test vm --test checkpoint --locked --offline --no-fail-fast
         for feature in native-io data; do
             expect_rejection 'the `native-io` and `data` features, on by default, are Unix only' \
                 check -p fipe-host-runtime --lib --no-default-features --features "$feature" \

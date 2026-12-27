@@ -16,10 +16,12 @@ use crate::{
 };
 pub use admitted::Admitted;
 use alloc::{rc::Rc, vec::Vec};
+pub use checkpoint::Checkpoint;
 pub use external::ExternalCall;
 use external::ExternalSite;
 
 mod admitted;
+mod checkpoint;
 mod drive;
 mod enter;
 mod external;
@@ -405,6 +407,8 @@ mod bounds_tests;
 mod caller_tests;
 #[cfg(test)]
 mod checkpoint_tests;
+#[cfg(test)]
+mod deep_checkpoint_tests;
 #[cfg(test)]
 mod dispatch_tests;
 #[cfg(test)]

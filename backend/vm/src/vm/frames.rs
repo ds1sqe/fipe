@@ -2,7 +2,7 @@
 use super::{pending::Pending, Return};
 use crate::value::typework;
 use crate::{hir, mir, value::Value};
-use alloc::vec::Vec;
+use alloc::{rc::Rc, vec::Vec};
 
 /// A frame of the run: a body being stepped, or a native that is
 /// waiting on a call it made.
@@ -67,6 +67,35 @@ impl Frames {
         Self(Vec::new())
     }
 
+    /// The frames of a machine in the same state. Only the types a body
+    /// frame carries are copied, without recursion and outside the charge
+    /// of the run.
+    pub(super) fn copy(&self) -> Self {
+        let frames = self.0.iter().map(|frame| match frame {
+            Frame::Body(frame) => Frame::Body(BodyFrame {
+                body: frame.body,
+                block: frame.block,
+                statement: frame.statement,
+                locals: frame.locals.clone(),
+                captures: frame.captures.clone(),
+                meanings: frame
+                    .meanings
+                    .iter()
+                    .map(super::resource::copy_type)
+                    .collect(),
+                back: frame.back,
+                announced: frame.announced,
+            }),
+            Frame::Native(frame) => Frame::Native(NativeFrame {
+                node: frame.node,
+                pending: frame.pending.clone(),
+                back: frame.back,
+                result: frame.result.clone(),
+            }),
+        });
+        Self(frames.collect())
+    }
+
     /// Shadows `Vec::clear`, so each body frame is released.
     pub(super) fn clear(&mut self) {
         for frame in self.0.drain(..) {
@@ -96,7 +125,7 @@ pub struct NativeFrame {
     /// every move of the frame reads; `None` for a frame no call typed
     /// (a test, an application, a walk another native asked for).
     #[doc(hidden)]
-    pub result: Option<super::shape::InvocationShape>,
+    pub result: Option<Rc<super::shape::InvocationShape>>,
 }
 
 impl NativeFrame {

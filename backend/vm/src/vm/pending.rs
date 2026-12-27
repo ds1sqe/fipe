@@ -34,7 +34,7 @@ impl GuardJob {
         &self.owner.guards[self.index]
     }
 }
-#[derive(Default, Debug)]
+#[derive(Clone, Default, Debug)]
 pub struct GuardJobs {
     owner: Option<Rc<crate::value::Closure>>,
     indices: alloc::vec::IntoIter<(usize, usize)>,
@@ -106,8 +106,36 @@ pub enum Pending {
     Global(usize),
 }
 
+impl Clone for Pending {
+    /// The same state for the frame of a copied machine, which stands
+    /// between two steps.
+    fn clone(&self) -> Self {
+        match self {
+            Self::Apply { rest, guards } => Self::Apply {
+                rest: rest.clone(),
+                guards: guards.clone(),
+            },
+            Self::Map(map) => Self::Map(map.clone()),
+            Self::Fold(fold) => Self::Fold(fold.clone()),
+            Self::Filter(filter) => Self::Filter(filter.clone()),
+            Self::Then(call) => Self::Then(call.clone()),
+            Self::Sum(sum) => Self::Sum(sum.clone()),
+            Self::Walk(walk) => Self::Walk(walk.clone()),
+            Self::Predicate(run) => Self::Predicate(run.clone()),
+            Self::Arguments(arguments) => Self::Arguments(arguments.clone()),
+            Self::Sort(sort) => Self::Sort(sort.clone()),
+            Self::Count(count) => Self::Count(count.clone()),
+            Self::Once(None) => Self::Once(None),
+            Self::Once(Some(_)) => {
+                unreachable!("the step that starts the frame makes the call")
+            }
+            Self::Global(definition) => Self::Global(*definition),
+        }
+    }
+}
+
 /// Ordered guards retain the current value of every spot between tests.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Arguments {
     values: Vec<Value>,
     guards: GuardJobs,
@@ -120,6 +148,18 @@ pub struct Arguments {
 enum ArgumentsFinish {
     Tuple,
     Partial(Rc<crate::value::Closure>),
+}
+
+impl Clone for ArgumentsFinish {
+    /// The last step writes into the closure, so each copy owns one.
+    fn clone(&self) -> Self {
+        match self {
+            Self::Tuple => Self::Tuple,
+            Self::Partial(closure) => {
+                Self::Partial(Rc::new(super::resource::copy_closure(closure)))
+            }
+        }
+    }
 }
 
 impl Arguments {
@@ -261,7 +301,7 @@ impl Pending {
 }
 
 /// `map` over a sequence, a `Maybe` or a `Result`.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Map {
     function: Value,
     items: Rc<Vec<Value>>,
@@ -271,7 +311,7 @@ pub struct Map {
     wrap: Option<(usize, usize)>,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Fold {
     function: Value,
     items: Rc<Vec<Value>>,
@@ -279,7 +319,7 @@ pub struct Fold {
     acc: Value,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Filter {
     function: Value,
     items: Rc<Vec<Value>>,

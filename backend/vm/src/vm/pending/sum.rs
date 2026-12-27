@@ -11,7 +11,7 @@ use crate::{
 };
 use alloc::{rc::Rc, vec::Vec};
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Sum {
     items: Rc<Vec<Value>>,
     index: usize,

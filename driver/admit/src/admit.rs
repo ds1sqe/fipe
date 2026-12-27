@@ -31,7 +31,9 @@ pub use producer::{
     CheckedAccepted, CheckedReport, CheckedSession, CheckedWithdrawal,
     Executable, Scripts,
 };
-pub use runtime::{Admitted, CheckedMachine, ExternalCall, RunView};
+pub use runtime::{
+    Admitted, CheckedMachine, Checkpoint, ExternalCall, RunView,
+};
 pub use transfer::{ImportFailure, TransferPacket, TransferRoot};
 
 pub use crate::typed::contract::{

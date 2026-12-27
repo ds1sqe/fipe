@@ -14,7 +14,8 @@ pub fn replace_pending_result(
     machine: &mut super::Machine,
     result: Type,
 ) -> Type {
-    let shape = machine.waiting.as_mut().unwrap().shape.as_mut().unwrap();
+    let owed = machine.waiting.as_mut().unwrap();
+    let shape = Rc::get_mut(owed.shape.as_mut().unwrap()).unwrap();
     core::mem::replace(&mut shape.types.0[shape.arity], result)
 }
 

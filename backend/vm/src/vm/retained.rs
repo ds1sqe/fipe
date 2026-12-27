@@ -13,11 +13,11 @@ use crate::{
 use alloc::{rc::Rc, vec::Vec};
 
 /// A checked entry consumed after its selected initializers, in place of main.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct RetainedCall {
     pub root: crate::value::Value,
     pub input: Option<crate::value::Value>,
-    pub shape: InvocationShape,
+    pub shape: Rc<InvocationShape>,
     pub modules: alloc::vec::Vec<bool>,
 }
 impl RetainedCall {

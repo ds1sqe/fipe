@@ -18,6 +18,7 @@ mod budget;
 #[doc(hidden)]
 pub mod calls;
 mod casts;
+mod copy;
 #[doc(hidden)]
 pub mod defaults;
 #[doc(hidden)]
@@ -67,7 +68,7 @@ pub use natives::Natives;
 
 /// Host input over the run in progress: owed to the function the last
 /// line of node `line` makes, or applied to it.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 #[doc(hidden)]
 pub enum Input {
     Owed { value: Value, line: usize },
@@ -83,7 +84,7 @@ pub enum Stage {
     Main,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 #[doc(hidden)]
 pub struct EnvironmentEntry {
     pub key: usize,
@@ -205,12 +206,12 @@ pub enum Return {
 
 /// A host call waiting on its reply: where the value goes, the call's
 /// node, and the type its declaration gives the value at this call.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 #[doc(hidden)]
 pub struct Owed {
     back: Return,
-    pub expected: resource::Frozen,
-    pub shape: Option<shape::InvocationShape>,
+    pub expected: Rc<resource::Frozen>,
+    pub shape: Option<Rc<shape::InvocationShape>>,
     pub refused: bool,
     pub site: Fault,
 }
@@ -805,8 +806,8 @@ impl Machine {
             .map_err(|reason| Self::fault(program, node, reason))?;
         self.waiting = Some(Owed {
             back,
-            expected,
-            shape: self.has_checked_context().then_some(shape),
+            expected: Rc::new(expected),
+            shape: self.has_checked_context().then(|| Rc::new(shape)),
             refused: false,
             site: Self::fault(program, node, Reason::Budget),
         });
