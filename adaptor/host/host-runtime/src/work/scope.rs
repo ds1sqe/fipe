@@ -812,5 +812,5 @@ impl Drop for Scope {
 #[cfg(all(test, feature = "data"))]
 mod metadata_tests;
 
-#[cfg(all(test, unix, feature = "native-io"))]
+#[cfg(all(test, feature = "native-io"))]
 mod producer_fault_tests;

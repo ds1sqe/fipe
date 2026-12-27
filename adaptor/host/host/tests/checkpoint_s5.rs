@@ -4,6 +4,7 @@
 //! line that runs and is then withdrawn, completed or Faulted, so the
 //! next one starts from the preparation alone and nothing is read or
 //! prepared again.
+#![cfg(unix)]
 use fipe_admit::admit::{
     CheckedAccepted, CheckedMachine, CheckedReport, CheckedSession, HostCall,
     Limits, Offer, OfferLimits, Offers, ProducerLimits, RunError, RunLimits,

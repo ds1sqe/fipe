@@ -134,9 +134,10 @@ Outside the driver, these consumers use pipeline crates directly.
   declarations and `format` for formatter settings. `ffi` uses
   `semantic` for C providers' declarations.
 - `host-runtime` uses `io`, `base`, `embed` and `value`. The default
-  features `native-io` and `data` each enable `host-contract`. The optional
-  `runner` feature enables it too and adds `ast`, `lex`, `parse`,
-  `semantic`, `hir`, `check`, `library` and `admit` to load and check work.
+  features `native-io` and `data` are Unix only and each enable
+  `host-contract`. `host` uses neither. The optional `runner` feature
+  enables it too and adds `ast`, `lex`, `parse`, `semantic`, `hir`,
+  `check`, `library` and `admit` to load and check work.
   It brings in `vm` indirectly. Otherwise keep `admit` and `vm` out of
   normal host adaptor dependency trees.
 - `host-runner`, `repl-core`, `lsp`, `dap` and `native` use `lex`,
@@ -405,11 +406,13 @@ manifest and lockfile as well as registry access and cached inputs.
 Review manifests and scripts for unnecessary rebuilds. Use one panic
 strategy per profile and one feature set per crate across normal builds.
 The [Linux REPL](#platform-checks) overrides the dev panic strategy.
-Normal builds vary by the root `cli` feature, the optional work runner, the
-REPL platforms and `fipe-io`. Built alone, `fipe-io` has only its default
-features. The standard host enables `std` through `fipe-host-runtime`.
+Normal builds vary by the root `cli` feature, the features of
+`fipe-host-runtime`, the REPL platforms and `fipe-io`. Built alone,
+`fipe-io` has only its default features. The standard host enables `std`
+through `fipe-host-runtime`.
 CI's `features` mode also checks `fipe-host-runtime` without default
-features and, separately, with `test-support` enabled.
+features and, separately, with `test-support` enabled. It checks that
+`native-io` and `data` each stop a Windows build with the intended error.
 
 Do not link Rust crates dynamically. Keep features, build scripts,
 `include_str!` and generic code instantiated per host or per caller
@@ -490,12 +493,12 @@ selected packages have no matching integration target.
 `cargo test -p fipe --test tour --locked --offline` checks the README,
 tour and agent guide's Fipe snippets against the standard host.
 
-`scripts/test.sh -p fipe-host-runtime` tests the engine with default
-features. On Unix, add the checked work tests with
+On Unix, `scripts/test.sh -p fipe-host-runtime` tests the engine with
+default features. Add the checked work tests with
 `cargo test -p fipe-host-runtime --features runner --locked --offline`.
 Workspace tests enable `runner` through the development dependencies
-of `fipe-host`. The work module and all four runner integration targets
-are Unix-only.
+of `fipe-host` on Unix. Elsewhere, add `--no-default-features` to the
+`cargo test` command, because both default features are Unix only.
 
 ### Platform checks
 
@@ -667,6 +670,7 @@ memory ABI, persisted-session format or cross-version native codec is promised.
 | Core/embedding/VM, CLI, LSP and DAP | `x86_64-unknown-linux-gnu` | Linux floor compilation; release runtime checks remain required |
 | Core/embedding/VM, CLI, LSP and DAP | `x86_64-pc-windows-msvc` | Windows runtime qualification pending |
 | Core/embedding/VM, CLI, LSP and DAP | `aarch64-apple-darwin`, `x86_64-apple-darwin` | Both macOS runtime qualifications pending |
+| `fipe-host-runtime` features `native-io` and `data` | Unix | On by default; a compile error elsewhere. The other parts of the crate also compile for Windows |
 | Native and LLVM executables | `x86_64-unknown-linux-gnu` only | Match compiler and runtime versions exactly; release artifact checks required |
 | `fipe` without default features and `fipe-repl-core` | `no_std` + `alloc` | Bare-metal compilation checks; allocator, executable and hardware execution are host responsibilities |
 | `fipe-repl` alternative `linux` feature | x86-64 Linux only | See [platform checks](#platform-checks) |

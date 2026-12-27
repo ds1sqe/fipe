@@ -1,5 +1,4 @@
 //! Task clock readings, deadline admission, cancellation and fault recovery.
-#![cfg(unix)]
 use fipe_host_runtime::{
     time::{ClockSource, Error},
     work::{

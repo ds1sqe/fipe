@@ -1,5 +1,3 @@
-#![cfg(unix)]
-
 use fipe_host_runtime::work::{
     Context, Host, Limits, Progress, Refusal, Selection, TimeGroups,
 };

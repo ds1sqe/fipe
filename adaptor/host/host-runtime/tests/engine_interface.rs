@@ -1,4 +1,3 @@
-#![cfg(unix)]
 use fipe_host_runtime::{
     time::ClockSource,
     work::{

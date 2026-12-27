@@ -166,4 +166,4 @@ fipe-codegen-x64-elf = { version = "=0.2.8-dev", path = "backend/codegen-x64-elf
 fipe-repl-core = { version = "=0.2.8-dev", path = "client/repl-core" }
 fipe-repl = { version = "=0.2.8-dev", path = "client/repl" }
 fipe-io = { version = "=0.2.8-dev", path = "adaptor/host/io" }
-fipe-host-runtime = { version = "=0.2.8-dev", path = "adaptor/host/host-runtime" }
+fipe-host-runtime = { version = "=0.2.8-dev", path = "adaptor/host/host-runtime", default-features = false }

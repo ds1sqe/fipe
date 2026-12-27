@@ -162,6 +162,11 @@ case "$mode" in
         RUSTFLAGS="-D warnings" cargo_ci check -p fipe-host-runtime --features test-support --lib --locked --offline
         RUSTFLAGS="-D warnings" cargo_ci check -p fipe-host-runtime --features test-support --all-targets --locked --offline
         cargo_ci check -p fipe-host-runtime --no-default-features --features runner --locked --offline
+        for feature in native-io data; do
+            expect_rejection 'the `native-io` and `data` features, on by default, are Unix only' \
+                check -p fipe-host-runtime --lib --no-default-features --features "$feature" \
+                --target x86_64-pc-windows-msvc --locked --offline
+        done
         cargo_ci build -p fipe-repl --no-default-features --features linux --locked --offline \
             --config 'profile.dev.panic="abort"'
         expect_rejection 'enable one platform feature: `std` or `linux`' \

@@ -4,6 +4,8 @@
 //! Scope and Execution. `native-io` adds File/Stream reads, retained native
 //! storage and byte views; `data` independently adds the data registry and
 //! metadata requests. Both facets are on by default for existing consumers.
+//! They are Unix only: with either one on, the crate does not compile for
+//! another platform. All other parts exist on every std platform.
 //! Application scenarios and the single-read Driver live in the fixture. The
 //! off-by-default `test-support` feature exposes fixture fault/probe controls.
 #![cfg_attr(
@@ -29,7 +31,7 @@ let _ = fipe_host_runtime::Retirement::drain_failed;
 "
 )]
 #![cfg_attr(
-    all(unix, feature = "data", not(feature = "test-support")),
+    all(feature = "data", not(feature = "test-support")),
     doc = r"
 These controls exist only with the `test-support` feature:
 
@@ -44,7 +46,7 @@ let _ = fipe_host_runtime::work::MetadataReply::universal_positive;
 "
 )]
 #![cfg_attr(
-    all(unix, feature = "data"),
+    feature = "data",
     doc = r"
 The source-declaration length probe is private to unit tests, regardless of
 the `test-support` feature; declarations do not establish a runtime length.
@@ -61,6 +63,12 @@ let _ = fipe_host_runtime::data::declared_length;
 // Guards are held across the whole state transition they protect; the
 // suggested early drops would split those updates.
 #![allow(clippy::significant_drop_tightening)]
+
+#[cfg(all(not(unix), any(feature = "native-io", feature = "data")))]
+compile_error!(
+    "the `native-io` and `data` features, on by default, are Unix only"
+);
+
 pub mod time;
 
 #[cfg(feature = "native-io")]
@@ -69,15 +77,13 @@ mod native_io;
 pub use native_io::*;
 
 /// Bounded, application-owned completion example.
-#[cfg(unix)]
 pub mod work;
 
 pub mod buffer;
 
 /// Caller io budgets over the shared accounting Books.
-#[cfg(unix)]
 pub mod io;
 
 /// Fixed typed record and revision-bound views.
-#[cfg(all(unix, feature = "data"))]
+#[cfg(feature = "data")]
 pub mod data;
