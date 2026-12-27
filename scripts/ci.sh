@@ -150,6 +150,7 @@ case "$mode" in
         cargo_ci run -p fipe --no-default-features --example embed --locked --offline ${profile_arg:+"$profile_arg"}
         cargo_ci run -p fipe --no-default-features --example custom_host --locked --offline ${profile_arg:+"$profile_arg"}
         cargo_ci run -p fipe --no-default-features --example minimal_host --locked --offline ${profile_arg:+"$profile_arg"}
+        cargo_ci run -p fipe --no-default-features --example checkpoint --locked --offline ${profile_arg:+"$profile_arg"}
         ;;
     features)
         fetch

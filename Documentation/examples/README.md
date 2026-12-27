@@ -29,6 +29,7 @@ From the repository root:
 cargo run -p fipe --example embed_checked
 cargo run -p fipe --example custom_host_checked
 cargo run -p fipe --example custom_host_at_call
+cargo run -p fipe --example checkpoint
 ```
 
 [`embed_checked.rs`](../../examples/embed_checked.rs) checks and admits a pure pipeline.
@@ -40,6 +41,9 @@ script under the three
 [times of the check](../runtime-admission.md#when-host-calls-are-checked).
 Replace the literal source with your application's input and handle
 syntax/check errors and Faults instead of using `expect`.
+[`checkpoint.rs`](../../examples/checkpoint.rs) goes back with checkpoints: it
+undoes what a script did to the host's own text buffer, and answers a call that
+waits for review in two ways.
 The legacy [`embed.rs`](../../examples/embed.rs) and
 [`custom_host.rs`](../../examples/custom_host.rs) document the trusted path
 without admission or bound dispatch.
