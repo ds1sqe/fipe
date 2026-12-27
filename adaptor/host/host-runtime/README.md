@@ -21,5 +21,5 @@ running checked work.
 Code that names a runner item selects the feature:
 
 ```toml
-fipe-host-runtime = { version = "=0.2.7", features = ["runner"] }
+fipe-host-runtime = { version = "=0.2.8-dev", features = ["runner"] }
 ```
