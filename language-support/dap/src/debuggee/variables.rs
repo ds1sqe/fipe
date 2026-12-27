@@ -129,7 +129,7 @@ impl Debuggee {
     /// The pipe the stop is at: its mark, the value fed to it, the side
     /// that value is on, whether the stage runs, and the value it gave.
     fn pipe_items(&self, tables: &Tables) -> Option<Vec<(String, Item)>> {
-        let node = self.current?;
+        let node = self.top_node()?;
         let pipe = lines::pipe_of(node, tables, &self.pipes)?;
         let state = self.states.get(&pipe.node);
         let input = state.and_then(|state| state.input.clone());

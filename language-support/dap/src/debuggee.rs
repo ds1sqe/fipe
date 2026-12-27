@@ -131,7 +131,10 @@ pub struct Debuggee {
     states: BTreeMap<usize, PipeState>,
     /// Each body frame's line and pipe, outermost first.
     tracks: Vec<Track>,
-    /// The node of the stop the client sees.
+    /// The node of the last stop or the Fault. `None` when it belongs to a
+    /// frame the client does not see, or to a default of another module: then
+    /// the innermost frame the client sees is at its own statement. Read it
+    /// by [`Debuggee::top_node`].
     current: Option<usize>,
     /// How many of the machine's main-line values were sent.
     sent_lines: usize,
@@ -361,6 +364,7 @@ impl Debuggee {
                     self.phase = Phase::Ended;
                 }
                 Stop::Done(Err(fault)) => {
+                    self.current = self.failed_node(&fault);
                     let description = self.located(&fault);
                     // The conformance host writes a Fault to the error
                     // output; the trace ends with it.

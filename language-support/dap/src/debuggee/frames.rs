@@ -3,7 +3,7 @@ use super::{Debuggee, Phase};
 use crate::protocol::diagnostic;
 use fipe_base::error::cli;
 use fipe_hir::hir::{Kind, Tables};
-use fipe_vm::vm::{self, Frame};
+use fipe_vm::vm::{self, Fault, Frame};
 use serde_json::{json, Value as Json};
 
 impl Debuggee {
@@ -102,20 +102,42 @@ impl Debuggee {
             .rev()
             .enumerate()
             .map(move |(id, frame)| {
-                let body = &view.bodies()[frame.body];
-                let node = if id == 0 {
-                    self.current.unwrap_or(body.node)
-                } else {
-                    let block = &body.blocks[frame.block];
-                    block
-                        .nodes
-                        .get(frame.statement)
-                        .or_else(|| block.nodes.last())
-                        .copied()
-                        .unwrap_or(body.node)
-                };
-                (body.node, node)
+                let definition = view.bodies()[frame.body].node;
+                let top = if id == 0 { self.top_node() } else { None };
+                (definition, top.unwrap_or_else(|| self.statement(frame)))
             })
+    }
+
+    /// The node of the statement a frame is at.
+    fn statement(&self, frame: &vm::BodyFrame) -> usize {
+        let view = self.view();
+        let body = &view.bodies()[frame.body];
+        let block = &body.blocks[frame.block];
+        block
+            .nodes
+            .get(frame.statement)
+            .or_else(|| block.nodes.last())
+            .copied()
+            .unwrap_or(body.node)
+    }
+
+    /// The node the innermost frame the client can see is at.
+    pub(super) fn top_node(&self) -> Option<usize> {
+        self.current.or_else(|| {
+            let top = self.visible_bodies().next_back()?;
+            Some(self.statement(top))
+        })
+    }
+
+    /// The node a Fault happened at, a pipe before a part of its own.
+    pub(super) fn failed_node(&self, fault: &Fault) -> Option<usize> {
+        let view = self.view();
+        let nodes = &view.tables().nodes;
+        let pipes = self.pipes.iter().map(|pipe| pipe.node);
+        pipes.chain(0..nodes.len()).find(|node| {
+            let node = &nodes[*node];
+            (node.namespace, node.span) == (fault.namespace, fault.span)
+        })
     }
 
     /// The namespace shown in the selected stack frame.

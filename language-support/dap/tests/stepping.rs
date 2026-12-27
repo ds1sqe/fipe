@@ -12,6 +12,9 @@ mod common;
 use common::root;
 use std::path::PathBuf;
 
+#[path = "stepping/pause.rs"]
+mod pause;
+
 /// A session with its requests numbered as they are sent.
 struct Client {
     session: Session,

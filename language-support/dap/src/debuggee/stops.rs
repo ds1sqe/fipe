@@ -159,6 +159,7 @@ impl Debuggee {
         value: Option<Value>,
         out: &mut Outgoing,
     ) {
+        self.current = None;
         // Adapter nodes belong to their first creation site, not to a
         // new source arrival. Do not let them overwrite source/pipe state.
         if self.in_receiver_adapter() {
@@ -198,6 +199,7 @@ impl Debuggee {
         let pipe =
             lines::pipe_of(node, tables, &self.pipes).map(|pipe| pipe.node);
         drop(view);
+        self.current = Some(node);
         let (line_entered, pipe_entered) =
             self.arrive(node, before, line, pipe);
         let hits: Vec<u64> =
@@ -216,7 +218,6 @@ impl Debuggee {
             Some("breakpoint")
         };
         if let Some(reason) = reason {
-            self.current = Some(node);
             self.stopped(reason, &hits, out);
         }
     }
