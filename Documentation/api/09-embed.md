@@ -482,6 +482,32 @@ Use explicit abandonment/withdrawal rather than treating `run`, `begin` or
 `withdraw` as a cancellation protocol. No automatic Host cleanup or async token
 API is implied; REPL lifecycle delivery is a separate contract.
 
+## Going back
+
+~~~text
+CheckedMachine::checkpoint(&self) -> Result<Checkpoint, RunError>
+Checkpoint::start(&self, fuel: Option<u64>) -> CheckedMachine
+CheckedSession::checkpoint(&self) -> SessionCheckpoint
+CheckedSession::go_back(&mut self, &SessionCheckpoint) -> Result<(), PrepareError>
+CheckedMachine::take_call(&mut self, RunLimits) -> Result<CallId, RunError>
+~~~
+
+- A machine checkpoint can be taken whenever the host has control. A machine
+  with a program of `begin_external` installed refuses with `InvalidCall`.
+- It holds the machine's state and nothing of the host. No effect is undone.
+- Each start gives a new machine. It refuses the call ids and transfer roots of
+  every other machine. A waiting call is reported again, not dispatched.
+- A session goes back to its own checkpoints only, and gives
+  `InvalidTicket` for another's. A session and its machine go back together.
+- After `go_back`, a resource made before it is refused as a reply
+  (`InvalidReply`) and in the value of a line (`ValueProof`; a machine with
+  `at_call` takes it there). A script can still pass it to a host call.
+- `take_call` marks the waiting call dispatched and runs no handler. The reply
+  is checked as one of a handler.
+
+The items document the details; [Going back](../embedding.md#going-back) is the
+guide.
+
 ## Offer a Rust function
 
 Offer a member as a Rust function when its types are plain. The function takes

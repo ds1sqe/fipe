@@ -4,6 +4,11 @@
 
 extern crate alloc;
 
+// The Rust programs of the guide for hosts run as documentation tests.
+#[cfg(doctest)]
+#[doc = include_str!("../Documentation/embedding.md")]
+struct EmbeddingGuide;
+
 pub use fipe_admit::admit;
 pub use fipe_analysis::analysis;
 pub use fipe_ast::ast;

@@ -10,6 +10,7 @@ use fipe::{
     check,
     decl::Declarations,
     embed::{Outcome, Reply, Request},
+    library::{self, Source},
     value::{Reason, Value},
     vm::Stop,
 };
@@ -20,6 +21,39 @@ type Machine = CheckedMachine<'static, (), ()>;
 fn session() -> CheckedSession {
     CheckedSession::new(
         Declarations::new(),
+        check::Options::default(),
+        Limits::default(),
+        ProducerLimits::default(),
+    )
+    .unwrap()
+}
+
+/// A session with a host module and a prepared module, `std.one`.
+fn session_with_modules() -> CheckedSession {
+    let mut declarations = Declarations::new();
+    declarations
+        .module("net", "pub tcp: Integer -> Integer")
+        .unwrap();
+    let sources = [
+        Source {
+            name: "std",
+            text: "pub use self.one",
+            dependencies: &["std.one"],
+        },
+        Source {
+            name: "std.one",
+            text: "pub v = 5",
+            dependencies: &[],
+        },
+    ];
+    let limits = library::Limits {
+        modules: 2,
+        source_bytes: 64,
+    };
+    let prepared =
+        library::prepare_bound(&sources, &["std"], &declarations, limits, &[]);
+    CheckedSession::with_prepared(
+        prepared.unwrap(),
         check::Options::default(),
         Limits::default(),
         ProducerLimits::default(),
@@ -80,8 +114,15 @@ impl Pair {
     }
 
     fn check(&mut self, line: &str) -> (Executable, CheckedAccepted) {
-        let Outcome::Done(Ok(report)) = self.source.line(line) else {
-            panic!("{line}: no file is asked for")
+        let mut outcome = self.source.line(line);
+        // The one file module of these tests.
+        if let Outcome::Request(Request::File { stem }) = &outcome {
+            let text = if stem == "empty" { "" } else { "pub v = 5" };
+            let file = Reply::File(Some(text.into()));
+            outcome = self.source.reply(file).unwrap();
+        }
+        let Outcome::Done(Ok(report)) = outcome else {
+            panic!("{line}: not checked")
         };
         let diagnostics = report.diagnostics();
         assert!(diagnostics.is_empty(), "{line}: {diagnostics:?}");
@@ -358,6 +399,97 @@ fn a_withdrawal_the_machine_was_not_given_stops_the_next_line() {
             pair.machine.withdraw(&ticket).unwrap();
             assert_eq!(pair.line("1 + 1"), int(2));
             assert_eq!(pair.line("c"), Fault(NO_VALUE.into()));
+        }
+    }
+}
+
+/// What a line leaves in a machine decides what a host sees when it takes the
+/// line out of the session only.
+#[test]
+fn which_lines_taken_out_of_the_session_alone_stop_the_machine() {
+    // (lines before, the line taken out)
+    let refused = [
+        ("", "c = 5"),
+        ("", "f = x => x"),
+        ("", "(c, d) = (1, 2)"),
+        ("", "a = 5"),
+        ("", "x: U8 = 5"),
+        ("", "use helper"),
+        // It defines no name, so the module is all it leaves.
+        ("", "use empty"),
+        ("", "use std.[one]"),
+        ("", "type P: Show { n: Integer }\nimpl P: Show { show = self => \"p\" }"),
+        ("type P: Show { n: Integer }", "impl P: Show { show = self => \"p\" }"),
+        ("type P { n: Integer }", "impl P { twice = self => self.n * 2 }"),
+        ("", "type Few: Integer where self < 5"),
+        ("", "type R { lo: Integer, hi: Integer } where self.lo <= self.hi"),
+        ("ok: Integer -> Bool = n => n > 1", "type Few: Integer where ok self"),
+        // It adds a definition without a name in its text.
+        ("type D: Default { lo: Integer = 5 }", "D.default.lo"),
+        // Each is the first line of its session to use a limited type.
+        ("", "len \"abc\""),
+        ("xs = [1, 2, 3]", "take 2 xs"),
+        ("", "enumerate [3, 1]"),
+        ("type P { n: U8 }", "P 3"),
+        ("", "type D { lo: U8 = 5 }"),
+    ];
+    let run = [
+        ("", ""),
+        ("", "# words"),
+        ("", "1 + 1"),
+        // An earlier line used the limited type.
+        ("len \"x\"", "len \"abc\""),
+        ("", "x => x + 1"),
+        ("", "_ = 5"),
+        ("", "use net"),
+        ("", "type P { n: Integer }"),
+        ("", "type S { A, B }"),
+        ("", "type Pair<A, B> { first: A, second: B }"),
+        ("", "type D { lo: Integer = 5 }"),
+        ("", "type Shape where self.area: F64"),
+    ];
+    let rows = refused
+        .iter()
+        .map(|row| (row, true))
+        .chain(run.iter().map(|row| (row, false)));
+    for (&(before, line), stops) in rows {
+        // Withdrawn, and then undone by going back.
+        for go_back in [false, true] {
+            let mut pair = Pair {
+                source: session_with_modules(),
+                machine: machine(),
+            };
+            pair.lines(&[&format!("{before}\na = 1")]);
+            let kept = pair.source.checkpoint();
+            let (code, accepted) = pair.check(line);
+            pair.run(&code);
+            let ticket = if go_back {
+                pair.source.go_back(&kept).unwrap();
+                None
+            } else {
+                pair.source.withdraw(&accepted).unwrap()
+            };
+            // Told before another line runs, a machine takes any of them.
+            if let Some(ticket) = &ticket {
+                let mut early = pair.machine.checkpoint().unwrap().start(None);
+                assert_eq!(early.withdraw(ticket), Ok(()), "{line}");
+            }
+            let next = pair.line("a + 1");
+            if stops {
+                assert!(stale(&next), "{line}: {next:?}");
+            } else {
+                assert_eq!(next, int(2), "{line}");
+            }
+            // The machine can still be told only if it refused.
+            if let Some(ticket) = ticket {
+                let told = pair.machine.withdraw(&ticket);
+                let expected = if stops {
+                    Ok(())
+                } else {
+                    Err(RunError::InvalidWithdrawal)
+                };
+                assert_eq!(told, expected, "{line}");
+            }
         }
     }
 }

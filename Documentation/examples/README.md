@@ -43,7 +43,8 @@ Replace the literal source with your application's input and handle
 syntax/check errors and Faults instead of using `expect`.
 [`checkpoint.rs`](../../examples/checkpoint.rs) goes back with checkpoints: it
 undoes what a script did to the host's own text buffer, and answers a call that
-waits for review in two ways.
+waits for review in two ways. [Going back](../embedding.md#going-back)
+explains it.
 The legacy [`embed.rs`](../../examples/embed.rs) and
 [`custom_host.rs`](../../examples/custom_host.rs) document the trusted path
 without admission or bound dispatch.

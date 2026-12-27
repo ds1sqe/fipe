@@ -601,7 +601,17 @@ CheckedMachine::reply(&mut self, &CallId, Reply, RunLimits)
 CheckedMachine::replace_offers(&mut self, Rc<Offers<'p, H, R>>, RunLimits) -> Result<(), RunError>
 CheckedMachine::withdraw(&mut self, &CheckedWithdrawal) -> Result<(), RunError>
 CheckedMachine::abandon(&mut self) -> bool
+CheckedMachine::take_call(&mut self, RunLimits) -> Result<CallId, RunError>
+CheckedMachine::checkpoint(&self) -> Result<Checkpoint<'p, H, R>, RunError>
+Checkpoint::start(&self, Option<u64>) -> CheckedMachine<'p, H, R>
 ~~~
+
+`Checkpoint::start` proves nothing again. The new machine has the installed
+code, the offers and the handlers that admission found before the checkpoint,
+and it goes on inside the same run without passing the gate. A later `begin` on
+it passes the gate as on any machine. `take_call` runs the checks of `dispatch`
+and no handler, and its call is answered through the same preflight. See
+[Going back](embedding.md#going-back).
 
 This stepped run is refused until the host offers `read`. Once it does,
 admission succeeds and the handler serves the call.
@@ -1180,7 +1190,7 @@ refusals keep the located `Host` Fault at the last line.
 | --- | --- |
 | `InvalidDeclarations(Error)` | `CheckedSession::new` refused the declarations. |
 | `InvalidState` | The session is in the wrong state for the call, for example `CheckedSession::reply` with no file request owed or with a non-file reply. |
-| `InvalidTicket` | `CheckedSession::withdraw` with a ticket from another session or for a line that is not its last published one. |
+| `InvalidTicket` | `CheckedSession::withdraw` with a ticket from another session or for a line that is not its last published one; `CheckedSession::go_back` to a checkpoint of another session. |
 | `InvalidSource { site }` | Checked source could not be published, for example `Executable::check_source` on source with diagnostics. |
 | `LimitExceeded { bound }` | The producer's logical limit was reached. |
 | `RevisionExhausted` | The session's revision counter overflowed. |

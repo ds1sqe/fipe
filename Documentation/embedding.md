@@ -195,6 +195,193 @@ library's `core`/`alloc` boundary and put your application's platform work behin
 its own driver. Consult the support policy for selected and qualified targets;
 missing target components are prerequisites, not passing checks.
 
+## Going back
+
+A host can keep the state of a run at one moment and return to it later. Some
+uses:
+
+- A debugger that steps back.
+- A REPL that undoes several lines.
+- An editor that undoes what a script did.
+- A review of an agent's work, where a call gets another answer.
+
+The calls are [`CheckedMachine::checkpoint`](../driver/admit/src/admit/runtime/checkpoint.rs),
+`Checkpoint::start`, and for lines of a session
+[`CheckedSession::checkpoint` and `go_back`](../driver/admit/src/admit/producer/checked_session.rs).
+[The checkpoint example](../examples/checkpoint.rs) is a whole program with a
+text buffer as the host's state: `cargo run -p fipe --example checkpoint`.
+
+### Take and start
+
+Run each script as one line, of any length, of one `CheckedSession`, on one
+machine.
+
+```rust
+use std::rc::Rc;
+
+use fipe::{
+    admit::{
+        CheckedDeclarations, CheckedMachine, CheckedSession, Limits,
+        OfferLimits, Offers, ProducerLimits, RunLimits,
+    },
+    check,
+    decl::Declarations,
+    embed::Outcome,
+    value::Value,
+};
+
+/// Check a line, run it and give its value. These lines call no host member.
+fn run(
+    session: &mut CheckedSession,
+    machine: &mut CheckedMachine<'_, (), ()>,
+    line: &str,
+) -> Value {
+    let Outcome::Done(Ok(report)) = session.line(line) else {
+        panic!("{line}");
+    };
+    let code = report.into_executable().expect("the line checks");
+    match machine.run(&code, RunLimits::default()).unwrap() {
+        Outcome::Done(Ok(value)) => value,
+        other => panic!("{other:?}"),
+    }
+}
+
+let declarations = Declarations::new();
+let checked =
+    CheckedDeclarations::check(&declarations, &[], Limits::default()).unwrap();
+let offers = Offers::new(checked, vec![], OfferLimits::default()).unwrap();
+let mut machine = CheckedMachine::new(Rc::new(offers), None);
+let mut session = CheckedSession::new(
+    declarations,
+    check::Options::default(),
+    Limits::default(),
+    ProducerLimits::default(),
+)
+.unwrap();
+run(&mut session, &mut machine, "n = 1");
+
+// Take both.
+let kept = (session.checkpoint(), machine.checkpoint().unwrap());
+run(&mut session, &mut machine, "m = n + 1");
+
+// Go back with both.
+session.go_back(&kept.0).unwrap();
+let mut machine = kept.1.start(None);
+// The session is back at one line, so `m` is gone.
+assert_eq!(session.lines().count(), 1);
+run(&mut session, &mut machine, "m = n + 10");
+assert_eq!(run(&mut session, &mut machine, "m"), Value::Int(11));
+```
+
+To undo what a script did in your application:
+
+1. Before the script, keep the session checkpoint, the machine checkpoint and a
+   copy of your own state, together.
+2. Run the script.
+3. To undo, call `go_back`, call `start`, and put your copy back. Go on with
+   the machine that `start` gave.
+
+A start gives a new machine each time, so one checkpoint serves any number of
+times. `start` takes the fuel, as `CheckedMachine::new` does; `None` is no
+limit. A host that runs one checked script and no session needs only the
+machine's checkpoint.
+
+### What is kept
+
+The machine's checkpoint has the script's values, its frames (the calls in
+progress), a host call that waits, the fuel spent and the offers. The session's
+checkpoint has the accepted lines and the files they loaded.
+
+- Your own state is not in either. Copy it yourself.
+- Effects are not undone. What a handler wrote stays written.
+- A resource is a reference. The checkpoint does not keep what it refers to,
+  and a resource your host closed stays closed.
+- A run that ends with an error (a Fault, a spent budget included) loses its
+  frames. Take the checkpoint before it.
+
+After `go_back`, a resource made before it is refused as a reply
+(`InvalidReply`) and in the value of a line (`ValueProof`; a machine with
+`at_call` takes it there). A script can still pass it to a host call.
+
+### Both or neither
+
+A line taken back with `withdraw` has to leave the machine too: give the
+`CheckedWithdrawal` that `withdraw` returns to the machine's `withdraw` before
+it runs another line.
+
+If only the session forgets a line, through `withdraw` or `go_back`, the machine
+either refuses all later lines with `StaleContext` or runs them and gives right
+values. A line that gives a name a value, loads a file or a prepared module,
+writes an `impl` with members or declares a type with a test of its values
+(`where self < 5`) always leads to the refusal. `1 + 1` and `use net` do not.
+Others can too: `len "abc"` does when it is the first to use a limited type. You
+cannot tell this from the text of a line, so go back with both. Once a later
+line has run, the machine can no longer be told (`InvalidWithdrawal`).
+
+If only the machine goes back, later lines run. One that needs a value stored by
+a line the machine no longer has is refused, or ends with a Fault.
+
+### A call that waits
+
+At a `Request::Call` the host has control, and a checkpoint taken there keeps
+the call. A machine started from it reports the call again from `next_stop`, not
+yet given to a handler. It refuses the `CallId` of any other machine with
+`InvalidCall`.
+
+`dispatch` runs the handler.
+[`take_call`](../driver/admit/src/admit/runtime/drive.rs) gives you the `CallId`
+and runs no handler. Then answer with `reply` or `answer`; the reply is checked
+like a handler's.
+`Request::Call` names the member by number;
+`machine.view()?.tables().declarations[declaration].label` is its name. A `Bool`,
+a record, `Maybe` or `Result` as an answer needs those tables too (for a `Bool`,
+`value::Prelude::new(tables).bool(true)`).
+
+A run from a checkpoint asks again for the calls made after it. To run forward
+without repeating their effects, record each reply and give it with `take_call`.
+
+A reply that is a resource needs a resource value. A handler gets its type from
+`HostCall`. After `take_call` there is no `HostCall`:
+
+- For a type without parameters, find the type and issue the value yourself:
+
+  ```text
+  use fipe::value::resource::{ResourceDomain, ResourceType};
+
+  let view = machine.view().expect("a run");
+  let ty = ResourceType::registered(view.tables(), "res", "File")
+      .expect("a resource type");
+  drop(view);
+  // `domain` is your `ResourceDomain`, `key` the bytes that name your entry.
+  let value = domain.issue(&ty, key);
+  let call = machine.take_call(limits).expect("the call waits");
+  ```
+
+- For a type with parameters, such as `Rd<Integer>`, `registered` returns
+  `NotMonomorphic`. Give a value recorded from an earlier call of the same
+  session, but [not one made before a `go_back`](#what-is-kept).
+
+A resource recorded in another session is refused with `InvalidReply`, also
+when both sessions ran the same text.
+
+### What it costs
+
+Figures of a release build on one machine. No `RunLimits` bound the cost.
+
+| Checkpoint | Time |
+| --- | --- |
+| A small machine | 0.5 us |
+| A machine with 2,000 frames | 0.7 to 6.6 ms |
+| A session of 1 line | 0.33 ms |
+| A session of 20 lines | 1.5 ms |
+| A session of 200 lines | 13.5 ms |
+
+Inside `map`, `filter`, `sort` and `count` a checkpoint also copies the results
+so far. At 10,000 items of a `map` that is 230 us, and one checkpoint kept at
+each host call of that `map` holds 793 MiB in all. So keep a limited number.
+A session checkpoint grows with the session: taking one before each line is a
+choice to make.
+
 ## When you need Standard or a REPL
 
 For an application that wants the existing filesystem/environment/arguments host,

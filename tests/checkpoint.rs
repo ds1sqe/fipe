@@ -10,7 +10,10 @@ use fipe::{
     check,
     decl::Declarations,
     embed::{Outcome, Reply},
-    value::{resource::ResourceDomain, Reason, Value},
+    value::{
+        resource::{ResourceDomain, ResourceType},
+        Reason, Value,
+    },
     vm::Stop,
 };
 use std::{convert::Infallible, rc::Rc};
@@ -399,6 +402,37 @@ fn a_call_the_host_takes_counts_as_dispatched_and_its_reply_is_checked() {
     assert_eq!(value(&mut machine), Ok(Value::Int(6)));
     let late = machine.answer(&call, five(), LIMITS);
     assert_eq!(late, Err(RunError::InvalidCall));
+}
+
+/// A host that takes a call has no `HostCall` to ask for the type of a
+/// resource result.
+#[test]
+fn a_host_makes_the_resource_it_replies_with() {
+    let code = line(&mut session(), "use io\nio.open ()");
+    let mut machine = begun(&code, FUEL);
+    while !matches!(machine.next_stop(LIMITS).unwrap(), Stop::Request(_)) {}
+    let kept = machine.checkpoint().unwrap();
+    let view = machine.view().unwrap();
+    let ty = ResourceType::registered(view.tables(), "io", "File").unwrap();
+    drop(view);
+    let call = machine.take_call(LIMITS).unwrap();
+    let file = ResourceDomain::new().issue(&ty, Rc::from(&b"file"[..]));
+    let reply = Reply::Value(Ok(file.clone()));
+    machine.answer(&call, reply, LIMITS).unwrap();
+    assert_eq!(value(&mut machine), Ok(file.clone()));
+    // Recorded, it is taken again in a machine of the same session, and not
+    // by another session over the same text.
+    let mut again = kept.start(FUEL);
+    let call = again.take_call(LIMITS).unwrap();
+    again
+        .answer(&call, Reply::Value(Ok(file.clone())), LIMITS)
+        .unwrap();
+    let other = line(&mut session(), "use io\nio.open ()");
+    let mut machine = begun(&other, FUEL);
+    while !matches!(machine.next_stop(LIMITS).unwrap(), Stop::Request(_)) {}
+    let call = machine.take_call(LIMITS).unwrap();
+    let refused = machine.answer(&call, Reply::Value(Ok(file)), LIMITS);
+    assert_eq!(refused, Err(RunError::InvalidReply));
 }
 
 /// A reply that fails ends the run, and a kept value entered again has no
