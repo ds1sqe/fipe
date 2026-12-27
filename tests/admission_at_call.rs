@@ -12,7 +12,7 @@ use fipe::admit::{
 use fipe::{
     check,
     decl::Declarations,
-    embed::{Outcome, Reply},
+    embed::{Outcome, Reply, Request},
     value::{Closure, Packed, Record, Value},
     vm::{Fault, Stop},
 };
@@ -517,6 +517,44 @@ fn a_data_offer_replies_with_data_only() {
     }
     let ended = ends(machine(Transport::Data).at_call(), "net.echo (1, [2])");
     assert!(ended.is_ok(), "{ended:?}");
+}
+
+/// A call that the host answers itself is looked up as one for a handler: the
+/// same refusals, and the reply is held to what its offer carries.
+#[test]
+fn a_call_the_host_takes_is_looked_up_first() {
+    let mut run = Run::at_call(&["udp"]);
+    let ended = run.line("use net\nnet.tcp 2");
+    let taken = run.machine.take_call(LIMITS);
+    assert!(missing(&taken), "{taken:?}");
+    assert_eq!(taken.unwrap_err(), ended.unwrap_err());
+    assert!(run.machine.abandon());
+
+    // The offers carry scalars, then data.
+    let start = |transport, text: &str| {
+        let offers = offers_of(NET, &["echo", "pair"], transport);
+        let mut run = Run::new(CheckedMachine::new(offers, None).at_call());
+        run.line("use net").unwrap();
+        let code = run.code(text);
+        let stopped = run.machine.run(&code, LIMITS);
+        assert!(matches!(stopped, Ok(Outcome::Request(_))), "{stopped:?}");
+        run
+    };
+    let taken = start(Transport::Scalar, "net.pair 1")
+        .machine
+        .take_call(LIMITS);
+    assert!(unsupported(&taken), "{taken:?}");
+    let mut run = start(Transport::Data, "{ f = net.echo (n => n + 1)\nf 1 }");
+    let Ok(Stop::Request(Request::Call { arguments, .. })) =
+        run.machine.next_stop(LIMITS)
+    else {
+        panic!("the call waits")
+    };
+    let call = run.machine.take_call(LIMITS).unwrap();
+    let function = Reply::Value(Ok(arguments[0].clone()));
+    let refused = run.machine.answer(&call, function, LIMITS);
+    assert_eq!(refused, Err(RunError::InvalidReply));
+    assert!(run.host.calls.is_empty(), "no handler ran");
 }
 
 /// A kept function runs with an input whose own parts are compared, with a

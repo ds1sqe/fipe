@@ -117,6 +117,13 @@ fn begun(code: &Executable, fuel: Option<u64>) -> Machine {
     machine
 }
 
+fn begun_either(code: &Executable, at_call: bool) -> Machine {
+    let machine = CheckedMachine::new(offers(&ALL), FUEL);
+    let mut machine = if at_call { machine.at_call() } else { machine };
+    machine.begin(code, LIMITS).unwrap();
+    machine
+}
+
 fn answer(machine: &mut Machine, host: &mut Host) {
     let (call, reply) = machine.dispatch(host, LIMITS).unwrap().into_parts();
     machine.answer(&call, reply, LIMITS).unwrap();
@@ -125,13 +132,21 @@ fn answer(machine: &mut Machine, host: &mut Host) {
 /// What the host sees from here to the end: each stop, and the charge at it.
 /// Two resources of two hosts are never equal, so the stops are kept as text.
 fn finish(machine: &mut Machine, host: &mut Host) -> Vec<(String, u64)> {
+    finish_by(machine, |machine| answer(machine, host))
+}
+
+/// As `finish`, with `reply` for each call.
+fn finish_by(
+    machine: &mut Machine,
+    mut reply: impl FnMut(&mut Machine),
+) -> Vec<(String, u64)> {
     let mut seen = Vec::new();
     loop {
         let stop = machine.next_stop(LIMITS).unwrap();
         seen.push((format!("{stop:?}"), machine.charged()));
         match stop {
             Stop::Done(_) => return seen,
-            Stop::Request(_) => answer(machine, host),
+            Stop::Request(_) => reply(machine),
             Stop::Before(_) | Stop::After(..) => {}
         }
     }
@@ -220,13 +235,7 @@ fn a_start_from_every_moment_ends_as_the_run_did() {
     for text in PROGRAMS {
         let code = line(&mut session(), text);
         for at_call in [false, true] {
-            let begin = || {
-                let machine = CheckedMachine::new(offers(&ALL), FUEL);
-                let mut machine =
-                    if at_call { machine.at_call() } else { machine };
-                machine.begin(&code, LIMITS).unwrap();
-                machine
-            };
+            let begin = || begun_either(&code, at_call);
             let whole = finish(&mut begin(), &mut Host::default());
             let kept = every_moment(&mut begin());
             assert!(kept.len() >= whole.len(), "{text}");
@@ -327,6 +336,69 @@ fn a_call_dispatched_before_the_checkpoint_is_reported_and_made_again() {
     // The first machine still waits for the reply of its own call.
     machine.answer(&call, reply, LIMITS).unwrap();
     assert_eq!(value(&mut machine), Ok(Value::Int(2)));
+}
+
+/// The replies of a run, resources and values of a type parameter among them,
+/// give the same run again when the host takes each call to answer it itself.
+#[test]
+fn recorded_replies_give_the_same_run_and_no_handler_runs() {
+    for text in PROGRAMS {
+        let code = line(&mut session(), text);
+        for at_call in [false, true] {
+            let mut host = Host::default();
+            let mut replies = Vec::new();
+            let mut first = begun_either(&code, at_call);
+            let whole = finish_by(&mut first, |machine| {
+                let sent = machine.dispatch(&mut host, LIMITS).unwrap();
+                let (call, reply) = sent.into_parts();
+                replies.push(reply.clone());
+                machine.answer(&call, reply, LIMITS).unwrap();
+            });
+            let mut replies = replies.into_iter();
+            let mut again = begun_either(&code, at_call);
+            let seen = finish_by(&mut again, |machine| {
+                let call = machine.take_call(LIMITS).unwrap();
+                let reply = replies.next().unwrap();
+                machine.answer(&call, reply, LIMITS).unwrap();
+            });
+            assert_eq!(seen, whole, "{text}");
+            assert_eq!(replies.next(), None, "{text}");
+        }
+    }
+}
+
+#[test]
+fn a_call_the_host_takes_counts_as_dispatched_and_its_reply_is_checked() {
+    let code = line(&mut session(), "use io\n(io.read ()) + 1");
+    let mut machine = begun(&code, FUEL);
+    assert_eq!(machine.take_call(LIMITS), Err(RunError::InvalidCall));
+    while !matches!(machine.next_stop(LIMITS).unwrap(), Stop::Request(_)) {}
+    let call = machine.take_call(LIMITS).unwrap();
+    assert_eq!(machine.take_call(LIMITS), Err(RunError::AlreadyDispatched));
+    let mut host = Host::default();
+    let refused = machine.dispatch(&mut host, LIMITS).err();
+    assert_eq!(refused, Some(RunError::AlreadyDispatched));
+    assert_eq!(host.calls, 0);
+    let text = Reply::Value(Ok(Value::text("5")));
+    let refused = machine.answer(&call, text, LIMITS);
+    assert_eq!(refused, Err(RunError::InvalidReply));
+    // From here the call is reported again, and the host may take it or not.
+    let kept = machine.checkpoint().unwrap();
+    let five = || Reply::Value(Ok(Value::Int(5)));
+    let mut taken = kept.start(FUEL);
+    let refused = taken.answer(&call, five(), LIMITS);
+    assert_eq!(refused, Err(RunError::InvalidCall));
+    let again = taken.take_call(LIMITS).unwrap();
+    taken.answer(&again, five(), LIMITS).unwrap();
+    assert_eq!(value(&mut taken), Ok(Value::Int(6)));
+    let mut asked = kept.start(FUEL);
+    answer(&mut asked, &mut host);
+    assert_eq!(value(&mut asked), Ok(Value::Int(2)));
+    // The refused reply left the first call waiting.
+    machine.answer(&call, five(), LIMITS).unwrap();
+    assert_eq!(value(&mut machine), Ok(Value::Int(6)));
+    let late = machine.answer(&call, five(), LIMITS);
+    assert_eq!(late, Err(RunError::InvalidCall));
 }
 
 /// A reply that fails ends the run, and a kept value entered again has no

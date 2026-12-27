@@ -9,7 +9,9 @@ use super::{
     RunError, RunMeter, TransportPlace, Value,
 };
 use crate::{
-    admit::{AcquireError, Dispatched, HostCall, InputDescriptor, Transport},
+    admit::{
+        AcquireError, Dispatched, HostCall, InputDescriptor, Offer, Transport,
+    },
     embed::{Outcome, Reply, Request},
     meter::Locator,
     types::Type,
@@ -172,6 +174,98 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
         host: &mut H,
         limits: super::RunLimits,
     ) -> Result<Dispatched<R>, RunError> {
+        let (call, result) = self.hand_out(limits, |offer, host_call| {
+            offer.invoke(host, host_call)
+        })?;
+        Ok(Dispatched { call, result })
+    }
+
+    /// Take the owed call to answer it without its handler, as with a reply
+    /// recorded in an earlier run or one a person gives. The call counts as
+    /// dispatched and no handler runs. [`Self::answer`] or [`Self::reply`]
+    /// takes the id, and the reply is checked as one of a handler.
+    ///
+    /// ```
+    /// use fipe_admit::admit::{
+    ///     CheckedDeclarations, CheckedMachine, Executable, HostCall, Limits,
+    ///     Offer, OfferLimits, Offers, ProducerLimits, RunError, RunLimits,
+    ///     Transport,
+    /// };
+    /// use fipe_check::check;
+    /// use fipe_embed::embed::{Outcome, Reply};
+    /// use fipe_semantic::decl::Declarations;
+    /// use fipe_value::value::Value;
+    /// use std::rc::Rc;
+    ///
+    /// let mut declarations = Declarations::new();
+    /// declarations.module("user", "pub age: () -> Integer").unwrap();
+    /// let code = Executable::check_script(
+    ///     "use user\n(user.age ()) + 1",
+    ///     "main",
+    ///     vec![],
+    ///     &declarations,
+    ///     check::Options::default(),
+    ///     Limits::default(),
+    ///     ProducerLimits::default(),
+    /// )
+    /// .unwrap()
+    /// .into_executable()
+    /// .unwrap();
+    /// let checked =
+    ///     CheckedDeclarations::check(&declarations, &[], Limits::default())
+    ///         .unwrap();
+    /// // The host's state counts the runs of the handler.
+    /// let age = Offer::new(
+    ///     checked.declaration(0).unwrap(),
+    ///     Transport::Scalar,
+    ///     |asked: &mut u32, _: HostCall<'_>| {
+    ///         *asked += 1;
+    ///         Reply::Value(Ok(Value::Int(30)))
+    ///     },
+    /// );
+    /// let offers = Rc::new(
+    ///     Offers::new(checked, vec![age], OfferLimits::default()).unwrap(),
+    /// );
+    /// let limits = RunLimits::default();
+    /// let mut asked = 0;
+    ///
+    /// let mut machine = CheckedMachine::new(offers, None);
+    /// machine.run(&code, limits).unwrap(); // stops at the call
+    /// let kept = machine.checkpoint().unwrap();
+    /// let (call, reply) =
+    ///     machine.dispatch(&mut asked, limits).unwrap().into_parts();
+    /// let end = machine.reply(&call, reply.clone(), limits);
+    ///
+    /// // Back at the call: the reply is known, so nobody is asked again.
+    /// let mut machine = kept.start(None);
+    /// let call = machine.take_call(limits).unwrap();
+    /// assert_eq!(
+    ///     machine.dispatch(&mut asked, limits).err(),
+    ///     Some(RunError::AlreadyDispatched),
+    /// );
+    /// assert_eq!(machine.reply(&call, reply, limits), end);
+    /// assert_eq!(end, Ok(Outcome::Done(Ok(Value::Int(31)))));
+    /// assert_eq!(asked, 1);
+    /// ```
+    ///
+    /// # Errors
+    /// The refusals of [`Self::dispatch`], that of a member with no offer
+    /// included. The call stays waiting.
+    pub fn take_call(
+        &mut self,
+        limits: super::RunLimits,
+    ) -> Result<CallId, RunError> {
+        let (call, ()) = self.hand_out(limits, |_, _| ())?;
+        Ok(call)
+    }
+
+    /// Check the owed call as [`Self::dispatch`] says, mark it dispatched
+    /// and pass it with its offer to `take`.
+    fn hand_out<T>(
+        &mut self,
+        limits: super::RunLimits,
+        take: impl FnOnce(&Offer<'handler, H, R>, HostCall<'_>) -> T,
+    ) -> Result<(CallId, T), RunError> {
         let meter = Rc::new(RunMeter::new(limits));
         self.find_offer(&meter)?;
         let waiting = super::machine::waiting(&self.machine);
@@ -240,7 +334,7 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
             .and_then(|node| tables.nodes.get(node))
             .map(|node| node.namespace)
             .ok_or(RunError::InvalidContract { at })?;
-        // Marked before invoking: no path can run this handler twice.
+        // Marked before `take` has it: no path can run a handler twice.
         owed.dispatched = true;
         let owed = &*owed;
         let machine = &self.machine;
@@ -257,8 +351,8 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
                 )
             }
         };
-        let result = offer.invoke(
-            host,
+        let result = take(
+            offer,
             HostCall {
                 declaration: owed.declaration,
                 selector,
@@ -276,7 +370,7 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
         drop(tables);
         let call = owed.call.clone();
         self.spent(&meter);
-        Ok(Dispatched { call, result })
+        Ok((call, result))
     }
 
     /// Look up the offer of an owed call whose member the run was not proved
