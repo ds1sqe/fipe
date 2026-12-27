@@ -14,6 +14,7 @@ use alloc::{rc::Rc, string::String, vec::Vec};
 pub use catalog::{Catalog, Generations, Space};
 pub use checked_session::{
     CheckedAccepted, CheckedReport, CheckedSession, CheckedWithdrawal,
+    SessionCheckpoint,
 };
 pub use code::{Code, Executable};
 use core::cell::RefCell;

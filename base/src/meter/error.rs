@@ -249,9 +249,9 @@ impl fmt::Display for PrepareError {
             Self::InvalidState => {
                 f.write_str("the operation is not valid in the current state")
             }
-            Self::InvalidTicket => {
-                f.write_str("this ticket cannot withdraw the latest line")
-            }
+            Self::InvalidTicket => f.write_str(
+                "this ticket or checkpoint does not fit the session",
+            ),
             Self::InvalidSource { site } if site.start >= site.end => {
                 f.write_str("cannot prepare the source")
             }

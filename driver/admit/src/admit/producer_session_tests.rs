@@ -817,7 +817,7 @@ fn unaccepted_preparation_keeps_loaded_file_and_old_withdrawal_ticket() {
         .iter()
         .any(|(stem, _)| stem == "definitions"));
     let cut = session.withdraw(&accepted).unwrap().unwrap();
-    assert_eq!(cut.removed_revision, accepted.revision);
+    assert_eq!(cut.removed.revision, accepted.revision);
     assert_eq!(session.source.source(), "");
     assert!(session
         .source

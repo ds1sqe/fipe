@@ -185,6 +185,15 @@ impl Generations {
     pub(crate) fn get(&self, space: Space, index: usize) -> Option<u64> {
         self.spaces.get(space as usize)?.get(index).copied()
     }
+    /// Whether everything `earlier` has in `space` is here too, at the same
+    /// place. A catalog takes the front of an earlier one and adds numbers
+    /// that no other has, so where one number is equal all before it are.
+    pub(crate) fn follows(&self, earlier: &Self, space: Space) -> bool {
+        let numbers = &earlier.spaces[space as usize];
+        numbers.last().is_none_or(|last| {
+            self.get(space, numbers.len() - 1) == Some(*last)
+        })
+    }
     pub(crate) fn row(&self, dispatch: usize, row: usize) -> Option<u64> {
         self.rows.get(dispatch)?.get(row).copied()
     }

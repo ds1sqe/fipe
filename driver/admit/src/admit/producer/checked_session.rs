@@ -22,11 +22,13 @@ pub struct CheckedAccepted {
 #[derive(Clone)]
 pub struct CheckedWithdrawal {
     pub(crate) owner: Rc<Producer>,
-    pub(crate) removed_revision: u64,
+    /// The catalog that the withdrawn line published.
+    pub(crate) removed: Rc<Catalog>,
     pub(crate) catalog: Rc<Catalog>,
     pub(crate) original: session::Withdrawn,
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct LastPublished {
     revision: u64,
     original: session::Accepted,
@@ -126,6 +128,39 @@ pub struct CheckedSession {
     pub(super) query: Option<(String, Box<Session>)>,
 }
 
+/// A [`CheckedSession`] at one moment, taken with
+/// [`CheckedSession::checkpoint`].
+///
+/// ```
+/// use fipe_admit::admit::{
+///     CheckedSession, Limits, PrepareError, ProducerLimits,
+///     SessionCheckpoint,
+/// };
+/// use fipe_check::check;
+/// use fipe_semantic::decl::Declarations;
+///
+/// let new = || {
+///     CheckedSession::new(
+///         Declarations::new(),
+///         check::Options::default(),
+///         Limits::default(),
+///         ProducerLimits::default(),
+///     )
+///     .unwrap()
+/// };
+/// let (mut session, mut other) = (new(), new());
+/// let kept: SessionCheckpoint = session.checkpoint();
+/// assert_eq!(session.go_back(&kept), Ok(()));
+/// // It is of no use to another session.
+/// assert_eq!(other.go_back(&kept), Err(PrepareError::InvalidTicket));
+/// ```
+pub struct SessionCheckpoint {
+    /// Given no line: going back copies it.
+    session: CheckedSession,
+    /// What the producer had published last.
+    latest: Option<Rc<Catalog>>,
+}
+
 impl CheckedSession {
     /// A guarded session over `declarations`.
     ///
@@ -210,6 +245,159 @@ impl CheckedSession {
             query: None,
         }
     }
+
+    /// The session as it is now, to go back to with [`Self::go_back`].
+    ///
+    /// It keeps the accepted lines and the files they loaded, the settings
+    /// of [`Self::strict`] and [`Self::compile_budget`], the line that
+    /// [`Self::withdraw`] would take back, and a line or a query that waits
+    /// for a file. Its cost follows the size of these and of the tables
+    /// checked so far. No limit bounds it.
+    ///
+    /// ```
+    /// use fipe_admit::admit::{CheckedSession, Limits, ProducerLimits};
+    /// use fipe_check::check;
+    /// use fipe_semantic::decl::Declarations;
+    ///
+    /// let mut session = CheckedSession::new(
+    ///     Declarations::new(),
+    ///     check::Options::default(),
+    ///     Limits::default(),
+    ///     ProducerLimits::default(),
+    /// )
+    /// .unwrap();
+    /// let empty = session.checkpoint();
+    /// let _ = session.line("a = 1");
+    /// let _ = session.line("b = a + 1");
+    /// let later = session.checkpoint();
+    /// session.go_back(&empty).unwrap();
+    /// assert_eq!(session.lines().count(), 0);
+    /// // Forward again.
+    /// session.go_back(&later).unwrap();
+    /// assert_eq!(session.lines().collect::<Vec<_>>(), ["a = 1", "b = a + 1"]);
+    /// ```
+    #[must_use]
+    pub fn checkpoint(&self) -> SessionCheckpoint {
+        SessionCheckpoint {
+            session: self.copy(),
+            latest: self.owner.published.borrow().latest.clone(),
+        }
+    }
+
+    /// Make the session what it was at `to`, a checkpoint of this session.
+    ///
+    /// It can go to one checkpoint any number of times, to a later one
+    /// again, and to one taken before a withdrawal.
+    ///
+    /// A session and the machine that runs its lines go back together: take
+    /// a [`CheckedMachine::checkpoint`] at the same moment, and start a
+    /// machine from it. A host must not use a refusal to notice that only one
+    /// of the two went back, as later lines can still run:
+    ///
+    /// - Only the session: the machine refuses every line with
+    ///   `StaleContext`, if an undone line left something in it. Which lines
+    ///   do is said at [`Self::withdraw`]. Otherwise the next lines run.
+    /// - Only the machine: a line runs, unless it needs a value that a line
+    ///   missing there stored. Then it is refused, or ends with a Fault. A
+    ///   file that a missing line loaded runs again with the next line.
+    ///
+    /// Whatever lines come in its place, the ticket of an undone line is
+    /// refused with `InvalidTicket`. Its code is refused with `StaleContext`,
+    /// if it has an expression, defines a name, or loads a file or a prepared
+    /// module. Code that only declares types, writes an `impl` or uses a
+    /// module of the host has nothing to run, and gives `()`.
+    ///
+    /// ```
+    /// use fipe_admit::admit::{
+    ///     CheckedDeclarations, CheckedMachine, CheckedSession, Limits,
+    ///     OfferLimits, Offers, ProducerLimits, RunLimits,
+    /// };
+    /// use fipe_check::check;
+    /// use fipe_embed::embed::Outcome;
+    /// use fipe_semantic::decl::Declarations;
+    /// use fipe_value::value::Value;
+    /// use std::rc::Rc;
+    ///
+    /// type Machine = CheckedMachine<'static, (), ()>;
+    ///
+    /// fn run(
+    ///     session: &mut CheckedSession,
+    ///     machine: &mut Machine,
+    ///     line: &str,
+    /// ) -> Value {
+    ///     let Outcome::Done(Ok(report)) = session.line(line) else {
+    ///         panic!("{line}")
+    ///     };
+    ///     let code = report.into_executable().unwrap();
+    ///     let ended = machine.run(&code, RunLimits::default()).unwrap();
+    ///     let Outcome::Done(value) = ended else {
+    ///         panic!("no host call")
+    ///     };
+    ///     value.unwrap()
+    /// }
+    ///
+    /// let declarations = Declarations::new();
+    /// let checked =
+    ///     CheckedDeclarations::check(&declarations, &[], Limits::default())
+    ///         .unwrap();
+    /// let offers =
+    ///     Offers::new(checked, vec![], OfferLimits::default()).unwrap();
+    /// let mut machine = Machine::new(Rc::new(offers), None);
+    /// let mut session = CheckedSession::new(
+    ///     declarations,
+    ///     check::Options::default(),
+    ///     Limits::default(),
+    ///     ProducerLimits::default(),
+    /// )
+    /// .unwrap();
+    ///
+    /// run(&mut session, &mut machine, "a = 1");
+    /// let kept = (session.checkpoint(), machine.checkpoint().unwrap());
+    /// run(&mut session, &mut machine, "b = a + 1");
+    /// assert_eq!(run(&mut session, &mut machine, "a + b"), Value::Int(3));
+    ///
+    /// // Take back both lines, and give `b` another meaning.
+    /// session.go_back(&kept.0).unwrap();
+    /// let mut machine = kept.1.start(None);
+    /// run(&mut session, &mut machine, "b = \"text\"");
+    /// assert_eq!(run(&mut session, &mut machine, "b"), Value::text("text"));
+    /// ```
+    ///
+    /// # Errors
+    /// `InvalidTicket`, and no change, for a checkpoint of another session.
+    ///
+    /// [`CheckedMachine::checkpoint`]: crate::admit::CheckedMachine::checkpoint
+    pub fn go_back(
+        &mut self,
+        to: &SessionCheckpoint,
+    ) -> Result<(), super::PrepareError> {
+        if !Rc::ptr_eq(&self.owner, &to.session.owner) {
+            return Err(super::PrepareError::InvalidTicket);
+        }
+        // The numbers of revisions and generations go on, so that none is
+        // given to two lines.
+        self.owner
+            .published
+            .borrow_mut()
+            .latest
+            .clone_from(&to.latest);
+        *self = to.session.copy();
+        Ok(())
+    }
+
+    fn copy(&self) -> Self {
+        Self {
+            source: self.source.clone(),
+            owner: Rc::clone(&self.owner),
+            declaration_limits: self.declaration_limits,
+            limits: self.limits,
+            pending_source: self.pending_source.clone(),
+            previous_last: self.previous_last.clone(),
+            last: self.last,
+            query: self.query.clone(),
+        }
+    }
+
     pub fn line(
         &mut self,
         text: &str,
@@ -506,6 +694,16 @@ impl CheckedSession {
 
     /// Withdraw the last accepted line.
     ///
+    /// Give the result to the machine that ran the line, with
+    /// [`CheckedMachine::withdraw`], before it runs another. A host must not
+    /// use a refusal to notice that it did not. Until it is told, the machine
+    /// refuses every line with `StaleContext`, if the withdrawn one defined a
+    /// name, loaded a file or a prepared module, wrote an `impl`, or declared
+    /// a type with a test of its values (`where self < 5`). Otherwise the next
+    /// lines run, and the machine can no longer be told.
+    ///
+    /// [`CheckedMachine::withdraw`]: crate::admit::CheckedMachine::withdraw
+    ///
     /// # Errors
     ///
     /// `InvalidTicket` when `accepted` is not this session's last accepted
@@ -555,6 +753,8 @@ impl CheckedSession {
             ),
         };
         let mut state = self.owner.published.borrow_mut();
+        let latest = state.latest.clone();
+        let removed = latest.ok_or(super::PrepareError::InvalidTicket)?;
         let revision = state.next_revision;
         let next_revision = revision
             .checked_add(1)
@@ -562,7 +762,7 @@ impl CheckedSession {
         let mut next = state.next_generation;
         let generations = Generations::extend(
             &preview.tables.0,
-            state.latest.as_ref().map(|catalog| &catalog.generations),
+            Some(&removed.generations),
             &mut next,
             &meter,
         )
@@ -609,7 +809,7 @@ impl CheckedSession {
         self.pending_source = None;
         Ok(Some(CheckedWithdrawal {
             owner: Rc::clone(&self.owner),
-            removed_revision: accepted.revision,
+            removed,
             catalog,
             original,
         }))

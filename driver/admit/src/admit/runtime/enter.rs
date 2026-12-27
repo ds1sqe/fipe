@@ -669,6 +669,17 @@ fn validate_join_keys(
     meter: &RunMeter,
 ) -> Result<(), RunError> {
     use super::producer::Space;
+    // The machine keeps what it stored for a definition, also for one that
+    // the code does not reach. In a session that went back, or withdrew a
+    // line and did not tell the machine, that place can be another line's.
+    if ![Space::Definition, Space::Module, Space::Test]
+        .into_iter()
+        .all(|space| target.generations.follows(&origin.generations, space))
+    {
+        return Err(RunError::StaleContext {
+            at: Locator::default(),
+        });
+    }
     for (space, old, new) in [
         (
             Space::Definition,

@@ -29,7 +29,7 @@ pub use input::{AcquireError, InputDescriptor};
 pub use offers::{CallId, Dispatched, HostCall, Offer, Offers, Transport};
 pub use producer::{
     CheckedAccepted, CheckedReport, CheckedSession, CheckedWithdrawal,
-    Executable, Scripts,
+    Executable, Scripts, SessionCheckpoint,
 };
 pub use runtime::{
     Admitted, CheckedMachine, Checkpoint, ExternalCall, RunView,

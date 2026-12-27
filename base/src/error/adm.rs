@@ -8,12 +8,14 @@ catalogue! {
          the requested text or None. Keep host calls in the execution phase.";
 
     INVALID_TICKET: "ADM002", "admission.invalid-ticket", Usage,
-        "The ticket does not identify the last accepted line.",
+        "The ticket or checkpoint does not fit the session.",
         "CheckedSession::withdraw can undo only the latest accepted line \
          in that session. A ticket from another session or an earlier \
-         revision cannot identify it.",
+         revision cannot identify it. CheckedSession::go_back takes only a \
+         checkpoint of the same session.",
         "Keep the ticket from the latest accepted report with its session. \
-         Pass that ticket to withdraw once, before accepting another line.";
+         Pass that ticket to withdraw once, before accepting another line. \
+         Keep a checkpoint with the session it was taken of.";
 
     INVALID_SOURCE: "ADM003", "admission.invalid-source", Refused,
         "The source cannot be prepared for execution.",

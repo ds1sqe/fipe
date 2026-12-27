@@ -3,7 +3,7 @@
 //! Replacing offers and withdrawing installed code.
 
 use super::{CheckedMachine, Offers, RunError, RunMeter};
-use crate::admit::CheckedWithdrawal;
+use crate::admit::{producer::Space, CheckedWithdrawal};
 use alloc::{rc::Rc, vec::Vec};
 
 impl<'handler, H, R> CheckedMachine<'handler, H, R> {
@@ -124,6 +124,11 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
     /// Retained bodies of the live prefix stay usable; later lines may
     /// reuse the freed indices under fresh creation generations.
     ///
+    /// After a session went back, some withdrawals are taken though this
+    /// machine never had the line, such as that of `type P { n: Integer }`.
+    /// The machine then forgets the lines it ran in its place, which the
+    /// session does not have either.
+    ///
     /// # Errors
     /// `InvalidWithdrawal` unless the ticket comes from the producer of the
     /// installed code and names a line this machine joined and has not
@@ -140,8 +145,13 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
     ) -> Result<(), RunError> {
         let installed = self.installed.as_mut().filter(|installed| {
             Rc::ptr_eq(&installed.code.0.owner, &withdrawal.owner)
-                && withdrawal.removed_revision <= installed.catalog.revision
+                && withdrawal.removed.revision <= installed.catalog.revision
                 && installed.catalog.revision < withdrawal.catalog.revision
+                // A session that went back has lines this machine never had.
+                && installed
+                    .catalog
+                    .generations
+                    .follows(&withdrawal.removed.generations, Space::Node)
         });
         let Some(installed) = installed else {
             return Err(RunError::InvalidWithdrawal);
