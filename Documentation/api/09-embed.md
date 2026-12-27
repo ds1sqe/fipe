@@ -692,6 +692,8 @@ value.
   against damage, and no proof of who wrote it. `HostRun::with_cache` refuses
   script writes there. A host with its own handlers refuses them itself, and
   gives no other user of the machine the right to write there.
+- `Cache` works on Unix. Elsewhere `Cache::at` refuses every directory, since
+  the owner cannot be checked there; use `Scripts::new`, or a `Store` of your own.
 - The store grows: each script puts entries of its own there, also one that
   `fipe_host_runner::load_checked_cached` loads with a library profile, where
   0.2.6 kept only the checked declarations. Neither an entry nor the whole has a

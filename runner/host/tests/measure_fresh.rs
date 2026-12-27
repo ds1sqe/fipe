@@ -32,6 +32,7 @@
 //! graph read is a read of the file and its lex and parse, as
 //! `Graph::read_in` does; the script then is checked from the text, so
 //! the step `fresh.script-from-disk` does not read the file again.
+#![cfg(unix)]
 mod common;
 
 use common::measure::{print, release_only};

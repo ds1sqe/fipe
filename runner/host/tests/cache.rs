@@ -2,6 +2,7 @@
 //! `load_checked_cached` and run by a `Host::with_cache` writes, leaves
 //! and exits exactly as a cold run, needs exactly its fuel, and a warm
 //! run stores nothing new.
+#![cfg(unix)]
 mod common;
 
 use common::{copy, date_stale, files, host};

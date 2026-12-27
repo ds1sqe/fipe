@@ -6,7 +6,7 @@
 //!   runs it: the success output to stdout, the error output to stderr,
 //!   stdin as host input when the last line takes it; exit 0 a value, 1
 //!   an `Err` or a Fault, 2 when it could not run or was refused before
-//!   any effect. A legacy run reuses its check from the compilation
+//!   any effect. On Unix a run reuses its check from the compilation
 //!   cache (`FIPE_CACHE_DIR`, else `$XDG_CACHE_HOME/fipe` or
 //!   `~/.cache/fipe`; an empty `FIPE_CACHE_DIR` disables it) and may
 //!   not write into it; an unusable cache runs cold, with equal output.

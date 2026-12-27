@@ -78,10 +78,12 @@ catalogue! {
         "The cache cannot use this path as a directory.",
         "The resolved root, layout and build directories must be plain \
          directories without group or other write bits. On Linux, when \
-         the process owner is known, the directory owner must match.",
-        "Use a directory of your own, for example one created with \
-         mode 0700. Keep the layout and build directories there as \
-         ordinary directories.";
+         the process owner is known, the directory owner must match. \
+         Outside Unix the owner cannot be checked, so every directory \
+         is refused.",
+        "On Unix, use a directory of your own, for example one created \
+         with mode 0700. Keep the layout and build directories there as \
+         ordinary directories. Elsewhere, run without a cache.";
 
     CACHE_NAME: "HST011", "host.cache.name", Usage,
         "The cache entry name has the wrong form.",

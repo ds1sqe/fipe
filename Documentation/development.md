@@ -671,6 +671,7 @@ memory ABI, persisted-session format or cross-version native codec is promised.
 | Core/embedding/VM, CLI, LSP and DAP | `x86_64-pc-windows-msvc` | Windows runtime qualification pending |
 | Core/embedding/VM, CLI, LSP and DAP | `aarch64-apple-darwin`, `x86_64-apple-darwin` | Both macOS runtime qualifications pending |
 | `fipe-host-runtime` features `native-io` and `data` | Unix | On by default; a compile error elsewhere. The other parts of the crate also compile for Windows |
+| Script cache of `fipe run` and `fipe_host_runner::cache` | Unix | Elsewhere every cache directory is refused and `fipe run` checks each script anew |
 | Native and LLVM executables | `x86_64-unknown-linux-gnu` only | Match compiler and runtime versions exactly; release artifact checks required |
 | `fipe` without default features and `fipe-repl-core` | `no_std` + `alloc` | Bare-metal compilation checks; allocator, executable and hardware execution are host responsibilities |
 | `fipe-repl` alternative `linux` feature | x86-64 Linux only | See [platform checks](#platform-checks) |

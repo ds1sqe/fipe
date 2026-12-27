@@ -4,16 +4,21 @@
 //! name of the shape `<build16>/<kind>-<key64>` and each file carrying
 //! the name and a checksum of its payload, so a torn, flipped or moved
 //! entry is refused. Nothing here knows what an entry means.
+//!
+//! The store works on Unix. On another platform the owner of a directory
+//! cannot be checked, so [`Cache::at`] refuses each one with
+//! [`CacheError::Unsafe`] and creates nothing.
 #![deny(clippy::wildcard_enum_match_arm)]
 use fipe_admit::admit;
 use fipe_base::error::{hst, Entry, Kind};
 use fipe_host::display_path;
 use fipe_semantic::decl::visible;
+#[cfg(unix)]
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::{
     env, error, fmt,
     fs::{self, DirBuilder, File, OpenOptions},
     io::{self, Write},
-    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
     sync::atomic::{AtomicUsize, Ordering},
     time::{Duration, SystemTime},
@@ -46,7 +51,8 @@ pub enum CacheError {
     /// A file system operation failed.
     Io { path: PathBuf, error: io::Error },
     /// A directory another user could plant entries in: not a plain
-    /// directory, group- or world-writable, or another user's.
+    /// directory, group- or world-writable, or another user's. Outside
+    /// Unix, any directory.
     Unsafe { path: PathBuf, reason: &'static str },
     /// A name not of the shape `<build16>/<kind>-<key64>`.
     Name(String),
@@ -161,17 +167,16 @@ impl Cache {
     ///
     /// # Errors
     /// When the root cannot be created or resolved, or another user
-    /// could write into it.
+    /// could write into it. Always outside Unix, before anything is
+    /// created.
     pub fn at(root: &Path) -> Result<Self, CacheError> {
+        #[cfg(not(unix))]
+        private(root)?;
         let io = |error| CacheError::Io {
             path: root.to_path_buf(),
             error,
         };
-        DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(root)
-            .map_err(io)?;
+        create(root, true).map_err(io)?;
         let root = fs::canonicalize(root).map_err(io)?;
         private(&root)?;
         let cache = Self { root };
@@ -243,10 +248,12 @@ impl Cache {
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
-        let written = OpenOptions::new()
+        let mut options = OpenOptions::new();
+        #[cfg(unix)]
+        options.mode(0o600);
+        let written = options
             .write(true)
             .create_new(true)
-            .mode(0o600)
             .open(&temp)
             .and_then(|mut file| {
                 file.write_all(MAGIC)?;
@@ -264,7 +271,7 @@ impl Cache {
     /// Create a directory of the store with mode 0700 when missing,
     /// then check it as the root is checked.
     fn directory(&self, dir: &Path) -> Result<(), CacheError> {
-        match DirBuilder::new().mode(0o700).create(dir) {
+        match create(dir, false) {
             Err(error) if error.kind() != io::ErrorKind::AlreadyExists => {
                 return Err(CacheError::Io {
                     path: dir.to_path_buf(),
@@ -368,9 +375,28 @@ fn locate(
         .map(|home| home.join(".cache").join("fipe"))
 }
 
+/// Create a directory with mode 0700, and its parents when `recursive`.
+fn create(dir: &Path, recursive: bool) -> io::Result<()> {
+    let mut builder = DirBuilder::new();
+    #[cfg(unix)]
+    builder.mode(0o700);
+    builder.recursive(recursive).create(dir)
+}
+
+/// Refuse every directory outside Unix, where std gives neither its owner
+/// nor who may write into it. So no store opens and no entry is read.
+#[cfg(not(unix))]
+fn private(dir: &Path) -> Result<(), CacheError> {
+    Err(CacheError::Unsafe {
+        path: dir.to_path_buf(),
+        reason: "has an owner that cannot be checked on this platform",
+    })
+}
+
 /// Refuse a directory another user could write into: a link, not a
 /// directory, group- or world-writable, or (on Linux) not owned by
 /// this process's user.
+#[cfg(unix)]
 fn private(dir: &Path) -> Result<(), CacheError> {
     let refuse = |reason| CacheError::Unsafe {
         path: dir.to_path_buf(),
@@ -401,7 +427,7 @@ fn owner() -> Option<u32> {
 /// ponytail: no owner check off Linux; reading the uid there needs
 /// `unsafe` (`getuid`) or a crate. The mode check still refuses a
 /// shared directory.
-#[cfg(not(target_os = "linux"))]
+#[cfg(all(unix, not(target_os = "linux")))]
 fn owner() -> Option<u32> {
     None
 }
@@ -460,6 +486,10 @@ fn checksum(bytes: &[u8]) -> u64 {
         })
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "cache_tests.rs"]
 mod tests;
+
+#[cfg(all(test, not(unix)))]
+#[path = "cache_refusal_tests.rs"]
+mod refusal_tests;

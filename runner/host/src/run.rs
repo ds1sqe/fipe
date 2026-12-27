@@ -250,12 +250,15 @@ pub trait HostRun: crate::sealed::Host + Sized {
     /// refuses every script write, append and removal at or under the
     /// cache root, even inside a write root. Load the script with
     /// [`load_checked_cached`](crate::load_checked_cached) over the same cache.
+    /// Outside Unix, [`Cache::at`] refuses every directory, so there is no
+    /// cache to pass.
     ///
     /// ```
     /// use fipe_host::{Host, Policy};
     /// use fipe_host_runner::{cache::Cache, load_checked_cached, HostRun};
     ///
     /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// # #[cfg(unix)] {
     /// let dir = std::env::temp_dir().join(format!("fipe-cache-doc-{}", std::process::id()));
     /// std::fs::create_dir(&dir)?;
     /// let cache = Cache::at(&dir.join("cache"))?;
@@ -268,6 +271,7 @@ pub trait HostRun: crate::sealed::Host + Sized {
     /// assert!(String::from_utf8(result.unwrap().error)?.contains("outside the write roots"));
     /// assert!(!dir.join("cache/new").exists());
     /// std::fs::remove_dir_all(dir)?;
+    /// # }
     /// # Ok(())
     /// # }
     /// ```

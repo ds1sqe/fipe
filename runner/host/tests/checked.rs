@@ -12,8 +12,7 @@ use fipe_admit::admit::{
 use fipe_check::check;
 use fipe_host::{Host, Policy};
 use fipe_host_runner::{
-    cache::Cache, load, load_checked, read_for_run, read_input, HostRun,
-    Refusal, Refused,
+    load, load_checked, read_for_run, read_input, HostRun, Refusal, Refused,
 };
 use fipe_value::value::{self, Reason};
 use fipe_vm::vm::Fault;
@@ -688,8 +687,10 @@ fn a_script_that_does_not_check_is_located_alike() {
 /// A policy denying the cache root refuses every write, append and
 /// removal under it, though a write root holds it, directly, through a
 /// linked parent or through a followed link; nothing else is denied.
+#[cfg(unix)]
 #[test]
 fn writes_into_a_denied_cache_are_refused() {
+    use fipe_host_runner::cache::Cache;
     let temp = Temp::new();
     fs::create_dir(temp.path("work")).unwrap();
     let allowed = temp.path("allowed");
