@@ -1,4 +1,3 @@
-tests/fixtures/traces/*.txt text eol=lf
-*.md text eol=lf
-# Keep byte-sensitive dogfood inputs and golden outputs identical across checkouts.
-Documentation/dogfood/** text eol=lf
+# Tests compare bytes, charges and golden output, and packages ship these
+# files, so every checkout has the line ends of the repository.
+* text=auto eol=lf

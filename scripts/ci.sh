@@ -130,6 +130,8 @@ case "$mode" in
         cargo_ci test -p fipe-host --test declarations --test admission_callers \
             --test admission_transfer --locked --offline --no-fail-fast \
             ${profile_arg:+"$profile_arg"}
+        cargo_ci test -p fipe-host-runner --lib --locked --offline \
+            --no-fail-fast ${profile_arg:+"$profile_arg"}
         cargo_ci test -p fipe --test tour --test dogfood \
             --locked --offline --no-fail-fast ${profile_arg:+"$profile_arg"}
         for test in repl::the_repl_shows_values_and_performs_effects_through_the_std_host \
