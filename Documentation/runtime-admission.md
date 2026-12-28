@@ -267,6 +267,11 @@ this order:
    the input or in a Host reply is traced as a root of its own, at entry or at
    the reply, so a call of it needs no target here. Otherwise
    `Incomplete { at }`, located at the first such call the graph does not model.
+   In `n * (fact (n - 1))` the product waits for a result that is the product
+   itself. When the trace can add nothing more and a call still waits, plain
+   data that such a call gives back counts as known. The targets of every call
+   must still be known, so a run that would call a function or a packed value
+   which came back this way is refused.
 5. **Commit.** Natives are selected and the plan is installed. Only now does the
    run begin and is the input's VM fuel charged.
 

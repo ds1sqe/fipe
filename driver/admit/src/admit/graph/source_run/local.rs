@@ -552,6 +552,18 @@ impl<'a> Trace<'a> {
             {
                 continue;
             }
+            if call.released
+                && self.read_released_result(
+                    (item, local, goal),
+                    (context, prior),
+                    &call.shape,
+                    (program, meter),
+                    pending,
+                )?
+            {
+                targets = true;
+                continue;
+            }
             if !call.complete {
                 results[goal].complete = false;
             }
@@ -676,6 +688,28 @@ impl<'a> Trace<'a> {
             )?;
         }
         Ok(primitive)
+    }
+
+    /// Read a released call's result without waiting for the call, if it is a
+    /// primitive or plain data. Returns whether it is.
+    fn read_released_result(
+        &self,
+        (item, local, goal): (&OperandUse, usize, usize),
+        from: (&Context<'a>, &mir::Block),
+        shape: &InvocationShape,
+        (program, meter): (&'a mir::Program, &Rc<RunMeter>),
+        pending: &mut Vec<SourceWork<'a>>,
+    ) -> Result<bool, RunError> {
+        let at = (item, local);
+        if self.primitive_call_result(at, from.0, shape, program, meter)? {
+            return Ok(true);
+        }
+        let data =
+            self.data_only_call_result(at, from, shape, program, meter)?;
+        if data {
+            SourceWork::emit(pending, ValueSource::Data, &[], goal, meter)?;
+        }
+        Ok(data)
     }
 
     /// Whether the read projects data-only values out of a call's result,

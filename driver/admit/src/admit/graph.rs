@@ -58,6 +58,10 @@ pub(super) struct Call {
     targets: Vec<usize>,
     results: Vec<CallResult>,
     pub(super) complete: bool,
+    /// The trace came to rest with this call incomplete. It may wait for
+    /// its own result, as in a recursion, so reads of that result no longer
+    /// wait for it ([`Trace::release_waiting`]).
+    released: bool,
 }
 #[derive(Clone, Copy, PartialEq)]
 enum CallResult {

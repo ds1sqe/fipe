@@ -600,6 +600,7 @@ fn nonprefix_binding_chain(depth: usize, full_quotas: bool) {
                     targets: call.targets.clone(),
                     results: call.results.clone(),
                     complete: call.complete,
+                    released: call.released,
                 })
                 .collect(),
             guard_entries: trace.guard_entries.clone(),

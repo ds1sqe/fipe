@@ -167,23 +167,9 @@ impl<'a> InputRoots<'a> {
             })?;
         }
         trace.retain_roots_using(self, entry, meter)?;
-        let mut progress = true;
-        while progress {
-            let previous = trace.size(meter)?;
-            progress = false;
-            let mut cursor = 0;
-            while cursor < trace.contexts.len() {
-                progress |= trace.visit_context(
-                    program,
-                    shapes,
-                    &mut references,
-                    cursor,
-                    meter,
-                )?;
-                cursor += 1;
-            }
-            progress |= trace.enter_guard_targets(meter)?;
-            progress |= previous != trace.size(meter)?;
+        trace.pass_until_rest(program, &mut references, meter)?;
+        while trace.release_waiting(program, meter)? {
+            trace.pass_until_rest(program, &mut references, meter)?;
         }
         trace.predecessors = None;
         Ok(trace)
@@ -227,6 +213,61 @@ impl<'a> Trace<'a> {
             complete_defaults,
             complete_default_sources,
         })
+    }
+
+    /// Visit every context, those made meanwhile too, until a pass adds
+    /// nothing.
+    fn pass_until_rest(
+        &mut self,
+        program: &'a crate::mir::Program,
+        references: &mut Vec<(usize, usize)>,
+        meter: &Rc<RunMeter>,
+    ) -> Result<(), RunError> {
+        let mut progress = true;
+        while progress {
+            let previous = self.size(meter)?;
+            progress = false;
+            let mut cursor = 0;
+            while cursor < self.contexts.len() {
+                progress |= self.visit_context(
+                    program,
+                    self.shapes,
+                    references,
+                    cursor,
+                    meter,
+                )?;
+                cursor += 1;
+            }
+            progress |= self.enter_guard_targets(meter)?;
+            progress |= previous != self.size(meter)?;
+        }
+        Ok(())
+    }
+
+    /// Release the calls left incomplete, if they would refuse the run.
+    /// Returns whether that released any, and the trace needs more passes.
+    ///
+    /// In `n * (fact (n - 1))` the product waits for the result of `fact`,
+    /// which is this product. A released call stays incomplete until its
+    /// own arguments are known; only the readers of a result that is plain
+    /// data stop waiting. A call of a function that came back this way has
+    /// no known target, so it still refuses the run.
+    fn release_waiting(
+        &mut self,
+        program: &crate::mir::Program,
+        meter: &RunMeter,
+    ) -> Result<bool, RunError> {
+        // Each pass has paid for more than this look at its calls.
+        if self.calls.iter().all(|call| call.complete || call.released)
+            || self.first_incomplete(program, meter)?.is_none()
+        {
+            return Ok(false);
+        }
+        for call in &mut self.calls {
+            meter.work(1)?;
+            call.released |= !call.complete;
+        }
+        Ok(true)
     }
 
     /// One context in one pass: its guard tests, the discovery of its body's
@@ -523,6 +564,7 @@ impl<'a> Trace<'a> {
             targets: Vec::new(),
             results: Vec::new(),
             complete: false,
+            released: false,
         });
         Ok(self.calls.len() - 1)
     }
