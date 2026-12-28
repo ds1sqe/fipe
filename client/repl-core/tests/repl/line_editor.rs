@@ -241,7 +241,7 @@ fn tab_completes_commands_at_a_line_s_start() {
         candidates(&mut repl, " :ho"),
         (":ho".into(), names(&[":host"]))
     );
-    assert_eq!(candidates(&mut repl, ":").1.len(), 10);
+    assert_eq!(candidates(&mut repl, ":").1.len(), 11);
     assert_eq!(candidates(&mut repl, ":he").1, names(&[":help"]));
 }
 

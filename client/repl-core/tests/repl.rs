@@ -335,6 +335,8 @@ mod parking;
 mod replay;
 #[path = "repl/resources.rs"]
 mod resources;
+#[path = "repl/undo.rs"]
+mod undo;
 #[path = "repl/views.rs"]
 mod views;
 #[path = "repl/withdrawal.rs"]

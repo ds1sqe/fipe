@@ -70,6 +70,10 @@ reports. `:ir` and `:mir` display the unit of a legacy session built from the
 accepted lines and the cached files when they run. That compile is display
 only and never executes.
 
+`:undo [n]` takes back the last accepted lines, up to 20: the session and
+machine go back together with the loaded files. The host is not put back,
+and the budget, `strict` and compile budget stay as last set.
+
 A query runs on a copy of the session, so a file it loads is not kept: a later
 line that uses the module asks for it again. A query issued while a line waits
 for a file leaves that line waiting. Tab completion of a value's members runs

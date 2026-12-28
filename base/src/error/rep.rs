@@ -162,4 +162,13 @@ catalogue! {
         "Check the memory available to the process, including any \
          process limits. Start a new session with enough memory for \
          the REPL and the intended source.";
+
+    UNDO: "REP023", "repl.undo", Usage,
+        "The :undo command cannot take back that many lines.",
+        "The argument is a count of 1 or more. The REPL keeps the last \
+         20 accepted lines of the current session. A refused or failed \
+         line is already gone, and after :host there are none to take \
+         back.",
+        "Ask for at most the number the message gives, for example \
+         :undo or :undo 2.";
 }

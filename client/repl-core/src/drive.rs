@@ -338,6 +338,9 @@ impl<H> Repl<H> {
         if matches!(mode, Mode::Accept) {
             self.before = (self.files.len(), self.paths.clone());
         }
+        if matches!(mode, Mode::Accept | Mode::Load) {
+            self.mark();
+        }
         let outcome = match mode {
             Mode::Accept | Mode::Load => self.session.line(text),
             Mode::Resolve | Mode::Types | Mode::Help | Mode::Ir | Mode::Mir => {
@@ -441,6 +444,7 @@ impl<H> Repl<H> {
         out: &mut Outs,
     ) {
         let Some(code) = report.executable() else {
+            self.keep(&report);
             self.last = Some((report, text));
             return;
         };
@@ -507,6 +511,9 @@ impl<H> Repl<H> {
                 }
             }
             if self.hosted.is_some() && self.replay.is_none() {
+                if let Some(mark) = &mut self.mark {
+                    mark.called = true;
+                }
                 let id = RequestId::new();
                 out.0.push(Out::Call { id: id.clone() });
                 self.wait = Some(Wait::Call(Box::new(Pending {
@@ -554,6 +561,7 @@ impl<H> Repl<H> {
             Terminal::Vm(result) => {
                 if self.ended(&execution.report, &execution.text, &result, out)
                 {
+                    self.keep(&execution.report);
                     self.last = Some((execution.report, execution.text));
                 }
             }

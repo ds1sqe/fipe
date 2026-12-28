@@ -88,3 +88,34 @@ fn a_file_that_is_absent_or_not_text_has_one_true_read_detail() {
         assert!(!text.contains("UTF-8"), "{text}");
     }
 }
+
+#[test]
+fn a_script_of_lines_takes_back_two_of_them() {
+    use std::io::Write;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_fipe-repl"))
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(
+            b"a = 1\n\nb = a + 1\n\n:undo\nb = \"two\"\n\nb\n\n:undo 2\na\n\n",
+        )
+        .unwrap();
+    let result = child.wait_with_output().unwrap();
+    assert_eq!(result.status.code(), Some(0));
+    let text = String::from_utf8(result.stdout)
+        .unwrap()
+        .replace("fipe> ", "")
+        .replace("....> ", "");
+    assert!(
+        text.starts_with(
+            "took back: b = a + 1\n\"two\"\ntook back: b = \"two\"\n\
+             took back: b\n"
+        ),
+        "{text}"
+    );
+}

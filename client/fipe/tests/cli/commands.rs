@@ -220,7 +220,7 @@ fn help_error_lists_families_and_counts() {
         "ART artifact 22",
         "HST host 24",
         "ANA analysis 4",
-        "REP repl 22",
+        "REP repl 23",
         "NAT native 72",
         "CLI cli 168",
     ] {

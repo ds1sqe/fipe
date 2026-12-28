@@ -6,12 +6,14 @@ use super::*;
 fn help_lists_every_command_on_one_line() {
     let text = written(test_feed(&mut Repl::new(), b":help\n"));
     let lines: Vec<&str> = text.lines().collect();
-    assert_eq!(lines.len(), 11, "{text}");
-    for command in [":ast", ":r", ":t", ":ir", ":mir", ":load", ":checks"] {
+    assert_eq!(lines.len(), 12, "{text}");
+    for command in [
+        ":ast", ":r", ":t", ":ir", ":mir", ":load", ":checks", ":undo",
+    ] {
         assert!(lines.iter().any(|line| line.starts_with(command)), "{text}");
     }
-    assert!(lines[8].starts_with(":help [name]"), "{text}");
-    assert!(lines[9].starts_with(":q "), "{text}");
+    assert!(lines[9].starts_with(":help [name]"), "{text}");
+    assert!(lines[10].starts_with(":q "), "{text}");
     let text = written(test_feed(&mut Repl::new(), b":help :t\n:help :zz\n"));
     assert!(text.starts_with(":t [line]"), "{text}");
     assert_eq!(text.lines().count(), 3, "{text}");

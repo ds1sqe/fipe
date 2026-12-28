@@ -34,8 +34,12 @@
 //! `:ast` prints the last line that parsed, accepted or not: a tree
 //! never depends on checking. Commands: `:ast`, `:r [line]`, `:t [line]`,
 //! `:ir [line]`, `:mir [line]`, `:load <stem or path>`, `:checks [name]`,
-//! `:host [dir]`, `:help [name]`, `:q`; any other line goes to the
-//! session. `:help` lists them, one line each.
+//! `:undo [n]`, `:host [dir]`, `:help [name]`, `:q`; any other line goes to
+//! the session. `:help` lists them, one line each.
+//!
+//! `:undo [n]` takes back the last `n` accepted lines, of which the last 20
+//! are kept, and leaves the host as it is: what a line did outside stays
+//! done.
 //!
 //! With [`Repl::with_parking`] the host may park a call instead of
 //! blocking the run, such as a sleep: [`Out::Parked`] asks the driver
@@ -68,8 +72,11 @@ mod query_tests;
 mod render;
 mod source;
 mod tree;
+mod undo;
 
-use alloc::{boxed::Box, format, rc::Rc, string::String, vec::Vec};
+use alloc::{
+    boxed::Box, collections::VecDeque, format, rc::Rc, string::String, vec::Vec,
+};
 use entry::Continuation;
 use fipe_admit::admit::{
     CallId, CheckedDeclarations, CheckedMachine, CheckedReport, CheckedSession,
@@ -151,6 +158,10 @@ pub struct Repl<H = ()> {
     /// Paths added by withdrawn lines, for a later request for the same
     /// module that gets no file text.
     withdrawn_loads: Vec<(String, String)>,
+    /// The state before the line in progress, kept if the line stands.
+    mark: Option<undo::Mark<H>>,
+    /// The state before each of the last accepted lines, for `:undo`.
+    history: VecDeque<undo::Mark<H>>,
     /// Whether the last output was a prompt, which exit ends with LF.
     prompted: bool,
     /// The last accepted line, for `:t` and `:r`.
@@ -351,6 +362,8 @@ impl<H> Repl<H> {
             paths: Vec::new(),
             withdrawn_loads: Vec::new(),
             before: (0, Vec::new()),
+            mark: None,
+            history: VecDeque::new(),
             prompted: false,
             last: None,
             parsed: None,
@@ -579,6 +592,7 @@ impl<H> Repl<H> {
     /// acknowledged its disposal at exit. The session holds no run's
     /// values; it stays, unused, with the host.
     fn release(&mut self) {
+        self.forget();
         self.machine = CheckedMachine::new(Rc::clone(&self.refusing), None);
         self.offers = None;
         self.files.clear();

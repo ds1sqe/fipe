@@ -12,7 +12,7 @@ use fipe_base::token::Source;
 use fipe_semantic::{decl, resolve::Origin, typed};
 
 /// The commands: how each is written, and what it does.
-pub const COMMANDS: [(&str, &str); 10] = [
+pub const COMMANDS: [(&str, &str); 11] = [
     (":ast", "the syntax tree of the last line that parsed"),
     (
         ":r [line]",
@@ -34,6 +34,10 @@ pub const COMMANDS: [(&str, &str); 10] = [
     (
         ":checks [name]",
         "the session's checks, or those of a binding",
+    ),
+    (
+        ":undo [n]",
+        "take back the last n accepted lines, or the last one",
     ),
     (
         ":host [dir]",
@@ -95,6 +99,7 @@ impl<H> Repl<H> {
                 "missing file name. Use :load <stem or path>",
             ),
             ("load", arg) => self.load(arg, out),
+            ("undo", arg) => self.undo(arg, out),
             ("host", dir) => self.request_host(dir, out),
             ("help", arg) => self.help(arg, out),
             _ => out.error(

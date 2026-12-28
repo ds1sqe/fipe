@@ -18,6 +18,24 @@ doc comment still needs its item. The prompt `....> ` asks for another
 line. A line starting with `:` is a command. Use `:help` to list commands
 and `:help name` to print a name's doc and type as `:t` does.
 
+`:undo` takes back the last accepted line and `:undo N` the last N, then
+prints each one. One line is one entry, however many lines you typed, or
+one `:load`. The names, types and loaded files are as they were before
+those lines. A refused or failed line is already gone and does not count.
+The last 20 lines are kept; asking for more takes back nothing and says
+how many can be. After `:host` there are none to take back, and there is no
+redo. The host is not put back: when a line made a host call, the REPL says
+that what it did outside stays done. The REPL keeps the values of these
+lines too: a line that prints a very large list holds it until 20 more
+lines are accepted.
+
+```text
+fipe> x = 1
+....>
+fipe> :undo
+took back: x = 1
+```
+
 A command runs as soon as it is complete. When the REPL waits for a
 closing bracket or quote, the command ends on the line that closes the
 last one. A newline inside a continued `:load` path is part of the file

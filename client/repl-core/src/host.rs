@@ -189,6 +189,7 @@ impl<H> Repl<H> {
         self.refusing = replacement.parts.refusing;
         self.last = None;
         self.parsed = None;
+        self.forget();
         self.replay = Some(Replay {
             lines: replacement.lines,
             next: 0,
