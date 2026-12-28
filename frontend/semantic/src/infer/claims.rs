@@ -42,11 +42,14 @@ impl Infer<'_> {
             .collect();
         scheme.obligations.retain(|o| match o {
             Obligation::Claim { head, class, .. } => {
-                !claims.iter().any(|(h, c, parts)| {
-                    h == head
-                        && c != class
-                        && parts.contains(&self.claim_type(class, head, false))
-                })
+                let mut others = claims
+                    .iter()
+                    .filter(|(h, c, _)| h == head && c != class)
+                    .peekable();
+                others.peek().is_none() || {
+                    let class = self.claim_type(class, head, false);
+                    !others.any(|(_, _, parts)| parts.contains(&class))
+                }
             }
             Obligation::Member { .. } => true,
         });
