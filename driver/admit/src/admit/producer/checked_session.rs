@@ -294,9 +294,9 @@ impl CheckedSession {
     /// machine from it. A host must not use a refusal to notice that only one
     /// of the two went back, as later lines can still run:
     ///
-    /// - Only the session: the machine refuses every line with
-    ///   `StaleContext`, if an undone line left something in it. Which lines
-    ///   do is said at [`Self::withdraw`]. Otherwise the next lines run.
+    /// - Only the session: the machine either refuses every line with
+    ///   `StaleContext` or runs them and gives right values. Which of the
+    ///   two is said at [`Self::withdraw`].
     /// - Only the machine: a line runs, unless it needs a value that a line
     ///   missing there stored. Then it is refused, or ends with a Fault. A
     ///   file that a missing line loaded runs again with the next line.
@@ -697,10 +697,14 @@ impl CheckedSession {
     /// Give the result to the machine that ran the line, with
     /// [`CheckedMachine::withdraw`], before it runs another. A host must not
     /// use a refusal to notice that it did not. Until it is told, the machine
-    /// refuses every line with `StaleContext`, if the withdrawn one defined a
-    /// name, loaded a file or a prepared module, wrote an `impl`, or declared
-    /// a type with a test of its values (`where self < 5`). Otherwise the next
-    /// lines run, and the machine can no longer be told.
+    /// either refuses every line with `StaleContext` or runs them and gives
+    /// right values. A line that gives a name a value, loads a file or a
+    /// prepared module, writes an `impl` with members or declares a type with
+    /// a test of its values (`where self < 5`) always leads to the refusal.
+    /// `1 + 1` and `use net` do not. Others can too: `len "abc"` does when it
+    /// is the first to use a limited type, so the text of a line does not
+    /// tell. Once a later line has run, the machine can no longer be told
+    /// (`InvalidWithdrawal`).
     ///
     /// [`CheckedMachine::withdraw`]: crate::admit::CheckedMachine::withdraw
     ///
