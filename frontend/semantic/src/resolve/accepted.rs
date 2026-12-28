@@ -1,6 +1,6 @@
 use super::{Origin, Target};
 use crate::ast::Module;
-use alloc::{collections::BTreeMap, string::String, vec::Vec};
+use alloc::{collections::BTreeMap, rc::Rc, string::String, vec::Vec};
 
 /// A name's span in the session's text: the key of a frozen binding.
 pub type Site = (usize, usize);
@@ -11,7 +11,7 @@ pub type Owner = (usize, String);
 /// The definitions and modules available to subsequent lines during resolution.
 #[derive(Clone, Debug, Default)]
 pub struct Accepted {
-    modules: Vec<Module>,
+    modules: Vec<Rc<Module>>,
     pub values: BTreeMap<String, Target>,
     pub types: BTreeMap<String, Target>,
     /// The lines holding impls of a type, in order.
@@ -33,12 +33,12 @@ impl Accepted {
     };
 
     #[doc(hidden)]
-    pub fn modules(&self) -> &[Module] {
+    pub fn modules(&self) -> &[Rc<Module>] {
         &self.modules
     }
 
     pub(crate) fn push_module(&mut self, module: Module) {
-        self.modules.push(module);
+        self.modules.push(Rc::new(module));
     }
 
     pub(crate) fn pop_module(&mut self) {
@@ -48,7 +48,7 @@ impl Accepted {
     /// The module of an accepted line's declaration.
     pub fn module(&self, origin: &Origin) -> Option<&Module> {
         match origin {
-            Origin::Line(index) => self.modules.get(*index),
+            Origin::Line(index) => self.modules.get(*index).map(|m| &**m),
             _ => None,
         }
     }

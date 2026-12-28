@@ -69,7 +69,7 @@ impl Pass<'_> {
                         let index = after.checked_sub(1)?;
                         let line = frame.lines().get(index)?;
                         line.bindings.site(*site).map(|value| {
-                            (&modules[index], &line.resolved, value)
+                            (&*modules[index], &line.resolved, value)
                         })
                     });
                 if let Some((module, resolved, value)) = found {
@@ -148,7 +148,7 @@ impl Pass<'_> {
                         .modules()
                         .iter()
                         .enumerate()
-                        .map(|(i, module)| (module, Origin::Line(i)))
+                        .map(|(i, module)| (&**module, Origin::Line(i)))
                 }))
                 .chain(self.files.iter().map(|(name, module)| {
                     (module, Origin::File(name.clone()))
@@ -298,7 +298,7 @@ impl Pass<'_> {
                     .iter()
                     .enumerate()
                     .filter(|(_, l)| l.bindings.impls)
-                    .map(move |(i, _)| (&f.accepted.modules()[i], Line(i)))
+                    .map(move |(i, _)| (&*f.accepted.modules()[i], Line(i)))
             }))
             .chain(self.files.iter().map(|(n, m)| (m, Origin::File(n.clone()))))
             .chain(

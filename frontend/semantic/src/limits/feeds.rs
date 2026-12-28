@@ -519,7 +519,7 @@ impl Pass<'_> {
                     .accepted
                     .modules()
                     .iter()
-                    .position(|m| core::ptr::eq(m, module))?;
+                    .position(|m| core::ptr::eq(m.as_ref(), module))?;
                 frame.lines().get(index)
             })
             .map_or_else(

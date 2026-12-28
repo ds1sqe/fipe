@@ -250,7 +250,7 @@ fn declaration_index(
                 .iter()
                 .enumerate()
                 .filter(|(_, l)| l.bindings.types)
-                .map(move |(i, _)| (&f.accepted.modules()[i], Origin::Line(i)))
+                .map(move |(i, _)| (&*f.accepted.modules()[i], Origin::Line(i)))
         }));
     let mut index = BTreeMap::new();
     for (module, origin) in modules {

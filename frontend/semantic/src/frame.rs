@@ -15,12 +15,13 @@ use crate::{
     typed::Typed,
     types::{Subst, Type},
 };
-use alloc::{collections::BTreeMap, string::String, vec::Vec};
+use alloc::{collections::BTreeMap, rc::Rc, string::String, vec::Vec};
 
 /// The definitions of every accepted line, the latest winning.
 #[derive(Clone, Debug, Default)]
 pub struct Frame {
-    lines: Vec<Line>,
+    /// Shared by the copies of a frame: an accepted line does not change.
+    lines: Vec<Rc<Line>>,
     pub accepted: Accepted,
     pub locals: BTreeMap<Site, Local>,
     pub facts: BTreeMap<Site, crate::typed::known::Known>,
@@ -35,7 +36,7 @@ pub struct Line {
     pub resolved: Resolved,
     pub typed: Typed,
     /// The line's bindings, found once when it is accepted.
-    pub(crate) bindings: alloc::rc::Rc<crate::typed::bindings::Bindings>,
+    pub(crate) bindings: Rc<crate::typed::bindings::Bindings>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -61,7 +62,7 @@ impl Frame {
     };
 
     #[must_use]
-    pub fn lines(&self) -> &[Line] {
+    pub fn lines(&self) -> &[Rc<Line>] {
         &self.lines
     }
 
@@ -88,14 +89,13 @@ impl Frame {
         }
         // The weak variables live in the frame, once, not in every line.
         typed.weak = Subst::default();
-        let bindings =
-            alloc::rc::Rc::new(crate::typed::bindings::Bindings::of(&module));
+        let bindings = Rc::new(crate::typed::bindings::Bindings::of(&module));
         self.accepted.push_module(module);
-        self.lines.push(Line {
+        self.lines.push(Rc::new(Line {
             resolved,
             typed,
             bindings,
-        });
+        }));
         undo
     }
 

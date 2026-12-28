@@ -97,7 +97,7 @@ impl Pass<'_> {
                 .accepted
                 .modules()
                 .iter()
-                .position(|m| core::ptr::eq(m, module))?;
+                .position(|m| core::ptr::eq(m.as_ref(), module))?;
             frame.lines().get(index)
         }) {
             return self.field_chain_pure_in(&line.typed, module, id, visited);
@@ -507,7 +507,7 @@ impl Pass<'_> {
                 .accepted
                 .modules()
                 .iter()
-                .position(|m| core::ptr::eq(m, module))?;
+                .position(|m| core::ptr::eq(m.as_ref(), module))?;
             Some((index, f.lines().get(index)?))
         }) {
             return get(&line.typed).map(|ty| ty.rehome(&Origin::Line(index)));
@@ -539,7 +539,7 @@ impl Pass<'_> {
                         f.accepted
                             .modules()
                             .iter()
-                            .position(|m| core::ptr::eq(m, module))
+                            .position(|m| core::ptr::eq(m.as_ref(), module))
                     })
                     .map(Origin::Line)
             })
