@@ -30,6 +30,13 @@ fn displayed_paths_keep_bytes_and_literal_escapes_distinct() {
 }
 
 #[test]
+fn a_backslash_is_shown_once_only_where_it_separates_names() {
+    let path = Path::new("D:\\a b\\new\n.fipe");
+    assert_eq!(shown_path(path, true), r"D:\a b\new\n.fipe");
+    assert_eq!(shown_path(path, false), r"D:\\a b\\new\n.fipe");
+}
+
+#[test]
 fn the_std_host_source_can_be_omitted_beside_a_file_of_the_same_name() {
     let tables = Tables {
         namespaces: vec!["commands".into(), "commands".into()],

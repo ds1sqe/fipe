@@ -121,15 +121,21 @@ impl Sink {
 
 /// Show a path on one diagnostic line. Keep the original path for lookup.
 ///
-/// Leave printable text, including spaces, as written. Double literal
-/// backslashes, escape controls and line separators, and write each
-/// byte outside UTF-8 as `\xNN`.
+/// Leave printable text, including spaces, as written. Escape controls
+/// and line separators, and write each byte outside UTF-8 as `\xNN`.
+/// A backslash is written once where it separates names, as on Windows,
+/// and doubled where it is part of a name.
 ///
 /// ```
 /// use fipe_host::display_path;
 /// use std::path::Path;
 /// assert_eq!(display_path(Path::new("a b\ncafé")), r"a b\ncafé");
-/// assert_eq!(display_path(Path::new(r"a b\ncafé")), r"a b\\ncafé");
+/// let shown = display_path(Path::new(r"a\b.fipe"));
+/// if std::path::is_separator('\\') {
+///     assert_eq!(shown, r"a\b.fipe");
+/// } else {
+///     assert_eq!(shown, r"a\\b.fipe");
+/// }
 /// # #[cfg(unix)] {
 /// use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
 /// assert_eq!(display_path(Path::new(OsStr::from_bytes(b"a\xff"))), r"a\xff");
@@ -138,13 +144,19 @@ impl Sink {
 /// ```
 #[must_use]
 pub fn display_path(path: &Path) -> Cow<'_, str> {
-    if let Some(text) = path.to_str().filter(|text| !text.contains('\\')) {
+    shown_path(path, std::path::is_separator('\\'))
+}
+
+/// [`display_path`], told whether a backslash separates names.
+fn shown_path(path: &Path, separates: bool) -> Cow<'_, str> {
+    let doubled = |ch: char| ch == '\\' && !separates;
+    if let Some(text) = path.to_str().filter(|text| !text.contains(doubled)) {
         return decl::visible(text);
     }
     let mut shown = String::new();
     for chunk in path.as_os_str().as_encoded_bytes().utf8_chunks() {
         for ch in chunk.valid().chars() {
-            if ch == '\\' || needs_field_escape(ch) {
+            if doubled(ch) || needs_field_escape(ch) {
                 shown.extend(ch.escape_default());
             } else {
                 shown.push(ch);

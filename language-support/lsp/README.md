@@ -66,9 +66,9 @@ for the rule and a suggested correction. A successful query can still
 return `null` when there is no result.
 
 Initialization lists host directory problems and declaration errors in
-order. Paths in refused requests show line endings as escapes and double
-literal backslashes. The units of a source position depend on where it
-appears.
+order. Paths in refused requests show line endings as escapes and,
+except on Windows, double literal backslashes. The units of a source
+position depend on where it appears.
 
 - In an initialization error for a host or selected declaration file,
   lines start at one and columns count UTF-8 bytes from one.

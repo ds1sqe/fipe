@@ -210,8 +210,8 @@ impl fmt::Display for DeclarationFileError {
 }
 
 impl DeclarationFileError {
-    /// Keep published details as written. Initialization lists spell out
-    /// literal backslashes so two different paths stay distinguishable.
+    /// Keep published details as written. Initialization lists use
+    /// [`display_path`] so two different paths stay distinguishable.
     pub(crate) fn refusal(&self) -> String {
         fmt::from_fn(|f| {
             self.write_with_paths(f, |path| display_path(path).into_owned())

@@ -68,8 +68,11 @@ pub struct CheckedScript {
 /// assert_eq!(second.to_string(), "count\\nrows.fipe:1:3: one\\ttwo");
 /// assert_eq!(second.message, "one\ttwo");
 /// assert_eq!(second.path.to_str(), Some("count\nrows.fipe"));
-/// let literal = Diagnostic { path: r"count\nrows.fipe".into(), ..second };
-/// assert_eq!(literal.to_string(), r"count\\nrows.fipe:1:3: one\ttwo");
+/// // A backslash that is part of a name is doubled.
+/// if !std::path::is_separator('\\') {
+///     let literal = Diagnostic { path: r"count\nrows.fipe".into(), ..second };
+///     assert_eq!(literal.to_string(), r"count\\nrows.fipe:1:3: one\ttwo");
+/// }
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Diagnostic {
@@ -102,10 +105,13 @@ impl fmt::Display for Diagnostic {
 /// let error = LoadError::MissingOwner { path: "entry.fipe".into(), stem: "book".into() };
 /// assert_eq!(error.to_string(),
 ///     "entry.fipe: error[HST002] host.missing-owner: missing original graph owner book");
-/// let read = LoadError::Read {
-///     path: r"entry\n.fipe".into(), error: std::io::Error::other("busy"),
-/// };
-/// assert_eq!(read.to_string(), r"entry\\n.fipe: error[HST001] host.read: cannot read: busy");
+/// // A backslash that is part of a name is doubled.
+/// if !std::path::is_separator('\\') {
+///     let read = LoadError::Read {
+///         path: r"entry\n.fipe".into(), error: std::io::Error::other("busy"),
+///     };
+///     assert_eq!(read.to_string(), r"entry\\n.fipe: error[HST001] host.read: cannot read: busy");
+/// }
 /// ```
 #[derive(Debug)]
 pub enum LoadError {

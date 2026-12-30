@@ -58,8 +58,8 @@ are text for the script. In `cli.args`, each sequence outside UTF-8
 becomes the replacement character U+FFFD.
 
 Source diagnostics leave spaces and printable Unicode in place. They
-double literal backslashes and escape controls and line separators.
-On Unix, the byte FF appears as `\xff`, a literal backslash followed
+escape controls and line separators, and double literal backslashes
+except in Windows paths. On Unix, the byte FF appears as `\xff`, a literal backslash followed
 by `xff` appears as `\\xff`, and U+FFFD appears as `�`. A line feed
 appears as `\n` and a backslash followed by `n` as `\\n`.
 
