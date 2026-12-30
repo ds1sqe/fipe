@@ -1,6 +1,6 @@
 //! Rename and the record field labels that spell a name once or twice.
 
-use std::{fs, path::Path};
+use std::fs;
 
 use fipe_base::error::{cli, Entry};
 use serde_json::{json, Value};
@@ -66,7 +66,7 @@ fn edits(replies: &[Value], id: u64) -> Vec<(String, u64, u64)> {
 }
 
 fn scratch(name: &str) -> std::path::PathBuf {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let dir = crate::common::target_tmp().join(name);
     fs::create_dir_all(&dir).unwrap();
     dir
 }

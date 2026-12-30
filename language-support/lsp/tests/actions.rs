@@ -831,7 +831,7 @@ fn formatter_file_config_is_shared_and_explicit_editor_keys_override_it() {
 
 #[test]
 fn formatting_preserves_open_text_locations_and_diagnostics() {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("open text");
+    let dir = common::target_tmp().join("open text");
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("a é.fipe");
     let document = uri(&path);

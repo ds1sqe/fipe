@@ -14,6 +14,15 @@ pub fn root() -> PathBuf {
         .unwrap()
 }
 
+/// The tests' target directory, written with the platform's separator
+/// only. The variable may hold `/` on Windows, where the server shows
+/// a path it reads from a URI with `\`.
+pub fn target_tmp() -> PathBuf {
+    Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .components()
+        .collect()
+}
+
 /// Writes a file in `dir` whose name is the given bytes. Gives `None`,
 /// after saying so, only where macOS refuses a name that is not UTF-8
 /// (os error 92, "Illegal byte sequence"); any other error stops the test.

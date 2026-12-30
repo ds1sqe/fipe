@@ -1,22 +1,28 @@
 //! Host selection, legacy sessions and environment arguments on launch and replay.
 
 use super::*;
+use std::path::MAIN_SEPARATOR;
 
 /// The Legacy sessions `fixtures/legacy-sessions.txt` records, as the
 /// adapter before host profiles sent them: each `## name` heading and
 /// one message per line, `${DIR}` and `${ROOT}` standing for the
-/// session's directory and the repository.
+/// session's directory and the repository. A session sends the program's
+/// path back as it was given, so both are joined from single names.
 fn recorded_legacy(dir: &str) -> Vec<(String, Vec<Value>)> {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/legacy-sessions.txt");
-    let text = substituted(
-        &std::fs::read_to_string(path).unwrap(),
-        root().to_str().unwrap(),
-    );
-    let path = PathBuf::from(dir).join("env.fipe");
-    let encoded =
-        serde_json::to_string(&fipe_host::display_path(&path)).unwrap();
-    let text = text.replace("${DIR}/env.fipe", &encoded[1..encoded.len() - 1]);
+    let encoded = |text: &str| {
+        let quoted = serde_json::to_string(text).unwrap();
+        quoted[1..quoted.len() - 1].to_string()
+    };
+    let env = PathBuf::from(dir).join("env.fipe");
+    let text = std::fs::read_to_string(path)
+        .unwrap()
+        .replace(
+            "${ROOT}/Documentation/examples/02-outcomes.fipe",
+            &encoded(outcomes().to_str().unwrap()),
+        )
+        .replace("${DIR}/env.fipe", &encoded(&fipe_host::display_path(&env)));
     let mut sessions: Vec<(String, Vec<Value>)> = Vec::new();
     for line in text.lines() {
         if let Some(name) = line.strip_prefix("## ") {
@@ -27,6 +33,14 @@ fn recorded_legacy(dir: &str) -> Vec<(String, Vec<Value>)> {
         }
     }
     sessions
+}
+
+/// The example the recorded sessions step through.
+fn outcomes() -> PathBuf {
+    root()
+        .join("Documentation")
+        .join("examples")
+        .join("02-outcomes.fipe")
 }
 
 /// Legacy launches, the profile left out or named, send what the
@@ -45,7 +59,7 @@ fn legacy_launches_send_the_recorded_sessions() {
     let env = dir.join("env.fipe");
     std::fs::write(&env, "use std.env\nenv.args ()\n").unwrap();
     let root = root();
-    let example = root.join("Documentation/examples/02-outcomes.fipe");
+    let example = outcomes();
     let trace = root.join("tests/fixtures/traces/02-outcomes.txt");
     let steps = [
         json!({ "seq": 4, "type": "request", "command": "threads" }),
@@ -401,6 +415,12 @@ fn host_launches(module: &str) -> [(String, Vec<String>); 2] {
     ]
 }
 
+/// The end of a frame at `place` of the file that `names` lead to.
+fn frame_end(names: &[&str], place: &str) -> String {
+    let path: PathBuf = names.iter().collect();
+    format!("{MAIN_SEPARATOR}{} {place}", path.display())
+}
+
 #[test]
 fn a_host_module_named_main_launches_and_faults_in_its_own_text() {
     let main = host_launches("main");
@@ -424,13 +444,15 @@ fn a_host_module_named_main_launches_and_faults_in_its_own_text() {
         description,
         "fault in main at 1:37: error[RUN009] run.message: in host"
     );
-    assert!(frames[0].contains("/host/main.fipe 1:37"), "{frames:?}");
+    let end = frame_end(&["host", "main.fipe"], "1:37");
+    assert!(frames[0].contains(&end), "{frames:?}");
     let (description, frames) = &main[1];
     assert_eq!(
         description,
         "fault in main at 2:1: error[RUN009] run.message: in entry"
     );
-    assert!(frames[0].contains("/own.fipe 2:1"), "{frames:?}");
+    let end = frame_end(&["own.fipe"], "2:1");
+    assert!(frames[0].contains(&end), "{frames:?}");
 }
 
 /// As [`host_launches`], the module a file `<module>.fipe` beside the
@@ -467,10 +489,12 @@ fn a_file_module_named_main_faults_in_its_own_file_and_the_entry_in_its_own() {
         main[0].0,
         "fault in main at 1:37: error[RUN009] run.message: in file"
     );
-    assert!(main[0].1[0].contains("/main.fipe 1:37"), "{:?}", main[0].1);
+    let end = frame_end(&["main.fipe"], "1:37");
+    assert!(main[0].1[0].contains(&end), "{:?}", main[0].1);
     assert_eq!(
         main[1].0,
         "fault in main at 2:1: error[RUN009] run.message: in entry"
     );
-    assert!(main[1].1[0].contains("/own.fipe 2:1"), "{:?}", main[1].1);
+    let end = frame_end(&["own.fipe"], "2:1");
+    assert!(main[1].1[0].contains(&end), "{:?}", main[1].1);
 }

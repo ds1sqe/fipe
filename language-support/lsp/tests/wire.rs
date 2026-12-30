@@ -703,9 +703,9 @@ fn imported_diagnostic_uses_each_documents_encoding_for_related_text() {
     } else {
         "source files"
     };
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(folder);
+    let dir = common::target_tmp().join(folder);
     std::fs::create_dir_all(dir.join("child")).unwrap();
-    let source = dir.join("child/sub.fipe");
+    let source = dir.join("child").join("sub.fipe");
     std::fs::write(&source, "pub n: Integer = \"é🚀\"").unwrap();
     let document = uri(&dir.join("child.fipe"));
     let import = json!({"start":{"line":0,"character":4},"end":{"line":0,"character":12}});
