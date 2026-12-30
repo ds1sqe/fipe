@@ -111,7 +111,18 @@ fn cache_errors_keep_the_path_of_each_store() {
         (br"room\xfe", r"room\\xfe"),
     ] {
         let root = temp.0.join(OsStr::from_bytes(bytes));
-        let cache = Cache::at(&root).unwrap();
+        let cache = match Cache::at(&root) {
+            // macOS refuses a name that is not UTF-8 (os error 92).
+            Err(CacheError::Io { error, .. })
+                if cfg!(target_os = "macos")
+                    && std::str::from_utf8(bytes).is_err()
+                    && error.raw_os_error() == Some(92) =>
+            {
+                eprintln!("skipped: no directory {shown}: {error}");
+                continue;
+            }
+            opened => opened.unwrap(),
+        };
         assert_eq!(cache.root(), root.canonicalize().unwrap());
         let directory = cache.root().join(LAYOUT).join(BUILD);
         let path = cache.root().join(LAYOUT).join(&key);
