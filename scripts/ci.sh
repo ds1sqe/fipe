@@ -121,19 +121,26 @@ case "$mode" in
         fetch
         cargo_ci build -p fipe -p fipe-lsp -p fipe-dap \
             --locked --offline ${profile_arg:+"$profile_arg"}
+        # A run is long: every later step runs, and the mode fails at the end.
+        failed=
         cargo_ci test -p fipe --no-default-features --locked --offline \
-            --no-fail-fast ${profile_arg:+"$profile_arg"}
+            --no-fail-fast ${profile_arg:+"$profile_arg"} ||
+            failed+=$'\n  fipe without default features'
         cargo_ci test -p fipe-repl-core -p fipe-lsp -p fipe-dap \
             "${pipeline[@]/#/-p}" -p fipe-program \
-            --locked --offline --no-fail-fast ${profile_arg:+"$profile_arg"}
+            --locked --offline --no-fail-fast ${profile_arg:+"$profile_arg"} ||
+            failed+=$'\n  editor tools and pipeline'
         # Host run.rs has Unix-only source; the CLI tests include native runs.
         cargo_ci test -p fipe-host --test declarations --test admission_callers \
             --test admission_transfer --locked --offline --no-fail-fast \
-            ${profile_arg:+"$profile_arg"}
+            ${profile_arg:+"$profile_arg"} ||
+            failed+=$'\n  fipe-host'
         cargo_ci test -p fipe-host-runner --lib --locked --offline \
-            --no-fail-fast ${profile_arg:+"$profile_arg"}
+            --no-fail-fast ${profile_arg:+"$profile_arg"} ||
+            failed+=$'\n  fipe-host-runner'
         cargo_ci test -p fipe --test tour --test dogfood \
-            --locked --offline --no-fail-fast ${profile_arg:+"$profile_arg"}
+            --locked --offline --no-fail-fast ${profile_arg:+"$profile_arg"} ||
+            failed+=$'\n  tour and dogfood'
         for test in repl::the_repl_shows_values_and_performs_effects_through_the_std_host \
             commands::check_exits_by_the_worst_file \
             native::native_build_rejects_unsupported_hosts_before_effects \
@@ -141,18 +148,31 @@ case "$mode" in
             # Cargo exits 0 when the name matches no test.
             log=$(mktemp "${TMPDIR:-/tmp}/fipe-cli-exact.XXXXXX")
             cargo_ci test -p fipe --test cli --locked --offline \
-                ${profile_arg:+"$profile_arg"} "$test" -- --exact | tee "$log"
-            grep -q '^test result: ok\. 1 passed;' "$log" ||
-                { echo "$test: expected one test to run and pass" >&2; exit 1; }
+                ${profile_arg:+"$profile_arg"} "$test" -- --exact | tee "$log" &&
+                grep -q '^test result: ok\. 1 passed;' "$log" || {
+                echo "$test: expected one test to run and pass" >&2
+                failed+=$'\n  '"$test"
+            }
             rm -f -- "$log"
         done
-        cargo_ci run -p fipe --no-default-features --example embed_checked --locked --offline ${profile_arg:+"$profile_arg"}
-        cargo_ci run -p fipe --no-default-features --example custom_host_checked --locked --offline ${profile_arg:+"$profile_arg"}
-        cargo_ci run -p fipe --no-default-features --example custom_host_at_call --locked --offline ${profile_arg:+"$profile_arg"}
-        cargo_ci run -p fipe --no-default-features --example embed --locked --offline ${profile_arg:+"$profile_arg"}
-        cargo_ci run -p fipe --no-default-features --example custom_host --locked --offline ${profile_arg:+"$profile_arg"}
-        cargo_ci run -p fipe --no-default-features --example minimal_host --locked --offline ${profile_arg:+"$profile_arg"}
-        cargo_ci run -p fipe --no-default-features --example checkpoint --locked --offline ${profile_arg:+"$profile_arg"}
+        cargo_ci run -p fipe --no-default-features --example embed_checked --locked --offline ${profile_arg:+"$profile_arg"} ||
+            failed+=$'\n  example embed_checked'
+        cargo_ci run -p fipe --no-default-features --example custom_host_checked --locked --offline ${profile_arg:+"$profile_arg"} ||
+            failed+=$'\n  example custom_host_checked'
+        cargo_ci run -p fipe --no-default-features --example custom_host_at_call --locked --offline ${profile_arg:+"$profile_arg"} ||
+            failed+=$'\n  example custom_host_at_call'
+        cargo_ci run -p fipe --no-default-features --example embed --locked --offline ${profile_arg:+"$profile_arg"} ||
+            failed+=$'\n  example embed'
+        cargo_ci run -p fipe --no-default-features --example custom_host --locked --offline ${profile_arg:+"$profile_arg"} ||
+            failed+=$'\n  example custom_host'
+        cargo_ci run -p fipe --no-default-features --example minimal_host --locked --offline ${profile_arg:+"$profile_arg"} ||
+            failed+=$'\n  example minimal_host'
+        cargo_ci run -p fipe --no-default-features --example checkpoint --locked --offline ${profile_arg:+"$profile_arg"} ||
+            failed+=$'\n  example checkpoint'
+        if [ -n "$failed" ]; then
+            echo "failed steps:$failed" >&2
+            exit 1
+        fi
         ;;
     features)
         fetch
