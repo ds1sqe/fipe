@@ -826,11 +826,15 @@ refuse some retained collection, repeated-call and generic written-member
 shapes as `Incomplete`.
 
 Run every accepted line in order on the same machine: later lines rely on
-values and member bodies delivered by earlier ones. Lines may be checked
-ahead of their runs. Within one line the rules are a file's; an accepted line's
-declarations are the session's own, so a later line may write an impl of its
-type or read its private fields. `line` accepts a line when it has no diagnostic
-of its own; `query` checks without accepting, and generalizes an expression line
+values and member bodies delivered by earlier ones. A `CheckedSession` may
+check lines ahead of their runs: a run gets nothing of a line that has not
+run. The code of a line that the session took back is refused. With a
+plain `Session`, run the lines before checking one that writes an `impl`:
+they would use its members, or panic. Within one line the rules are a
+file's; an accepted line's declarations are the session's own, so a later
+line may write an impl of its type or read its private fields. `line`
+accepts a line when it has no diagnostic of its own; `query` checks
+without accepting, and generalizes an expression line
 where `line` defaults it, so its scheme is the line's `typed.binding`. A host
 that edits an accepted line starts a new session over the lines before it, from
 `lines`. The one line taken back is one whose run Faults

@@ -438,7 +438,8 @@ impl Session {
     ///
     /// Run every accepted line in order on the same machine: later lines
     /// rely on values and member bodies delivered by earlier ones.
-    /// Lines may be checked ahead of their runs.
+    /// Run the lines before checking one that writes an `impl`: they
+    /// would use its members, or panic.
     pub fn line(&mut self, text: &str) -> Outcome<Report> {
         self.start(text, true, None)
     }

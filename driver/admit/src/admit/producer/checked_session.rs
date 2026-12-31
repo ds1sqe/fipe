@@ -397,6 +397,13 @@ impl CheckedSession {
         }
     }
 
+    /// Check a line and accept it when it has no diagnostic. A line still
+    /// awaiting a reply is abandoned.
+    ///
+    /// Run every accepted line in order on the same machine: later lines rely
+    /// on values and member bodies delivered by earlier ones. Lines may be
+    /// checked ahead of their runs: a run gets nothing of a line that has not
+    /// run.
     pub fn line(
         &mut self,
         text: &str,
