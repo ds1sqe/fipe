@@ -437,6 +437,22 @@ pub(super) fn check_declarations(
         }
     }
     sites.locate(&mut infer.state.errors);
+    for entry in &module.entries {
+        if let Entry::Item(crate::ast::Item {
+            kind:
+                ItemKind::Type {
+                    name,
+                    base: Some(base),
+                    ..
+                },
+            ..
+        }) = entry
+        {
+            if super::claims::base_names(module, *base).contains(&"Self") {
+                infer.refused_cycle(name);
+            }
+        }
+    }
     infer.state.errors
 }
 

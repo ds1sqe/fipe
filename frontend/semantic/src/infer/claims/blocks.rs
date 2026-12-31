@@ -435,13 +435,7 @@ impl Infer<'_> {
 impl Infer<'_> {
     fn check_alias(&mut self, kind: &ItemKind) {
         if let ItemKind::Type { name, .. } = kind {
-            if self.base_cycle(&super::last(name)) {
-                let class = Type::named(
-                    crate::resolve::Origin::This,
-                    &super::last(name),
-                    Vec::new(),
-                );
-                self.block_error(name.span, &class, "has a cyclic base");
+            if self.refused_cycle(name) {
                 return;
             }
         }
@@ -511,6 +505,22 @@ impl Infer<'_> {
 }
 
 impl Infer<'_> {
+    pub(in crate::infer) fn refused_cycle(
+        &mut self,
+        name: &crate::ast::Name,
+    ) -> bool {
+        let cycle = self.base_cycle(&super::last(name));
+        if cycle {
+            let class = Type::named(
+                crate::resolve::Origin::This,
+                &super::last(name),
+                Vec::new(),
+            );
+            self.block_error(name.span, &class, "has a cyclic base");
+        }
+        cycle
+    }
+
     fn base_cycle(&mut self, root: &str) -> bool {
         let mut pending =
             alloc::vec![(alloc::string::String::from(root), false)];
@@ -528,7 +538,8 @@ impl Infer<'_> {
                 return true;
             }
             pending.push((name.clone(), true));
-            for entry in self.type_entries(self.module, &name) {
+            let owner = name;
+            for entry in self.type_entries(self.module, &owner) {
                 let Entry::Item(item) = entry else { continue };
                 let ItemKind::Type {
                     base: Some(base), ..
@@ -536,23 +547,36 @@ impl Infer<'_> {
                 else {
                     continue;
                 };
-                let mut parts = alloc::vec![base];
-                while let Some(part) = parts.pop() {
-                    match &self.module.types[part.0].kind {
-                        TypeKind::Both(types) | TypeKind::Either(types) => {
-                            parts.extend(types);
-                        }
-                        TypeKind::Not(inner) => parts.push(*inner),
-                        TypeKind::Named { name, .. }
-                            if name.segments.len() == 1 =>
-                        {
-                            pending.push((super::last(name), false));
-                        }
-                        _ => (),
-                    }
+                for base in base_names(self.module, base) {
+                    // `Self` in a type's base is that type.
+                    let base = if base == "Self" { &owner } else { base };
+                    pending.push((alloc::string::String::from(base), false));
                 }
             }
         }
         false
     }
+}
+
+/// The one-segment names a base is made of; type arguments are not parts
+/// of a base.
+pub(in crate::infer) fn base_names(
+    module: &crate::ast::Module,
+    base: crate::ast::TypeId,
+) -> Vec<&str> {
+    let mut names = Vec::new();
+    let mut parts = alloc::vec![base];
+    while let Some(part) = parts.pop() {
+        match &module.types[part.0].kind {
+            TypeKind::Both(types) | TypeKind::Either(types) => {
+                parts.extend(types);
+            }
+            TypeKind::Not(inner) => parts.push(*inner),
+            TypeKind::Named { name, .. } if name.segments.len() == 1 => {
+                names.push(name.segments[0].as_str());
+            }
+            _ => (),
+        }
+    }
+    names
 }

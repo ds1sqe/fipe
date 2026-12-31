@@ -210,3 +210,47 @@ fn derived_equality_accepts_an_inherited_parameter_bound() {
         "type Box<T: Ord>: Eq { values: [T; 1] }\n(Box [1]) == (Box [1])";
     assert_eq!(ty(source), "Bool");
 }
+
+#[test]
+fn self_as_a_base_is_a_cyclic_base() {
+    for source in [
+        "type V: Self\ntype R { v: Maybe<V> }\nR Nothing",
+        "type V: Self where 0 < self\nf: Maybe<V> -> Integer = x => 1\nf Nothing",
+        "type V: Self & Integer\nf: Maybe<V> -> Integer = x => 1\nf Nothing",
+        "type V: !Self\nf: Maybe<V> -> Integer = x => 1\nf Nothing",
+        "type V<T>: Self\nf: Maybe<V<Integer>> -> Integer = x => 1\nf Nothing",
+        "type A: Self\ntype B: A where 0 < self\nx: Maybe<B> = Nothing",
+    ] {
+        let errors = super::errors(source);
+        assert!(
+            errors.iter().any(|e| matches!(
+                &e.reason,
+                Reason::ClaimBlock { problem, .. } if problem == "has a cyclic base"
+            )),
+            "{source}: {errors:?}"
+        );
+    }
+    // Behind type arguments `Self` is no part of the base.
+    super::run("type V: Vec<Self> where 0 < self.len\nx: V = [1, 2]\nx")
+        .1
+        .unwrap();
+}
+
+#[test]
+fn a_host_type_over_self_is_refused() {
+    for source in [
+        "pub type V: Self",
+        "pub type V: Self where 0 < self",
+        "pub type A: Self\npub type B: A",
+        "pub type A: B\npub type B: A & Self",
+    ] {
+        let mut declarations = Declarations::new();
+        let errors = declarations.module("m", source).unwrap_err();
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.diagnostic(source).1.contains("has a cyclic base")),
+            "{source}: {errors:?}"
+        );
+    }
+}

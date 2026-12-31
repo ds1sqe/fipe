@@ -350,7 +350,16 @@ impl<'a> Infer<'a> {
             return ty;
         };
         self.state.lowering.push(name.clone());
-        let mut vars = Vars::new(SelfKind::None);
+        // `Self` as a part of the base is this type: a variable in its
+        // place would come to hold the type itself. Behind type arguments
+        // it stays open.
+        let self_kind =
+            if super::claims::base_names(module, base).contains(&"Self") {
+                SelfKind::Type(ty.clone())
+            } else {
+                SelfKind::None
+            };
+        let mut vars = Vars::new(self_kind);
         for (parameter, argument) in parameters.iter().zip(arguments) {
             vars.names
                 .push((super::last(&parameter.name), argument.clone()));
