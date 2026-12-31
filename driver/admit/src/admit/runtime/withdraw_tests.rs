@@ -1,5 +1,5 @@
 //! Checked machine-side `withdraw` (C1, C3, C7) and live lineage: a new
-//! run of an older handle selects the newest compatible catalog, a paused
+//! run of an older handle selects the catalog the machine has, a paused
 //! run keeps its own, and only an owner-bound joined line is withdrawn.
 use super::{
     test_host::{
@@ -131,7 +131,7 @@ fn older_getter_after_newer_setter_runs_latest_compatible() {
     assert!(matches!(&parts[1], Value::Seq(values) if values.is_empty()));
     assert!(Rc::ptr_eq(catalog(&owner), &getter.0.catalog));
     // The setter runs, then the older getter: its new run selects the
-    // newest compatible catalog, where the setter fixed the weak slot.
+    // catalog the machine has, where the setter fixed the weak slot.
     assert_eq!(
         run(&mut owner, &mut host, &setter),
         Outcome::Done(Ok(Value::Unit))

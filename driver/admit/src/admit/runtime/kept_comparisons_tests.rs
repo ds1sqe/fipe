@@ -16,7 +16,7 @@ use crate::{
     embed::{Outcome, Reply},
     value::Value,
 };
-use alloc::{format, rc::Rc, vec, vec::Vec};
+use alloc::{format, rc::Rc, vec};
 
 type Rows = Rc<Offers<'static, Host, Reply>>;
 type Owner = CheckedMachine<'static, Host, Reply>;
@@ -325,16 +325,14 @@ fn a_catalog_takes_nothing_from_another() {
     assert_eq!(made, 0);
     assert_eq!(charged_there.members, charged.members);
 
-    checked(&mut source, "2");
-    let made: Vec<_> = (0..2)
-        .map(|_| {
-            let begun = compared(|| {
-                machine(&offers, false).begin(&first, limits()).unwrap();
-            });
-            begun.0
-        })
-        .collect();
+    let later = checked(&mut source, "n => net.tcp (n + 2)");
+    let made = [&later, &later, &first].map(|code| {
+        let begun = compared(|| {
+            machine(&offers, false).begin(code, limits()).unwrap();
+        });
+        begun.0
+    });
     assert!(made[0] > 0, "a later line has a catalog of its own");
-    assert_eq!(made[1], 0);
+    assert_eq!(made[1..], [0, 0], "each line keeps its own");
     assert_eq!(call(&mut owner, &root).1, charged);
 }

@@ -127,6 +127,63 @@ fn reader_runs_once_after_the_gate_and_its_value_is_applied() {
     );
 }
 
+/// The later line fixes the type of `f`, whose input was open.
+#[test]
+fn the_descriptor_is_the_one_a_run_before_later_lines_gets() {
+    let mut source = session(ALL);
+    let mut owner = self::owner(&[]);
+    let (open, _) = line(&mut source, "[f] = [(x => x)]\nf");
+    let (later, _) = line(&mut source, "f \"a\"");
+    let limits = RunLimits::default();
+    let read = |owner: &mut Owner| {
+        let mut kinds = Vec::new();
+        let _ = owner
+            .run_with_input_from(&open, limits, |descriptor| {
+                kinds.push(descriptor);
+                Ok::<_, ()>(Value::text("in"))
+            })
+            .unwrap();
+        kinds
+    };
+    let described = open.input_descriptor(limits).unwrap().unwrap();
+    assert_eq!(described, InputDescriptor::Other);
+    assert_eq!(read(&mut owner), [described]);
+    let _ = owner.run(&later, limits).unwrap();
+    assert_eq!(read(&mut owner), [InputDescriptor::Text]);
+}
+
+/// The later line fixes the type of `f`. The session then takes back `1 + 1`
+/// without the machine, and `()` waits: no catalog has only what ran, so the
+/// first line is refused and takes no input of another type.
+#[test]
+fn an_input_of_a_fixed_type_is_not_taken_as_open() {
+    let mut source = session(ALL);
+    let mut owner = self::owner(&[]);
+    let limits = RunLimits::default();
+    let mut run = |owner: &mut Owner, text: &str| {
+        let (code, accepted) = line(&mut source, text);
+        let _ = owner.run(&code, limits).unwrap();
+        (code, accepted)
+    };
+    let (open, _) = run(&mut owner, "[f] = [(x => x)]\nf");
+    run(&mut owner, "f \"a\"");
+    let (_, sum) = run(&mut owner, "1 + 1");
+    source.withdraw(&sum).unwrap().unwrap();
+    let (waits, _) = line(&mut source, "()");
+    let with = |owner: &mut Owner| {
+        owner.run_with_input(&open, Value::Int(5), limits).err()
+    };
+    assert!(matches!(
+        with(&mut owner),
+        Some(RunError::StaleContext { .. })
+    ));
+    let _ = owner.run(&waits, limits).unwrap();
+    assert!(matches!(
+        with(&mut owner),
+        Some(RunError::ValueProof { .. })
+    ));
+}
+
 #[test]
 fn gate_refusals_precede_the_read_and_preserve_an_owed_call() {
     let mut source = session(ALL);

@@ -18,6 +18,10 @@ use std::rc::Rc;
 
 type Machine = CheckedMachine<'static, (), ()>;
 
+const SHOWN: &str = "type P: Show { n: Integer }\nshow [P 1]";
+/// Changes what [`SHOWN`] gives.
+const WRITTEN: &str = "impl P: Show { show = self => \"written\" }";
+
 fn session() -> CheckedSession {
     CheckedSession::new(
         Declarations::new(),
@@ -241,6 +245,114 @@ fn a_withdrawn_line_is_there_again() {
     withdraw(&mut pair);
     pair.lines(&["b = 3"]);
     assert_eq!(pair.line("a + b"), int(4));
+}
+
+/// A host takes a line out of the session and the machine, then goes forward
+/// again with the session and runs the line on the same machine.
+#[test]
+fn a_line_taken_out_of_both_and_there_again_in_the_session_runs() {
+    for line in ["b = a + 1\nb", "2", "use helper\nhelper.v"] {
+        let mut pair = Pair::new(false);
+        pair.lines(&["a = 1"]);
+        let (code, accepted) = pair.check(line);
+        let first = pair.run(&code);
+        let kept = pair.source.checkpoint();
+        let ticket = pair.source.withdraw(&accepted).unwrap().unwrap();
+        pair.machine.withdraw(&ticket).unwrap();
+        pair.source.go_back(&kept).unwrap();
+        let (next, _) = pair.check("3 + 3");
+        assert_eq!(pair.run(&code), first, "{line}");
+        assert_eq!(pair.run(&next), int(6), "{line}");
+    }
+}
+
+/// The session alone goes another way, that line runs, and the session goes
+/// back to the lines it had checked before. The machine and the session each
+/// have a line that the other has not.
+#[test]
+fn a_line_of_another_way_gives_an_earlier_line_no_place() {
+    let mut pair = Pair::new(false);
+    pair.lines(&["a = 1"]);
+    let start = pair.source.checkpoint();
+    let (two, _) = pair.check("2 + 2");
+    let (three, _) = pair.check("3 + 3");
+    let later = pair.source.checkpoint();
+    pair.source.go_back(&start).unwrap();
+    let (other, _) = pair.check("1 + 1");
+    assert_eq!(pair.run(&other), int(2));
+    pair.source.go_back(&later).unwrap();
+    assert!(stale(&pair.run(&two)));
+    assert!(stale(&pair.run(&three)));
+}
+
+/// The code of a line runs only while the session has the line, also when it
+/// has nothing to run.
+#[test]
+fn a_line_taken_back_gives_an_earlier_line_nothing_that_waits() {
+    for line in ["use net", "type Q { n: Integer }", "# words"] {
+        let mut pair = Pair {
+            source: session_with_modules(),
+            machine: machine(),
+        };
+        let (code, _) = pair.check(SHOWN);
+        pair.run(&code);
+        let (nothing, accepted) = pair.check(line);
+        assert_eq!(pair.run(&nothing), Ended::Value(Value::Unit), "{line}");
+        let ticket = pair.source.withdraw(&accepted).unwrap().unwrap();
+        pair.machine.withdraw(&ticket).unwrap();
+        pair.check(WRITTEN);
+        assert!(stale(&pair.run(&nothing)), "{line}");
+        assert_eq!(pair.run(&code), text("[P 1]"), "{line}");
+    }
+}
+
+/// Two sessions number their lines from the same start.
+#[test]
+fn a_line_of_a_second_session_gets_nothing_of_the_first() {
+    let mut pair = Pair::new(false);
+    pair.lines(&[SHOWN, WRITTEN]);
+    let mut second = Pair::new(false);
+    let (code, _) = second.check(SHOWN);
+    second.check(WRITTEN);
+    assert_eq!(pair.run(&code), text("[P 1]"));
+}
+
+/// A line is withdrawn from the session and the machine is not told. A line
+/// before it, run again, gets what both have. While a new line waits it is
+/// refused.
+#[test]
+fn an_earlier_line_after_an_untold_withdrawal_gets_nothing_that_waits() {
+    let untold = |pair: &mut Pair| {
+        let (sum, accepted) = pair.check("1 + 1");
+        assert_eq!(pair.run(&sum), int(2));
+        pair.source.withdraw(&accepted).unwrap().unwrap()
+    };
+    let mut pair = Pair::new(false);
+    let (code, _) = pair.check(SHOWN);
+    assert_eq!(pair.run(&code), text("[P 1]"));
+    let ticket = untold(&mut pair);
+    let (waits, _) = pair.check(WRITTEN);
+    assert!(stale(&pair.run(&code)));
+    // Told, the machine runs it again.
+    let mut told = pair.machine.checkpoint().unwrap().start(None);
+    told.withdraw(&ticket).unwrap();
+    let not_told = std::mem::replace(&mut pair.machine, told);
+    assert_eq!(pair.run(&code), text("[P 1]"));
+    // So it does after the run of the new line.
+    pair.machine = not_told;
+    pair.run(&waits);
+    assert_eq!(pair.run(&code), text("[written]"));
+    untold(&mut pair);
+    assert_eq!(pair.run(&code), text("[written]"));
+
+    // The machine has a member that the session took back.
+    let mut pair = Pair::new(false);
+    let (code, _) = pair.check(SHOWN);
+    pair.run(&code);
+    let (member, accepted) = pair.check(WRITTEN);
+    pair.run(&member);
+    pair.source.withdraw(&accepted).unwrap().unwrap();
+    assert!(stale(&pair.run(&code)));
 }
 
 #[test]

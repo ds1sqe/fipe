@@ -602,7 +602,7 @@ fn an_executable_admitted_after_others_were_checked_is_not_compiled_again() {
         .collect();
     for code in &codes {
         let meter = Rc::new(RunMeter::new(RunLimits::default()));
-        let latest = code.in_latest(&meter).unwrap();
+        let latest = code.to_run(None, &meter).unwrap();
         assert!(Rc::ptr_eq(&latest.0, &code.0), "the same code");
         // The newest catalog is looked up and confirmed, nothing more.
         assert_eq!(meter.charges().edges, 2);

@@ -106,11 +106,20 @@ impl Run {
         input: Option<Value>,
     ) -> Result<Result<Value, Fault>, RunError> {
         let code = self.code(text);
+        let Some(input) = input else {
+            return self.again(&code);
+        };
         let limits = RunLimits::default();
-        let outcome = match input {
-            Some(input) => self.machine.run_with_input(&code, input, limits),
-            None => self.machine.run(&code, limits),
-        }?;
+        let outcome = self.machine.run_with_input(&code, input, limits)?;
+        finish(&mut self.machine, &mut self.calls, outcome)
+    }
+
+    /// Run the code of a line that was checked before.
+    fn again(
+        &mut self,
+        code: &Executable,
+    ) -> Result<Result<Value, Fault>, RunError> {
+        let outcome = self.machine.run(code, RunLimits::default())?;
         finish(&mut self.machine, &mut self.calls, outcome)
     }
 
@@ -817,4 +826,101 @@ fn a_session_an_input_and_a_kept_function_read_the_value() {
         Ok(Ok(Value::Int(1007)))
     );
     assert_eq!(calls, [0, 0, 4]);
+}
+
+/// How `run` ends each of `lines`, with the Host calls made up to then: each
+/// line checked when the one before it has ended, or all of them first.
+#[expect(clippy::type_complexity, reason = "what a run gives")]
+fn ends(
+    mut run: Run,
+    lines: &[&str],
+    ahead: bool,
+) -> Vec<(Result<Result<Value, Fault>, RunError>, Calls)> {
+    let mut codes: Vec<_> = if ahead {
+        lines.iter().map(|text| run.code(text)).collect()
+    } else {
+        Vec::new()
+    };
+    let mut ends = Vec::new();
+    for (index, text) in lines.iter().enumerate() {
+        if !ahead {
+            codes.push(run.code(text));
+        }
+        let end = run.again(&codes[index]);
+        ends.push((end, run.calls.clone()));
+    }
+    ends
+}
+
+#[test]
+fn a_line_runs_nothing_of_a_line_checked_after_it() {
+    let files = [
+        ("helper", "use net\npub v = net.turn ()"),
+        ("outer", "use helper\nuse net\npub v = 10 + (net.turn ())"),
+        ("lost", "use net\npub v = net.tcp 1"),
+    ];
+    let turn = "use net\nnet.turn ()";
+    let written = "impl P: Show { show = self => \"written\" }";
+    for (lines, missing_at) in [
+        // The init of a file, alone and with a file that it loads.
+        (&[turn, "use helper\nhelper.v"][..], None),
+        (&[turn, "use outer\nouter.v", "use helper\nhelper.v"], None),
+        (&["use helper\n1", turn, "use outer\nouter.v", turn], None),
+        // A call that the host does not offer.
+        (&["1 + 1", "use lost\nlost.v"], Some(1)),
+        // A member of a type of the line.
+        (
+            &[
+                "type P: Show { n: Integer }\nshow [P 1]",
+                written,
+                "show [P 1]",
+            ],
+            None,
+        ),
+    ] {
+        let one_by_one = ends(Run::new(false, &files), lines, false);
+        assert_eq!(
+            one_by_one.iter().position(|(end, _)| missing(end)),
+            missing_at,
+            "{lines:?}"
+        );
+        let ahead = ends(Run::new(false, &files), lines, true);
+        assert_eq!(ahead, one_by_one, "{lines:?}");
+    }
+}
+
+/// A line run again uses what the lines after it gave the machine, and
+/// nothing of a line that the machine has not run.
+#[test]
+fn a_line_run_again_takes_only_the_lines_that_ran() {
+    let mut run =
+        Run::new(false, &[("helper", "use net\npub v = net.turn ()")]);
+    run.line("type P: Show { n: Integer }", None).unwrap();
+    let shown = run.code("use net\n(show [P 1], net.turn ())");
+    let written = run.code("impl P: Show { show = self => \"written\" }");
+    let loads = run.code("use helper\nhelper.v");
+    let pair = |text, turn| {
+        let pair = vec![Value::text(text), Value::Int(turn)];
+        Ok(Ok(Value::Tuple(Rc::new(pair))))
+    };
+    assert_eq!(run.again(&shown), pair("[P 1]", 0));
+    run.again(&written).unwrap().unwrap();
+    assert_eq!(run.again(&shown), pair("[written]", 1));
+    assert_eq!(run.again(&loads), Ok(Ok(Value::Int(2))));
+}
+
+#[test]
+fn the_native_way_emits_nothing_of_a_later_line() {
+    let mut run = Run::new(true, &[("helper", "use net\npub v = net.tcp 1")]);
+    let first = run.code("1 + 1");
+    let emit = || {
+        first
+            .for_native(&[], |program| {
+                format!("{:?}{:?}", program.bodies, program.inits)
+            })
+            .unwrap()
+    };
+    let before = emit();
+    run.code("use helper\nhelper.v");
+    assert_eq!(emit(), before);
 }

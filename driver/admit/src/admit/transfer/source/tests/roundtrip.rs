@@ -683,7 +683,7 @@ fn imported_code_never_lowers_unrelated_definitions() {
         let latest = imported.0.owner.latest(&meter).unwrap().unwrap();
         assert!(!Rc::ptr_eq(&latest, &imported.0.catalog));
         assert_eq!(counts(imported), expected, "import preserves the program");
-        let after = imported.in_latest(&meter).unwrap();
+        let after = imported.to_run(Some(&latest), &meter).unwrap();
         assert_eq!(
             counts(&after),
             expected,

@@ -1,8 +1,8 @@
 //! The gate's proof made once, and any number of machines started from it.
 
 use super::{
-    enter::SharedEntry, CheckedMachine, Executable, RunError, RunLimits,
-    RunMeter,
+    enter::SharedEntry, Catalog, CheckedMachine, Executable, RunError,
+    RunLimits, RunMeter,
 };
 use crate::{admit::Offers, meter::Locator};
 use alloc::rc::Rc;
@@ -65,6 +65,8 @@ pub struct Admitted<'handler, H, R> {
     offers: Rc<Offers<'handler, H, R>>,
     /// The proof of a run that takes no input.
     no_input: SharedEntry,
+    /// What the producer had published last at the admission.
+    latest: Rc<Catalog>,
 }
 
 impl Executable {
@@ -95,6 +97,7 @@ impl Executable {
         Ok(Admitted {
             offers: Rc::clone(offers),
             no_input,
+            latest: self.latest(&RunMeter::new(limits))?,
         })
     }
 }
@@ -104,7 +107,7 @@ impl<'handler, H, R> Admitted<'handler, H, R> {
     /// program begun, as after [`CheckedMachine::begin`] on a new machine;
     /// `fuel` is its ordinary VM budget, as for [`CheckedMachine::new`].
     /// `limits` bound what this start itself does, which is a check that
-    /// the program is still the newest of its producer.
+    /// the producer has nothing newer than at the admission.
     ///
     /// # Errors
     /// `StaleContext` when the producer published or withdrew a source
@@ -126,15 +129,8 @@ impl<'handler, H, R> Admitted<'handler, H, R> {
     /// or withdrawn since the admission.
     fn current(&self, limits: RunLimits) -> Result<Rc<RunMeter>, RunError> {
         let meter = Rc::new(RunMeter::new(limits));
-        let latest = self
-            .no_input
-            .program()
-            .code()
-            .0
-            .owner
-            .latest(&meter)?
-            .ok_or(RunError::MissingProducer)?;
-        if !Rc::ptr_eq(&latest, &self.no_input.program().code().0.catalog) {
+        let latest = self.no_input.program().code().latest(&meter)?;
+        if !Rc::ptr_eq(&latest, &self.latest) {
             return Err(RunError::StaleContext {
                 at: Locator::default(),
             });

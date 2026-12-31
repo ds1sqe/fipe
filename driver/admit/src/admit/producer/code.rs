@@ -1,4 +1,4 @@
-//! Checking source and scripts to produce checked code (`Code` and `Executable`) and reports, joining code with the latest catalog and lending it to native backends.
+//! Checking source and scripts to produce checked code (`Code` and `Executable`) and reports, choosing the catalog a run of the code is in and lending it to native backends.
 
 use super::catalog::{Catalog, Space};
 use super::checked_session::{CheckedReport, CheckedSession};
@@ -98,7 +98,7 @@ impl Executable {
         }
         let meter = Rc::new(RunMeter::new(super::RunLimits::default()));
         let prepared = self
-            .in_latest(&meter)
+            .to_run(None, &meter)
             .and_then(|code| {
                 super::machine::prepare_program(
                     &crate::vm::Machine::new(None),
@@ -119,19 +119,69 @@ impl Executable {
     pub fn preparation_charges(&self) -> super::Charges {
         self.0.charges
     }
-    pub(crate) fn in_latest(
+    /// This code for a run on a machine that has `installed` of its producer.
+    ///
+    /// It runs in the catalog it was checked in. The latest can have lines
+    /// that were checked and did not run yet, whose files, members and
+    /// meanings are not for this run. A machine that ran a later line needs
+    /// the code compiled anew, in what the machine and the session both have.
+    ///
+    /// `StaleContext` when the session does not have the line, and when the
+    /// machine and the session went apart: each has a line that the other has
+    /// not, so neither catalog is right for this run.
+    pub(crate) fn to_run(
         &self,
+        installed: Option<&Rc<Catalog>>,
         meter: &Rc<RunMeter>,
     ) -> Result<Self, super::RunError> {
-        let latest = self
-            .0
-            .owner
-            .latest(meter)?
-            .ok_or(super::RunError::MissingProducer)?;
-        if Rc::ptr_eq(&latest, &self.0.catalog) {
+        let latest = self.latest(meter)?;
+        let own = &self.0.catalog;
+        let holds = |catalog: &Rc<Catalog>, earlier: &Rc<Catalog>| {
+            Rc::ptr_eq(catalog, earlier)
+                || catalog.generations.holds(&earlier.generations)
+        };
+        let stale = || super::RunError::StaleContext {
+            at: super::Locator::default(),
+        };
+        if !holds(&latest, own) {
+            return Err(stale());
+        }
+        let newer =
+            installed.filter(|installed| installed.revision > own.revision);
+        let target = match newer {
+            None => own,
+            Some(newer) if holds(&latest, newer) => newer,
+            // The machine was not told of a withdrawal.
+            Some(newer) if holds(newer, &latest) => &latest,
+            Some(_) => return Err(stale()),
+        };
+        // A withdrawal publishes a newer catalog with fewer lines, and
+        // `CheckedSession::go_back` can bring the line back to the session
+        // alone: the machine then has no line after this one.
+        if Rc::ptr_eq(target, own) || !holds(target, own) {
             meter.edges(1)?;
             return Ok(self.clone());
         }
+        self.compiled_in(target, meter)
+    }
+
+    pub(crate) fn latest(
+        &self,
+        meter: &RunMeter,
+    ) -> Result<Rc<Catalog>, super::RunError> {
+        self.0
+            .owner
+            .latest(meter)?
+            .ok_or(super::RunError::MissingProducer)
+    }
+
+    /// This code compiled anew in `target`, after checking that it has all
+    /// the code names.
+    fn compiled_in(
+        &self,
+        target: &Rc<Catalog>,
+        meter: &Rc<RunMeter>,
+    ) -> Result<Self, super::RunError> {
         for (space, indices) in [
             (Space::Node, self.0.roots.as_slice()),
             (
@@ -145,7 +195,7 @@ impl Executable {
             )?;
             for index in indices {
                 let old = self.0.catalog.generations.get(space, *index);
-                if old.is_none() || old != latest.generations.get(space, *index)
+                if old.is_none() || old != target.generations.get(space, *index)
                 {
                     return Err(super::RunError::StaleContext {
                         at: super::Locator {
@@ -176,7 +226,7 @@ impl Executable {
             meter.work(1)?;
             let old = self.0.catalog.generations.get(Space::Module, *module);
             if old.is_none()
-                || old != latest.generations.get(Space::Module, *module)
+                || old != target.generations.get(Space::Module, *module)
             {
                 return Err(super::RunError::StaleContext {
                     at: super::Locator::default(),
@@ -189,7 +239,7 @@ impl Executable {
             &shapes,
             &roots,
             super::machine::ReferenceOrigins::Uniform(&self.0.catalog),
-            &latest,
+            target,
             meter,
         )?;
         let roots = Copier {
@@ -200,7 +250,7 @@ impl Executable {
         meter.edges(3)?;
         let mut unit = hir::Unit {
             assessment: None,
-            tables: Rc::clone(&latest.tables),
+            tables: Rc::clone(&target.tables),
             written_members: self.1.clone(),
             main: roots,
             parameters: Vec::new(),
@@ -213,7 +263,7 @@ impl Executable {
                 program: compiled.program,
                 shapes: compiled.shapes,
                 roots: core::mem::take(&mut unit.main),
-                catalog: latest,
+                catalog: Rc::clone(target),
                 owner: Rc::clone(&self.0.owner),
                 charges: meter.charges(),
             }),

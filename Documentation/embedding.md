@@ -315,8 +315,14 @@ values. A line that gives a name a value, loads a file or a prepared module,
 writes an `impl` with members or declares a type with a test of its values
 (`where self < 5`) always leads to the refusal. `1 + 1` and `use net` do not.
 Others can too: `len "abc"` does when it is the first to use a limited type. You
-cannot tell this from the text of a line, so go back with both. Once a later
-line has run, the machine can no longer be told (`InvalidWithdrawal`).
+cannot tell this from the text of a line, so go back with both.
+
+While each of the two has a line that the other has not, as when a new line
+waits for its run, the machine refuses an earlier one with `StaleContext`: tell
+the machine, or run the new line first. Once a later line has run, the machine
+can no longer be told (`InvalidWithdrawal`).
+
+The code of a line that the session does not have is always refused.
 
 If only the machine goes back, later lines run. One that needs a value stored by
 a line the machine no longer has is refused, or ends with a Fault.

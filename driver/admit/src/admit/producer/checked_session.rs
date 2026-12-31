@@ -303,9 +303,8 @@ impl CheckedSession {
     ///
     /// Whatever lines come in its place, the ticket of an undone line is
     /// refused with `InvalidTicket`. Its code is refused with `StaleContext`,
-    /// if it has an expression, defines a name, or loads a file or a prepared
-    /// module. Code that only declares types, writes an `impl` or uses a
-    /// module of the host has nothing to run, and gives `()`.
+    /// or with `MissingProducer` where the session went back to before its
+    /// first line.
     ///
     /// ```
     /// use fipe_admit::admit::{
@@ -703,8 +702,15 @@ impl CheckedSession {
     /// a test of its values (`where self < 5`) always leads to the refusal.
     /// `1 + 1` and `use net` do not. Others can too: `len "abc"` does when it
     /// is the first to use a limited type, so the text of a line does not
-    /// tell. Once a later line has run, the machine can no longer be told
+    /// tell.
+    ///
+    /// While each of the two has a line that the other has not, as when a new
+    /// line waits for its run, the machine refuses an earlier one with
+    /// `StaleContext`: tell the machine, or run the new line first. Once a
+    /// later line has run, the machine can no longer be told
     /// (`InvalidWithdrawal`).
+    ///
+    /// The code of the withdrawn line is refused with `StaleContext`.
     ///
     /// [`CheckedMachine::withdraw`]: crate::admit::CheckedMachine::withdraw
     ///

@@ -241,10 +241,14 @@ run while part of its graph is unchecked. Only a machine set by
 [`at_call`](#when-host-calls-are-checked) leaves step 4 out. The gate checks, in
 this order:
 
-1. **Code.** The `Executable` comes from a live `CheckedSession`, and its indexes
-   agree with the code this machine already joined. A new run selects the newest
-   compatible published catalog of its session. Otherwise `MissingProducer`,
-   `StaleContext` or `InvalidReference`.
+1. **Code.** The `Executable` comes from a live `CheckedSession` that has its
+   line, and its indexes agree with the code this machine already joined. A new
+   run uses the catalog that its line was checked in. A machine that ran later
+   lines runs an earlier one again in the catalog that it and the session both
+   have. There is none if each of the two has a line that the other has not, as
+   when the machine was not told of a withdrawal and a new line waits. So a run
+   gets no file, no member and no meaning of a line that did not run yet.
+   Otherwise `MissingProducer`, `StaleContext` or `InvalidReference`.
 2. **Input arity.** For an input entry, the last line must make a function with
    exactly one open spot, before the supplied value is looked at. Otherwise
    `InputArity { spots }`.
@@ -561,7 +565,7 @@ executes no program code; handlers run only from `dispatch`.
 Sources: [`CheckedMachine::enter`](../driver/admit/src/admit/runtime.rs),
 [`CheckedMachine::prepare_code`](../driver/admit/src/admit/runtime.rs),
 [`validate_join_keys`](../driver/admit/src/admit/runtime.rs),
-[`Executable::in_latest`](../driver/admit/src/admit/producer.rs),
+[`Executable::to_run`](../driver/admit/src/admit/producer.rs),
 [`input_spot`](../driver/admit/src/admit/machine/prepared_programs.rs),
 [`CheckedMachine::prove`](../driver/admit/src/admit/runtime.rs),
 [`Trace::first_incomplete`](../driver/admit/src/admit/graph.rs),
@@ -703,14 +707,16 @@ value and keep this order:
    current source and offers, then commits the run.
 
 A last line that takes no input runs as `run` (or `begin`); the reader is never
-called. A source revision published or withdrawn by the reader is seen in step
-3. A refusal is `AcquireError::Refused(RunError)` and a reader failure is
+called. A withdrawal of the line by the reader is seen in step 3; a line that the
+reader checks gives this run nothing. A refusal is `AcquireError::Refused(RunError)` and a reader failure is
 `AcquireError::Reader(E)`; either leaves the machine, any owed call, module
 inits and the Host untouched. Input the reader consumed is not rolled back.
 
 A caller that holds its input in memory asks `Executable::input_descriptor` for
 the same descriptor without a machine, then calls `begin_with_input`. It
-describes; it admits nothing.
+describes; it admits nothing. It cannot know of a machine that ran a later line
+which fixes a type that this line left open; the reader gets the fixed type
+there.
 
 ~~~text
 Executable::input_descriptor(&self, RunLimits) -> Result<Option<InputDescriptor>, RunError>
@@ -737,7 +743,7 @@ does, which is a check that the producer has published and withdrawn nothing
 since the admission; `start` refuses with `StaleContext` if it has, and with
 `LimitExceeded` if the limits are too small for the check. A script's own
 producer publishes once; the check for a newer source concerns session lines.
-`begin` of the same code still selects the newest catalog.
+`begin` of the same code still runs it while the session has the line.
 
 A run with an input is proved each time, by `begin_with_input` on a machine from
 `CheckedMachine::new`: the value is part of what the trace reads, since it enters

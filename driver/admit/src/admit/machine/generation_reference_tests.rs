@@ -121,7 +121,7 @@ fn original_weak_slot_completion_uses_latest_type_origin_and_reuse_refuses() {
     )
     .unwrap();
     let refreshed = code
-        .in_latest(&Rc::new(RunMeter::new(RunLimits::default())))
+        .to_run(Some(target), &Rc::new(RunMeter::new(RunLimits::default())))
         .unwrap();
     assert!(Rc::ptr_eq(&refreshed.0.catalog, target));
     assert!(Rc::ptr_eq(&refreshed.0.owner, &code.0.owner));
@@ -378,7 +378,7 @@ fn original_weak_slot_completion_uses_latest_type_origin_and_reuse_refuses() {
         next.program().tables.borrow().meanings[token].label,
         "Replacement"
     );
-    assert!(matches!(fixed.executable().unwrap().in_latest(&setup), Err(RunError::StaleContext {..})),
+    assert!(matches!(fixed.executable().unwrap().to_run(None, &setup), Err(RunError::StaleContext {..})),
         "withdrawn literal source cannot be rebased onto reused numeric indices");
     assert!(core::ptr::eq(
         installed.program().unwrap(),
@@ -400,7 +400,7 @@ fn original_weak_slot_completion_uses_latest_type_origin_and_reuse_refuses() {
     let replacement = checked(&mut other, "[other] = [[]]\nother");
     let current = &replacement.executable().unwrap().0.catalog;
     assert!(matches!(
-        old_code.in_latest(&Rc::new(RunMeter::new(RunLimits::default()))),
+        old_code.to_run(None, &Rc::new(RunMeter::new(RunLimits::default()))),
         Err(RunError::StaleContext { .. })
     ));
     assert!(current.tables.borrow().session_meanings.get(slot).is_some());

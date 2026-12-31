@@ -215,9 +215,19 @@ fn a_line_published_or_withdrawn_after_the_admission_is_stale() {
     source.withdraw(&accepted).unwrap().unwrap();
     stale(&admitted);
     stale(&kept);
-    // `begin` of the same code still selects the newest catalog.
+    // `begin` of the same code still runs it.
     let mut machine = CheckedMachine::new(Rc::clone(&offers), None);
     assert!(machine.begin(&first, limits()).is_ok());
+}
+
+#[test]
+fn a_line_admitted_after_a_later_check_takes_nothing_of_it() {
+    let mut source = session(ALL);
+    let shown = checked(&mut source, "type P: Show { n: Integer }\nshow [P 1]");
+    checked(&mut source, "impl P: Show { show = self => \"written\" }");
+    let admitted = shown.admit(&offers(ALL, &[], None), limits()).unwrap();
+    let machine = admitted.start(Some(1_000_000), limits()).unwrap();
+    assert_eq!(served(machine, Host::default()).0, Ok(Value::text("[P 1]")));
 }
 
 #[test]

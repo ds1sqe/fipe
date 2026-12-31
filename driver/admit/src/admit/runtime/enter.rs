@@ -75,13 +75,19 @@ impl SharedEntry {
 impl<'handler, H, R> CheckedMachine<'handler, H, R> {
     /// Authenticate source and index reuse before the original scratch join.
     /// Installation still requires the graph, offers and event checks to pass.
-    /// A new run selects the newest compatible catalog of `code`.
+    /// [`Executable::to_run`] selects the catalog of a new run.
     pub(super) fn prepare_code(
         &self,
         code: &Executable,
         meter: &Rc<RunMeter>,
     ) -> Result<super::machine::PreparedProgram, RunError> {
-        let code = code.in_latest(meter)?;
+        // The numbers of two producers' catalogs say nothing of each other.
+        let installed = self
+            .installed
+            .as_ref()
+            .filter(|old| Rc::ptr_eq(&old.code.0.owner, &code.0.owner))
+            .map(|old| &old.catalog);
+        let code = code.to_run(installed, meter)?;
         Ok(self
             .prepare_in_catalog(&code, meter)?
             .starting(&self.machine))
@@ -114,7 +120,7 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
                 meter,
             );
         }
-        // The same charge as `in_latest` on an unchanged catalog.
+        // The same charge as `to_run` for code in its own catalog.
         meter.work(1)?;
         meter.edges(2)?;
         self.prepare_in_catalog(&installed.code, meter)

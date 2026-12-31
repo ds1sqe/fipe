@@ -194,6 +194,19 @@ impl Generations {
             self.get(space, numbers.len() - 1) == Some(*last)
         })
     }
+    /// [`Self::follows`] in every space and in the rows of every dispatch.
+    /// Every accepted line adds a namespace, so that space alone would do;
+    /// comparing all does not depend on what a line adds.
+    pub(crate) fn holds(&self, earlier: &Self) -> bool {
+        let follows = |(numbers, earlier): (&Vec<u64>, &Vec<u64>)| {
+            earlier
+                .last()
+                .is_none_or(|last| numbers.get(earlier.len() - 1) == Some(last))
+        };
+        self.rows.len() >= earlier.rows.len()
+            && self.spaces.iter().zip(&earlier.spaces).all(follows)
+            && self.rows.iter().zip(&earlier.rows).all(follows)
+    }
     pub(crate) fn row(&self, dispatch: usize, row: usize) -> Option<u64> {
         self.rows.get(dispatch)?.get(row).copied()
     }

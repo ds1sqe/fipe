@@ -700,8 +700,9 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
     /// against the current source and offers and commits the run.
     ///
     /// A run whose last line takes no input is [`Self::run`], and `read`
-    /// is never called. A source revision published or withdrawn while
-    /// `read` runs is seen by the final gate.
+    /// is never called. A withdrawal of the line while `read` runs is
+    /// seen by the final gate; a line checked meanwhile gives this run
+    /// nothing.
     ///
     /// # Errors
     /// `Refused` with the refusals of `run_with_input` (`InputArity` for

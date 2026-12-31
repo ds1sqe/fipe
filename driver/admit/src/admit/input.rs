@@ -37,12 +37,17 @@ impl<E> From<RunError> for AcquireError<E> {
 }
 
 impl Executable {
-    /// The input spot of this code's last line in its producer's latest
-    /// source, without a machine and without reading anything: for a
-    /// caller that holds its input in memory and then calls
-    /// [`CheckedMachine::begin_with_input`]. `None` when the last line takes
-    /// no input. This describes; it admits nothing.
+    /// The input spot of this code's last line, without a machine and
+    /// without reading anything: for a caller that holds its input in memory
+    /// and then calls [`CheckedMachine::begin_with_input`]. `None` when the
+    /// last line takes no input. This describes; it admits nothing.
     ///
+    /// It is the spot that a machine finds which ran no later line of the
+    /// session. A later line can fix a type that this line left open. A
+    /// machine that ran it takes an input of the fixed type, and the reader
+    /// of [`CheckedMachine::run_with_input_from`] gets that descriptor.
+    ///
+    /// [`CheckedMachine::run_with_input_from`]: super::CheckedMachine::run_with_input_from
     /// [`CheckedMachine::begin_with_input`]: super::CheckedMachine::begin_with_input
     ///
     /// # Errors
@@ -54,7 +59,7 @@ impl Executable {
         limits: RunLimits,
     ) -> Result<Option<InputDescriptor>, RunError> {
         let meter = Rc::new(RunMeter::new(limits));
-        let code = self.in_latest(&meter)?;
+        let code = self.to_run(None, &meter)?;
         let described = crate::admit::machine::input_spot(
             &code.0.program,
             &meter,
