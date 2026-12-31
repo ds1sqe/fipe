@@ -252,6 +252,7 @@ impl Executable {
             assessment: None,
             tables: Rc::clone(&target.tables),
             written_members: self.1.clone(),
+            modules: target.tables.borrow().modules.len(),
             main: roots,
             parameters: Vec::new(),
             plan: Vec::new(),

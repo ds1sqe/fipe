@@ -909,6 +909,23 @@ fn a_line_run_again_takes_only_the_lines_that_ran() {
     assert_eq!(run.again(&loads), Ok(Ok(Value::Int(2))));
 }
 
+/// The file's init did not end, so it runs again in the run of any line, also
+/// in that of a line compiled anew for a machine that ran a later one.
+#[test]
+fn an_earlier_line_run_again_runs_its_file_that_did_not_end() {
+    let twice = "use net\npub v = (6).div ((net.turn ()).div 2)";
+    let mut run = Run::new(false, &[("twice", twice)]);
+    let code = run.code("use twice\ntwice.v");
+    // The host answers 0, 1 and 2.
+    let by_zero = |end: Result<Result<Value, Fault>, RunError>| {
+        end.unwrap().unwrap_err().reason == Reason::DivideByZero
+    };
+    assert!(by_zero(run.again(&code)));
+    assert!(by_zero(run.end("1 + 1", None)));
+    assert_eq!(run.again(&code), Ok(Ok(Value::Int(6))));
+    assert_eq!(run.calls, [TURN; 3]);
+}
+
 #[test]
 fn the_native_way_emits_nothing_of_a_later_line() {
     let mut run = Run::new(true, &[("helper", "use net\npub v = net.tcp 1")]);

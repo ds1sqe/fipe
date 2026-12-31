@@ -147,6 +147,17 @@ fn a_module_whose_init_faults_runs_again_when_used_again() {
 }
 
 #[test]
+fn a_line_compiled_after_a_later_check_does_not_run_its_file() {
+    let mut host = Host::new(host::declarations());
+    host.files = vec![("m", "use cli\npub a = cli.port")];
+    host.calls = vec![Ok(Value::Int(1)), Ok(Value::Int(2))];
+    let first = host.check("use cli\ncli.port");
+    let second = host.check("use m\nm.a");
+    assert_eq!(host.run(&first), "1");
+    assert_eq!(host.run(&second), "2");
+}
+
+#[test]
 fn a_module_a_withdrawn_line_initialized_runs_again() {
     let mut host = Host::new(host::declarations());
     host.files = vec![("n", "use cli\npub c = cli.port")];

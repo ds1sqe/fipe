@@ -55,6 +55,10 @@ pub struct Unit {
     /// source executables for re-targeting; never included in transfer packets.
     #[doc(hidden)]
     pub written_members: Option<Rc<Vec<usize>>>,
+    /// How many file modules the tables had with this unit. A later line can
+    /// add more before the unit is compiled; those are not its own to run.
+    #[doc(hidden)]
+    pub modules: usize,
     pub parameters: Vec<usize>,
     pub main: Vec<usize>,
     /// Actual executable open entries. Caller diagnostic projections remain

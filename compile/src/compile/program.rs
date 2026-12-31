@@ -15,7 +15,7 @@ pub(super) fn lower(
         lowering.deliver_written(
             unit.written_members.as_deref().map_or(&[], Vec::as_slice),
         )?;
-        let inits = (0..tables.modules.len())
+        let inits = (0..unit.modules)
             .map(|module| {
                 lowering
                     .lines(&tables.modules[module].lines)

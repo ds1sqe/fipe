@@ -258,14 +258,14 @@ impl Index {
             "undeclared meanings {:?}",
             self.undeclared(sources[0].declarations)
         );
-        let plan = self.store.tables().entries[entry_start..].to_vec();
         hir::Unit {
             assessment: None,
             tables: self.store.unit(),
             written_members: None,
+            modules: self.store.tables().modules.len(),
             parameters,
             main,
-            plan,
+            plan: self.store.tables().entries[entry_start..].to_vec(),
             input,
         }
     }

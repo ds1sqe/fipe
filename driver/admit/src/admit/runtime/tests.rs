@@ -491,6 +491,7 @@ fn retargeted_writer_shares_delivery_input_and_matches_direct_lowering() {
         assessment: None,
         tables: Rc::clone(&control.0.catalog.tables),
         written_members: writer.1.clone(),
+        modules: 0,
         main: writer.0.roots.clone(),
         parameters: alloc::vec::Vec::new(),
         plan: alloc::vec::Vec::new(),
