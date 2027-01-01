@@ -68,7 +68,9 @@ each once a defect: a row stays so the defect cannot return.
 | `if True { 1 } else { 2 }`; `if p == Point { x: 1 } { y }` | `Integer`: the head's first top-level `{` is the body, so no record opens after the name; the record form is a parse error unless parenthesized |
 | `g = a => { b => a + b }`; `g 1 2`; `compose inc inc 1` | the bound result, a function, takes the operands past the spot list; `inc 1 2` stays one argument too many |
 | exported type with mixed `pub` claim members across overloads | operator, dot and conversion reach every claim member |
-| cyclic bases, including bases with their own member limits | check error at the type declaration |
+| cyclic bases, including bases with their own member limits and cycles through a type parameter, `type A<T>: T & T`; `type B: A<B> where …` | check error at the type declaration |
+| a base with more than 16384 names when written out, or all bases of one check with more than 262144 | check error at that type, or at the type with which the sum passes it |
+| a type over `h.A` in a module with its own `A`, or with a parameter `A` | `h.A` is the other module's, `A` the parameter |
 | `Eq<E, E>` or `Add<A, A, A>` | excess type-argument error |
 | `Integer a => a -> a` / `Eq a => b -> b` | invalid member-limit prefix / ambiguous variable, at the binding |
 | supplied `impl Nope: Show { … }` | unknown target at declaration load |

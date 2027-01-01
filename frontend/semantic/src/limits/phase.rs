@@ -479,7 +479,7 @@ impl Pass<'_> {
 impl Pass<'_> {
     pub(super) fn timing_places(&mut self) {
         let module = self.module;
-        let mut allowed = Vec::new();
+        let mut allowed = alloc::vec![false; module.types.len()];
         for expression in &module.expressions {
             if let ExprKind::Bind {
                 annotation: Some(id),
@@ -511,7 +511,7 @@ impl Pass<'_> {
                 }
             }
             if matches!(syntax.kind, TypeKind::Named { .. })
-                && !allowed.contains(&TypeId(index))
+                && !allowed[index]
                 && !self
                     .type_timings(
                         module,
@@ -556,8 +556,8 @@ impl Pass<'_> {
         }
     }
 }
-fn timing_parts(module: &Module, id: TypeId, allowed: &mut Vec<TypeId>) {
-    allowed.push(id);
+fn timing_parts(module: &Module, id: TypeId, allowed: &mut [bool]) {
+    allowed[id.0] = true;
     if let TypeKind::Both(parts) = &module.types[id.0].kind {
         for part in parts {
             timing_parts(module, *part, allowed);

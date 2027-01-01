@@ -2,7 +2,11 @@ use super::{signature_with_work, Error, Kind, Reason};
 use crate::ast::{
     Entry, ExprKind, ImplMember, ItemKind, Module, TypeId, TypeKind,
 };
-use alloc::{collections::BTreeMap, string::String, vec::Vec};
+use alloc::{
+    collections::{BTreeMap, BTreeSet},
+    string::String,
+    vec::Vec,
+};
 use core::convert::Infallible;
 
 /// Declaration-time spot rules, shared with program checking.
@@ -101,7 +105,7 @@ fn validate_fields<'a, E>(
         work(1)?;
         spots.push((
             field.name.segments.last().cloned(),
-            is_bool(module, field.ty, 0, work)?,
+            is_bool(module, field.ty, 0, &mut BTreeSet::new(), work)?,
             field.name.span,
         ));
     }
@@ -126,7 +130,7 @@ fn signature_spots<E>(
         work(1)?;
         classified.push((
             spot.name,
-            is_bool(module, spot.ty, 0, work)?,
+            is_bool(module, spot.ty, 0, &mut BTreeSet::new(), work)?,
             spot.span,
         ));
     }
@@ -180,10 +184,44 @@ fn validate_with_work<E>(
     Ok(errors)
 }
 
+/// The base of the type that `module` declares as `name`, if it declares
+/// one.
+fn declared_base<'m, E>(
+    module: &'m Module,
+    name: &[String],
+    work: &mut impl FnMut(u64) -> Result<(), E>,
+) -> Result<Option<&'m Option<TypeId>>, E> {
+    work(module.entries.len() as u64)?;
+    for entry in &module.entries {
+        if let Entry::Item(crate::ast::Item {
+            kind:
+                ItemKind::Type {
+                    name: declared,
+                    base,
+                    ..
+                },
+            ..
+        }) = entry
+        {
+            work(declared.segments.len() as u64)?;
+            for segment in &declared.segments {
+                work(segment.len() as u64)?;
+            }
+            if declared.segments == name {
+                return Ok(Some(base));
+            }
+        }
+    }
+    Ok(None)
+}
+
 fn is_bool<E>(
     module: &Module,
     ty: TypeId,
     depth: usize,
+    // A declaration is read once: a base that names a type twice would
+    // otherwise be read 2^depth times.
+    seen: &mut BTreeSet<usize>,
     work: &mut impl FnMut(u64) -> Result<(), E>,
 ) -> Result<bool, E> {
     work(1)?;
@@ -195,37 +233,21 @@ fn is_bool<E>(
             if name.segments.len() != 1 {
                 return Ok(false);
             }
-            work(module.entries.len() as u64)?;
-            for entry in &module.entries {
-                if let Entry::Item(crate::ast::Item {
-                    kind:
-                        ItemKind::Type {
-                            name: declared,
-                            base,
-                            ..
-                        },
-                    ..
-                }) = entry
-                {
-                    work(declared.segments.len() as u64)?;
-                    for segment in &declared.segments {
-                        work(segment.len() as u64)?;
-                    }
-                    if declared.segments == name.segments {
-                        return base.as_ref().map_or_else(
-                            || Ok(false),
-                            |base| is_bool(module, *base, depth + 1, work),
-                        );
-                    }
+            match declared_base(module, &name.segments, work)? {
+                Some(&Some(base)) if seen.insert(base.0) => {
+                    is_bool(module, base, depth + 1, seen, work)
                 }
+                Some(_) => Ok(false),
+                None => Ok(name.segments[0] == "Bool"),
             }
-            Ok(name.segments[0] == "Bool")
         }
-        TypeKind::Labeled { ty, .. } => is_bool(module, *ty, depth + 1, work),
+        TypeKind::Labeled { ty, .. } => {
+            is_bool(module, *ty, depth + 1, seen, work)
+        }
         TypeKind::Both(parts) => {
             work(parts.len() as u64)?;
             for ty in parts {
-                if is_bool(module, *ty, depth + 1, work)? {
+                if is_bool(module, *ty, depth + 1, seen, work)? {
                     return Ok(true);
                 }
             }

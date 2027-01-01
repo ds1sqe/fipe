@@ -151,12 +151,10 @@ impl Infer<'_> {
             let dots_start = self.state.dots_start;
             let solving_dots = self.state.solving_dots;
             let lowered = self.state.lowered.clone();
-            let acyclic_types = self.state.acyclic_types.clone();
             self.state.journal.push(Undo::Other(Box::new(move |state| {
                 state.dots_start = dots_start;
                 state.solving_dots = solving_dots;
                 state.lowered = lowered;
-                state.acyclic_types = acyclic_types;
             })));
         }
     }

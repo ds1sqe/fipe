@@ -3,46 +3,11 @@
 use super::{Infer, Scope, SelfKind, Vars};
 use crate::{
     ast::{Entry, ItemKind, Module, Name, TypeId, TypeKind},
-    resolve::{Origin, Resolved, Target},
+    resolve::{declared_path, Origin, Resolved, Target},
     token::Span,
     types::Type,
 };
 use alloc::{string::String, vec::Vec};
-
-/// Expand the existing declaration import spelling, without resolving a new type.
-fn declared_path(module: &Module, name: &Name) -> Vec<String> {
-    let mut path = name.segments.clone();
-    let imports: Vec<_> = module
-        .entries
-        .iter()
-        .filter_map(|entry| {
-            if let Entry::Item(crate::ast::Item {
-                kind: ItemKind::Use { names },
-                ..
-            }) = entry
-            {
-                Some(names)
-            } else {
-                None
-            }
-        })
-        .flatten()
-        .collect();
-    let mut limit = imports.len();
-    while let Some((index, imported)) = imports
-        .iter()
-        .enumerate()
-        .take(limit)
-        .rev()
-        .find(|(_, imported)| imported.local() == path[0])
-    {
-        let mut expanded = imported.segments.clone();
-        expanded.extend_from_slice(&path[1..]);
-        path = expanded;
-        limit = index;
-    }
-    path
-}
 
 impl Infer<'_> {
     fn self_type_of(&mut self, _arguments: Vec<Type>, vars: &Vars) -> Type {
@@ -100,52 +65,22 @@ impl Infer<'_> {
             if first == "Self" {
                 return self.self_type_of(arguments, vars);
             }
-            if self.type_item(module, first).is_some() {
-                return Type::named(origin.clone(), first, arguments);
+        }
+        let target = self.declared_names.target(
+            module,
+            origin,
+            name,
+            self.declarations,
+            self.file_cache.sources(self.files),
+        );
+        match target {
+            Some(Target::Type { origin, name }) => {
+                Type::named(origin, &name, arguments)
             }
+            Some(Target::Module(origin)) => module_marker(&origin),
+            Some(Target::Variable(_)) => self.variable(first, vars),
+            _ => self.fresh(),
         }
-        let path = declared_path(module, name);
-        let full = path.join(".");
-        if self.declarations.get_module(&full).is_some() {
-            return module_marker(&Origin::Host(full));
-        }
-        let imported = module.entries.iter().any(|entry| {
-            matches!(entry,
-            Entry::Item(crate::ast::Item { kind: ItemKind::Use { names }, .. })
-                if names.iter().any(|import| import.local() == first))
-        });
-        if path.len() > 1 || imported {
-            let target = crate::resolve::imported_type_sources(
-                module,
-                self.declarations,
-                self.file_cache.sources(self.files),
-                origin,
-                name,
-            );
-            return match target {
-                Some(Target::Type { origin, name }) => {
-                    Type::named(origin, &name, arguments)
-                }
-                Some(Target::Module(origin)) => module_marker(&origin),
-                _ => self.fresh(),
-            };
-        }
-        let declarations = self.declarations;
-        if declarations.prelude.ty(first).is_some() {
-            return Type::named(Origin::Prelude, first, arguments);
-        }
-        if declarations
-            .commands
-            .as_ref()
-            .and_then(|c| c.ty(first))
-            .is_some()
-        {
-            return Type::named(Origin::Commands, first, arguments);
-        }
-        if declarations.get_module(first).is_some() {
-            return module_marker(&Origin::Host(String::from(first)));
-        }
-        self.variable(first, vars)
     }
 }
 
@@ -179,7 +114,8 @@ impl<'a> Infer<'a> {
             None
         };
         let last = name.segments.last().map_or("", String::as_str);
-        let variable = vars.names.iter().any(|(n, _)| n == last)
+        let variable = name.segments.len() == 1
+            && vars.names.iter().any(|(n, _)| n == last)
             || matches!(head, Type::Var(_) | Type::Rigid(_));
         let impl_head = module.entries.iter().any(|entry| matches!(entry, Entry::Item(item) if matches!(item.kind, ItemKind::Impl { target, .. } if target == id)));
         if !impl_head

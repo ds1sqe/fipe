@@ -2,6 +2,7 @@
 use super::{derived, members::limits_fit, Infer, Scope, SelfKind, Vars};
 use crate::{
     ast::{Entry, ItemKind, TypeKind},
+    infer::bases::Refused,
     token::Span,
     types::{Obligation, Type},
 };
@@ -324,7 +325,7 @@ impl Infer<'_> {
         count
     }
 
-    pub(super) fn block_error(
+    pub(in crate::infer) fn block_error(
         &mut self,
         span: Span,
         claim: &Type,
@@ -434,11 +435,6 @@ impl Infer<'_> {
 
 impl Infer<'_> {
     fn check_alias(&mut self, kind: &ItemKind) {
-        if let ItemKind::Type { name, .. } = kind {
-            if self.refused_cycle(name) {
-                return;
-            }
-        }
         if let ItemKind::Type {
             base: Some(base),
             members: None,
@@ -505,78 +501,21 @@ impl Infer<'_> {
 }
 
 impl Infer<'_> {
-    pub(in crate::infer) fn refused_cycle(
+    /// A message at each refused type; `module` names the declared module
+    /// that holds them, which the message's place does not.
+    pub(in crate::infer) fn refuse_bases(
         &mut self,
-        name: &crate::ast::Name,
-    ) -> bool {
-        let cycle = self.base_cycle(&super::last(name));
-        if cycle {
-            let class = Type::named(
-                crate::resolve::Origin::This,
-                &super::last(name),
-                Vec::new(),
-            );
-            self.block_error(name.span, &class, "has a cyclic base");
-        }
-        cycle
-    }
-
-    fn base_cycle(&mut self, root: &str) -> bool {
-        let mut pending =
-            alloc::vec![(alloc::string::String::from(root), false)];
-        let mut visiting = alloc::collections::BTreeSet::new();
-        while let Some((name, complete)) = pending.pop() {
-            if complete {
-                visiting.remove(&name);
-                self.state.acyclic_types.insert(name);
-                continue;
+        refused: &[Refused],
+        module: Option<&str>,
+    ) {
+        for refused in refused.iter().filter(|r| r.told) {
+            let mut name = super::last(&refused.name);
+            if let Some(module) = module {
+                name = alloc::format!("{module}.{name}");
             }
-            if self.state.acyclic_types.contains(&name) {
-                continue;
-            }
-            if !visiting.insert(name.clone()) {
-                return true;
-            }
-            pending.push((name.clone(), true));
-            let owner = name;
-            for entry in self.type_entries(self.module, &owner) {
-                let Entry::Item(item) = entry else { continue };
-                let ItemKind::Type {
-                    base: Some(base), ..
-                } = item.kind
-                else {
-                    continue;
-                };
-                for base in base_names(self.module, base) {
-                    // `Self` in a type's base is that type.
-                    let base = if base == "Self" { &owner } else { base };
-                    pending.push((alloc::string::String::from(base), false));
-                }
-            }
-        }
-        false
-    }
-}
-
-/// The one-segment names a base is made of; type arguments are not parts
-/// of a base.
-pub(in crate::infer) fn base_names(
-    module: &crate::ast::Module,
-    base: crate::ast::TypeId,
-) -> Vec<&str> {
-    let mut names = Vec::new();
-    let mut parts = alloc::vec![base];
-    while let Some(part) = parts.pop() {
-        match &module.types[part.0].kind {
-            TypeKind::Both(types) | TypeKind::Either(types) => {
-                parts.extend(types);
-            }
-            TypeKind::Not(inner) => parts.push(*inner),
-            TypeKind::Named { name, .. } if name.segments.len() == 1 => {
-                names.push(name.segments[0].as_str());
-            }
-            _ => (),
+            let class =
+                Type::named(crate::resolve::Origin::This, &name, Vec::new());
+            self.block_error(refused.name.span, &class, refused.problem);
         }
     }
-    names
 }

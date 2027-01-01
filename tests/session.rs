@@ -748,6 +748,8 @@ fn create_owned_session_meaning(
 
 #[path = "session/aliases.rs"]
 mod aliases;
+#[path = "session/bases.rs"]
+mod bases;
 #[path = "session/callable_copy.rs"]
 mod callable_copy;
 #[path = "session/claims.rs"]
@@ -778,3 +780,20 @@ mod resources;
 mod typing;
 #[path = "session/withdrawal.rs"]
 mod withdrawal;
+
+/// A later line may take a type's name again, over the earlier one.
+#[test]
+fn a_name_taken_again_is_no_cyclic_base() {
+    let mut session = Session::new(host());
+    for line in [
+        "type A: Integer where 0 < self",
+        "type B: A where self < 50",
+        "type A: B where self < 10",
+        "type B: A where 1 < self",
+        "type A: B where self < 9",
+        "x: A = 5",
+        "x",
+    ] {
+        ok(&mut session, line);
+    }
+}

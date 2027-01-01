@@ -386,8 +386,21 @@ pub(super) fn check_declarations(
     let cache = FileCache::default();
     let mut infer =
         Infer::new(module, &resolved, declarations, &[], None, &[], &cache);
+    let home = origin.clone();
     let scope = lower::Scope::Declared { module, origin };
     let mut sites = ClaimSites::default();
+    // A declared module with such a base is refused as it is, with the
+    // messages of its bases alone.
+    // The Prelude is this crate's own source, and is not counted.
+    let refused = if home == Origin::Prelude {
+        Vec::new()
+    } else {
+        infer.refused(module, &home, &mut super::bases::Counter::default())
+    };
+    if !refused.is_empty() {
+        infer.refuse_bases(&refused, Some(&namespace.name));
+        return infer.state.errors;
+    }
     for entry in &module.entries {
         let Entry::Item(crate::ast::Item {
             kind:
@@ -437,22 +450,6 @@ pub(super) fn check_declarations(
         }
     }
     sites.locate(&mut infer.state.errors);
-    for entry in &module.entries {
-        if let Entry::Item(crate::ast::Item {
-            kind:
-                ItemKind::Type {
-                    name,
-                    base: Some(base),
-                    ..
-                },
-            ..
-        }) = entry
-        {
-            if super::claims::base_names(module, *base).contains(&"Self") {
-                infer.refused_cycle(name);
-            }
-        }
-    }
     infer.state.errors
 }
 

@@ -246,6 +246,7 @@ impl Infer<'_> {
             visiting: self.visiting.clone(),
             file_cache: self.file_cache,
             indexes: self.indexes.clone(),
+            declared_names: self.declared_names.clone(),
             expression_ids: self.expression_ids.clone(),
             operators: self.operators.clone(),
             weak: self.weak,

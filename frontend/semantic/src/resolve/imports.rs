@@ -4,11 +4,19 @@ use super::{
     sources, ImportMode, Origin, Resolved, Resolver, Target,
 };
 use crate::{
-    ast::{Entry, ExprKind, ImportName, ItemKind, Module, Name, PatternKind},
+    ast::{
+        Entry, ExprKind, ImportName, Item, ItemKind, Module, Name, PatternKind,
+        TypeKind,
+    },
     decl::Declarations,
     token::Span,
 };
-use alloc::{collections::BTreeMap, string::String, vec::Vec};
+use alloc::{
+    collections::{BTreeMap, BTreeSet},
+    string::String,
+    vec::Vec,
+};
+use core::cell::RefCell;
 
 /// Original module roots named by imports, in source order, with their sites.
 ///
@@ -274,13 +282,147 @@ impl Resolver<'_> {
     }
 }
 
-pub fn imported_type_sources<'a>(
-    module: &'a Module,
-    declarations: &'a Declarations,
-    sources: sources::SourceContext<'a>,
-    home: &'a Origin,
-    name: &Name,
-) -> Option<Target> {
+/// Type names of modules that the resolver keeps no targets for: the
+/// Prelude, the commands, a host module, and a used file before its own
+/// check or on a later line of a session. The `use` lines of a module are
+/// read once, for all the names it writes.
+#[derive(Default)]
+pub struct DeclaredNames(RefCell<BTreeMap<Origin, DeclaredModule>>);
+
+struct DeclaredModule {
+    /// The names of its own types.
+    own: BTreeSet<String>,
+    /// Its types with parameters, in source order.
+    parameters: Vec<(Span, Vec<String>)>,
+    /// The names that its `use` lines bring.
+    locals: BTreeSet<String>,
+    /// What each written name that a `use` line brings stands for, once one
+    /// is asked for.
+    imported: Option<BTreeMap<Vec<String>, Option<Target>>>,
+}
+
+impl DeclaredModule {
+    fn new(module: &Module) -> Self {
+        let mut declared = Self {
+            own: BTreeSet::new(),
+            parameters: Vec::new(),
+            locals: BTreeSet::new(),
+            imported: None,
+        };
+        for entry in &module.entries {
+            let Entry::Item(item) = entry else { continue };
+            match &item.kind {
+                ItemKind::Type {
+                    name, parameters, ..
+                } => {
+                    declared.own.insert(super::last(name));
+                    if !parameters.is_empty() {
+                        let names =
+                            parameters.iter().map(|p| super::last(&p.name));
+                        declared.parameters.push((item.span, names.collect()));
+                    }
+                }
+                ItemKind::Use { names } => {
+                    declared
+                        .locals
+                        .extend(names.iter().map(|n| String::from(n.local())));
+                }
+                _ => (),
+            }
+        }
+        declared
+    }
+
+    /// Whether `name` is a parameter of the type it is written in.
+    fn is_parameter(&self, name: &Name) -> bool {
+        let after = self
+            .parameters
+            .partition_point(|(span, _)| span.start <= name.span.start);
+        name.segments.len() == 1
+            && after.checked_sub(1).is_some_and(|index| {
+                let (span, parameters) = &self.parameters[index];
+                name.span.end <= span.end
+                    && parameters.contains(&name.segments[0])
+            })
+    }
+
+    fn is_imported(&self, name: &Name) -> bool {
+        name.segments.len() > 1 || self.locals.contains(&name.segments[0])
+    }
+}
+
+impl DeclaredNames {
+    /// What `name`, a type written in `module`, known as `home`, stands
+    /// for. A parameter of its type, or a name that nothing declares, is a
+    /// variable; `None` is a name that its module or import does not have.
+    pub fn target(
+        &self,
+        module: &Module,
+        home: &Origin,
+        name: &Name,
+        declarations: &Declarations,
+        sources: sources::SourceContext<'_>,
+    ) -> Option<Target> {
+        let mut modules = self.0.borrow_mut();
+        if !modules.contains_key(home) {
+            modules.insert(home.clone(), DeclaredModule::new(module));
+        }
+        let declared = modules.get_mut(home)?;
+        let first = name.segments[0].as_str();
+        let of = |origin| {
+            Some(Target::Type {
+                origin,
+                name: String::from(first),
+            })
+        };
+        if declared.is_parameter(name) {
+            return Some(Target::Variable(String::from(first)));
+        }
+        if name.segments.len() == 1 && declared.own.contains(first) {
+            return of(home.clone());
+        }
+        if declared.is_imported(name) {
+            if declared.imported.is_none() {
+                declared.imported = Some(imported_types(
+                    module,
+                    home,
+                    declared,
+                    declarations,
+                    sources,
+                ));
+            }
+            return declared
+                .imported
+                .as_ref()
+                .and_then(|found| found.get(name.segments.as_slice()))
+                .cloned()
+                .flatten();
+        }
+        if declarations.get_module(first).is_some() {
+            return Some(Target::Module(Origin::Host(String::from(first))));
+        }
+        if declarations.prelude.ty(first).is_some() {
+            return of(Origin::Prelude);
+        }
+        if declarations
+            .commands
+            .as_ref()
+            .is_some_and(|commands| commands.ty(first).is_some())
+        {
+            return of(Origin::Commands);
+        }
+        Some(Target::Variable(String::from(first)))
+    }
+}
+
+/// Each type name of `module` that a `use` line brings, with its target.
+fn imported_types(
+    module: &Module,
+    home: &Origin,
+    declared: &DeclaredModule,
+    declarations: &Declarations,
+    sources: sources::SourceContext<'_>,
+) -> BTreeMap<Vec<String>, Option<Target>> {
     let mut resolver = Resolver::new(module, declarations, sources.files);
     resolver.sources = sources;
     resolver.namespace_roots =
@@ -290,7 +432,7 @@ pub fn imported_type_sources<'a>(
     }
     resolver.collect();
     for entry in &module.entries {
-        if let Entry::Item(crate::ast::Item {
+        if let Entry::Item(Item {
             kind: ItemKind::Use { names },
             public,
             ..
@@ -301,5 +443,59 @@ pub fn imported_type_sources<'a>(
             }
         }
     }
-    resolver.type_name(name)
+    let mut found = BTreeMap::new();
+    for ty in &module.types {
+        let TypeKind::Named { name, .. } = &ty.kind else {
+            continue;
+        };
+        if !declared.is_imported(name)
+            || found.contains_key(name.segments.as_slice())
+        {
+            continue;
+        }
+        // A whole host module is an API marker before any import of it.
+        let full = declared_path(module, name).join(".");
+        let target = if declarations.get_module(&full).is_some() {
+            Some(Target::Module(Origin::Host(full)))
+        } else {
+            resolver.type_name_target(name)
+        };
+        found.insert(name.segments.clone(), target);
+    }
+    found
+}
+
+/// A name with the imports of its module written out.
+pub fn declared_path(module: &Module, name: &Name) -> Vec<String> {
+    let mut path = name.segments.clone();
+    let imports: Vec<_> = module
+        .entries
+        .iter()
+        .filter_map(|entry| {
+            if let Entry::Item(Item {
+                kind: ItemKind::Use { names },
+                ..
+            }) = entry
+            {
+                Some(names)
+            } else {
+                None
+            }
+        })
+        .flatten()
+        .collect();
+    let mut limit = imports.len();
+    while let Some((index, imported)) = imports
+        .iter()
+        .enumerate()
+        .take(limit)
+        .rev()
+        .find(|(_, imported)| imported.local() == path[0])
+    {
+        let mut expanded = imported.segments.clone();
+        expanded.extend_from_slice(&path[1..]);
+        path = expanded;
+        limit = index;
+    }
+    path
 }

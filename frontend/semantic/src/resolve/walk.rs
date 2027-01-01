@@ -586,12 +586,7 @@ impl<'a> Resolver<'a> {
                     return false;
                 };
                 self.owner(&origin).is_some_and(|(module, _)| {
-                    test_chain(
-                        module,
-                        &self.declarations.prelude.module,
-                        &name,
-                        0,
-                    )
+                    test_chain(module, &self.declarations.prelude.module, &name)
                 })
             }
             TypeKind::Both(parts) | TypeKind::Either(parts) => {

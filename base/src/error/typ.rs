@@ -80,7 +80,8 @@ catalogue! {
         "A type declaration, type use or claim is invalid.",
         "The detail identifies the rule for type arguments, bases, \
          constraints or claim implementations. A claim block must match the \
-         requirements listed for its owner.",
+         requirements listed for its owner. Written out to its last name, one \
+         base may have 16384 names and all bases of one check 262144.",
         "Match the declared type argument count, break cyclic bases and give \
          a single base a limit, as in type PortId: Integer where self >= 0. \
          Use member limits in constraints. For a claim, provide each required \

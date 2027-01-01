@@ -496,7 +496,7 @@ pub(super) fn namespace_value(
             name: name.to_string(),
         });
     }
-    if namespace.module.entries.iter().any(|e| matches!(e, Entry::Item(item) if matches!(&item.kind, ItemKind::Type { name: n, members: None, .. } if last_is(n, name)))) && test_chain(&namespace.module, &namespace.module, name, 0) {
+    if namespace.module.entries.iter().any(|e| matches!(e, Entry::Item(item) if matches!(&item.kind, ItemKind::Type { name: n, members: None, .. } if last_is(n, name)))) && test_chain(&namespace.module, &namespace.module, name) {
         return Some(Target::Type { origin, name: name.to_string() });
     }
     if namespace.value(name).is_some() {

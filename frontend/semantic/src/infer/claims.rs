@@ -1,6 +1,5 @@
 //! Named limits are satisfied by claims on the subject's meaning.
 mod blocks;
-pub(super) use blocks::base_names;
 mod members;
 mod qualifiers;
 mod type_defaults;

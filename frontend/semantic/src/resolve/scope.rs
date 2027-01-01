@@ -225,7 +225,6 @@ impl<'a> Resolver<'a> {
                                 self.module,
                                 &self.declarations.prelude.module,
                                 id,
-                                0,
                             ) || self.base_gate(id)
                         }) {
                             self.define(
@@ -772,8 +771,7 @@ fn file_export(
                     Space::Value,
                 ) => {
                     if members.is_none() {
-                        if last(ty) == name
-                            && test_chain(module, prelude, name, 0)
+                        if last(ty) == name && test_chain(module, prelude, name)
                         {
                             return Some(Target::Type {
                                 origin,
@@ -822,54 +820,73 @@ pub(super) fn test_chain(
     module: &Module,
     prelude: &Module,
     name: &str,
-    depth: usize,
 ) -> bool {
-    if depth > crate::parse::MAX_NESTING {
-        return false;
-    }
-    let declaration = module.entries.iter().find_map(|entry| {
-        let Entry::Item(item) = entry else {
-            return None;
-        };
-        if let ItemKind::Type {
-            name: n,
-            base,
-            limits,
-            ..
-        } = &item.kind
-        {
-            if last_is(n, name) {
-                return Some((base, limits));
+    tests_any(module, prelude, alloc::vec![name.to_string()])
+}
+
+fn test_base(module: &Module, prelude: &Module, id: TypeId) -> bool {
+    let mut names = Vec::new();
+    base_heads(module, id, &mut names);
+    tests_any(module, prelude, names)
+}
+
+/// Whether one of the names, or a base below it, has a test. Names are read
+/// level by level and each once: a base that names a type twice would
+/// otherwise be read 2^depth times.
+fn tests_any(module: &Module, prelude: &Module, names: Vec<String>) -> bool {
+    let mut seen = alloc::collections::BTreeSet::new();
+    let mut level: Vec<_> = names.into_iter().map(|n| (module, n)).collect();
+    for _ in 0..=crate::parse::MAX_NESTING {
+        let mut next = Vec::new();
+        for (module, name) in level {
+            if !seen.insert((core::ptr::eq(module, prelude), name.clone())) {
+                continue;
+            }
+            let declaration = module.entries.iter().find_map(|entry| {
+                let Entry::Item(item) = entry else {
+                    return None;
+                };
+                match &item.kind {
+                    ItemKind::Type {
+                        name: n,
+                        base,
+                        limits,
+                        ..
+                    } if last_is(n, &name) => Some((base, limits)),
+                    _ => None,
+                }
+            });
+            if let Some((base, limits)) = declaration {
+                if limits
+                    .iter()
+                    .any(|l| matches!(l, crate::ast::Limit::Test(_)))
+                {
+                    return true;
+                }
+                if let Some(id) = base {
+                    let mut heads = Vec::new();
+                    base_heads(module, *id, &mut heads);
+                    next.extend(heads.into_iter().map(|n| (module, n)));
+                }
+            } else if !core::ptr::eq(module, prelude) {
+                next.push((prelude, name));
             }
         }
-        None
-    });
-    if let Some((base, limits)) = declaration {
-        limits
-            .iter()
-            .any(|l| matches!(l, crate::ast::Limit::Test(_)))
-            || base.is_some_and(|id| test_base(module, prelude, id, depth + 1))
-    } else if !core::ptr::eq(module, prelude) {
-        test_chain(prelude, prelude, name, depth + 1)
-    } else {
-        false
+        level = next;
     }
+    false
 }
-fn test_base(
-    module: &Module,
-    prelude: &Module,
-    id: TypeId,
-    depth: usize,
-) -> bool {
+
+fn base_heads(module: &Module, id: TypeId, names: &mut Vec<String>) {
     match &module.types[id.0].kind {
-        TypeKind::Named { name, .. } => {
-            test_chain(module, prelude, &last(name), depth)
-        }
+        TypeKind::Named { name, .. } => names.push(last(name)),
         TypeKind::Both(parts) | TypeKind::Either(parts) => {
-            parts.iter().any(|p| test_base(module, prelude, *p, depth))
+            for part in parts {
+                base_heads(module, *part, names);
+            }
         }
-        TypeKind::Not(inner) => test_base(module, prelude, *inner, depth),
-        _ => false,
+        TypeKind::Not(inner) => base_heads(module, *inner, names),
+        _ => {}
     }
 }
 

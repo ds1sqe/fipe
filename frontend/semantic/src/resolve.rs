@@ -44,7 +44,7 @@ pub(crate) use declared::{
     resolve_original_context_catalog, resolve_original_context_source,
 };
 pub(crate) use exports::{exported, public_impl_member};
-pub(crate) use imports::imported_type_sources;
+pub(crate) use imports::{declared_path, DeclaredNames};
 pub use imports::{
     imported_modules, imported_modules_after, imported_modules_sources,
     module_key,

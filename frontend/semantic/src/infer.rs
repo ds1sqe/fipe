@@ -10,6 +10,7 @@
 //! [types.md]: https://github.com/ds1sqe/fipe/blob/develop/Documentation/spec/03-types.md
 //! [evaluation.md]: https://github.com/ds1sqe/fipe/blob/develop/Documentation/spec/08-evaluation.md
 mod arms;
+mod bases;
 mod bind;
 mod casts;
 #[doc(hidden)]
@@ -122,6 +123,25 @@ pub fn run(
     (visiting, cache): (&[String], &FileCache),
     query: usize,
 ) -> (Typed, Vec<Error>) {
+    // The check goes on after a refused base, and reads it as not there.
+    let cut = if bases::based(module)
+        || files.iter().any(|(_, file)| bases::based(file))
+    {
+        Infer::new(
+            module,
+            resolved,
+            declarations,
+            files,
+            frame,
+            visiting,
+            cache,
+        )
+        .cut()
+    } else {
+        bases::Cut::default()
+    };
+    let files = cut.files.as_deref().unwrap_or(files);
+    let module = cut.module.as_ref().unwrap_or(module);
     let mut infer = Infer::new(
         module,
         resolved,
@@ -135,6 +155,14 @@ pub fn run(
         if let crate::decl::Reason::Spots { problem } = error.reason {
             infer.error(error.span, Reason::Spots { problem });
         }
+    }
+    infer.refuse_bases(&cut.here, None);
+    for (name, problem) in &cut.past {
+        infer.block_error(
+            Span::default(),
+            &Type::named(Origin::This, name, Vec::new()),
+            problem,
+        );
     }
     infer.declare();
     let mut impls = 0;
@@ -456,6 +484,7 @@ pub struct Infer<'a> {
     visiting: Vec<String>,
     file_cache: &'a FileCache,
     indexes: Rc<Vec<(&'a Module, index::Index)>>,
+    declared_names: Rc<crate::resolve::DeclaredNames>,
     expression_ids: Rc<BTreeMap<Span, usize>>,
     /// Each operator's operands, by the operator's span.
     operators:
@@ -743,6 +772,7 @@ impl<'a> Infer<'a> {
             source_contracts: BTreeMap::new(),
             contract_modules: BTreeMap::new(),
             indexes,
+            declared_names: Rc::default(),
             expression_ids,
             operators,
             weak: subst.count(),

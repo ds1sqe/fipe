@@ -240,9 +240,22 @@ impl<'a> Infer<'a> {
             ),
             TypeKind::Not(inner) => {
                 let inner = self.lower(scope, *inner, vars);
-                if !self
-                    .member_limits(&inner, &inner, node.span, &mut Vec::new())
-                    .is_empty()
+                // Reading member limits lowers types, which can come
+                // back here through `!` without end.
+                let reading = matches!(
+                    &inner,
+                    Type::Named { name, .. }
+                        if self.state.limiting.contains(name)
+                );
+                if !reading
+                    && !self
+                        .member_limits(
+                            &inner,
+                            &inner,
+                            node.span,
+                            &mut Vec::new(),
+                        )
+                        .is_empty()
                 {
                     self.error(
                         node.span,
@@ -350,16 +363,7 @@ impl<'a> Infer<'a> {
             return ty;
         };
         self.state.lowering.push(name.clone());
-        // `Self` as a part of the base is this type: a variable in its
-        // place would come to hold the type itself. Behind type arguments
-        // it stays open.
-        let self_kind =
-            if super::claims::base_names(module, base).contains(&"Self") {
-                SelfKind::Type(ty.clone())
-            } else {
-                SelfKind::None
-            };
-        let mut vars = Vars::new(self_kind);
+        let mut vars = Vars::new(SelfKind::None);
         for (parameter, argument) in parameters.iter().zip(arguments) {
             vars.names
                 .push((super::last(&parameter.name), argument.clone()));
@@ -390,6 +394,14 @@ impl<'a> Infer<'a> {
                 Type::Limited { meaning, .. } => *meaning,
                 other => other,
             };
+            // A base that names no type, as a host's or a used file's can,
+            // is a new variable here. As a meaning it would come to hold
+            // the type itself, so the type stays as written.
+            if vars.names.iter().any(|(_, variable)| *variable == meaning)
+                && !arguments.contains(&meaning)
+            {
+                continue;
+            }
             self.state.lowering.pop();
             let result = Type::Limited {
                 name: alloc::boxed::Box::new(ty.clone()),
@@ -401,6 +413,9 @@ impl<'a> Infer<'a> {
             return result;
         }
         self.state.lowering.pop();
+        if arguments.is_empty() {
+            self.insert(|s| &mut s.lowered, name.clone(), ty.clone());
+        }
         ty
     }
 
@@ -493,6 +508,7 @@ impl<'a> Infer<'a> {
             return Vec::new();
         };
         visiting.push(name.clone());
+        self.state.limiting.push(name.clone());
         let mut vars = Vars::new(SelfKind::Type(head.clone()));
         for (index, parameter) in parameters.iter().enumerate() {
             let argument =
@@ -527,6 +543,7 @@ impl<'a> Infer<'a> {
             }
         }
         visiting.pop();
+        self.state.limiting.pop();
         result
     }
 

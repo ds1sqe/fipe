@@ -75,8 +75,9 @@ pub struct State {
     pub(super) claims: Vec<(Type, bool, Vec<Type>)>,
     pub(super) deriving: Vec<(crate::types::TypeName, Type)>,
     pub(super) lowering: Vec<crate::types::TypeName>,
+    /// The types whose member limits are being read.
+    pub(super) limiting: Vec<crate::types::TypeName>,
     pub(super) lowered: BTreeMap<crate::types::TypeName, Type>,
-    pub(super) acyclic_types: alloc::collections::BTreeSet<String>,
     pub(super) errors: Vec<Error>,
     pub(super) warnings: Vec<crate::typed::Warning>,
     /// Monomorphic types in scope: parameters and destructured values.
@@ -143,8 +144,8 @@ impl State {
             claims: Vec::new(),
             deriving: Vec::new(),
             lowering: Vec::new(),
+            limiting: Vec::new(),
             lowered: BTreeMap::new(),
-            acyclic_types: alloc::collections::BTreeSet::new(),
             errors: Vec::new(),
             warnings: Vec::new(),
             env: Vec::new(),
@@ -177,7 +178,6 @@ impl State {
         core::mem::swap(&mut self.defaults, &mut target.defaults);
         core::mem::swap(&mut self.lowering, &mut target.lowering);
         core::mem::swap(&mut self.lowered, &mut target.lowered);
-        core::mem::swap(&mut self.acyclic_types, &mut target.acyclic_types);
         core::mem::swap(&mut self.lexical_frames, &mut target.lexical_frames);
     }
 

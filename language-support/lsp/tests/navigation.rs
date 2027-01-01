@@ -232,3 +232,11 @@ fn a_dot_after_a_tuple_or_a_vector_offers_its_own_members() {
     let vector = labels(&path, "x = [1, 2]\ny = x.");
     assert!(vector.contains(&String::from("len")), "{vector:?}");
 }
+
+#[test]
+fn a_cyclic_base_leaves_hover_and_completion_on_other_lines() {
+    let path = root().join("scratch/cyclic.fipe");
+    let text = "type V: V | V\ncount = 1\nnext = count\n";
+    assert!(hover(&path, text, (2, 8)).contains("Integer"));
+    assert!(labels(&path, text).iter().any(|label| label == "count"));
+}
