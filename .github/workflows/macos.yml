@@ -1,0 +1,55 @@
+name: macOS
+
+# Apart from CI, and its result does not count there: GitHub often has no
+# machine for these jobs. Read the jobs themselves for a result.
+on:
+  push:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: vm / ${{ matrix.runner }} / ${{ matrix.profile }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [debug, release]
+        runner: [macos-15, macos-15-intel]
+        include:
+          - { runner: macos-15, host: aarch64-apple-darwin }
+          - { runner: macos-15-intel, host: x86_64-apple-darwin }
+    defaults:
+      run:
+        shell: bash
+    env:
+      CI_EXPECTED_HOST: ${{ matrix.host }}
+      CARGO_TERM_COLOR: never
+      RUSTC_WRAPPER: ''
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install selected Rust toolchain
+        run: rustup toolchain install 1.98.1 --profile minimal --component rustfmt,clippy
+      - name: Run checks and retain log
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/fipe-target
+        run: |
+          mkdir -p "$RUNNER_TEMP/fipe-ci-logs"
+          bash scripts/ci.sh vm '${{ matrix.profile }}' 2>&1 | tee "$RUNNER_TEMP/fipe-ci-logs/checks.log"
+      - name: Retain verification logs
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: ci-vm-${{ matrix.runner }}-${{ matrix.profile }}
+          path: ${{ runner.temp }}/fipe-ci-logs
+          retention-days: 7
+          if-no-files-found: warn

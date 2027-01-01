@@ -637,8 +637,11 @@ installs no toolchains or system packages. Features mode needs the
 `thumbv7em-none-eabihf` and `x86_64-pc-windows-msvc` target components.
 Fetching dependencies requires network access unless already cached.
 
-The workflow separates debug/release scratch on Linux and native-host Windows,
-ARM64 macOS and Intel macOS runners. The foreign-OS VM baseline omits the Unix-only
+The workflow separates debug/release scratch on Linux and native-host Windows
+runners. ARM64 and Intel macOS run the same `vm` mode in
+[a workflow of their own](../.github/workflows/macos.yml), whose result does
+not count for CI: GitHub often has no machine for it. Read its jobs for a
+result. The foreign-OS VM baseline omits the Unix-only
 Host run suite and Linux-native CLI cases; full path/security/terminal/editor
 qualification remains a platform release gate. A workflow definition is not an
 observed CI pass or completed platform qualification. Hosted Linux provisioning
