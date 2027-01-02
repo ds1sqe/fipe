@@ -276,6 +276,17 @@ this order:
    data that such a call gives back counts as known. The targets of every call
    must still be known, so a run that would call a function or a packed value
    which came back this way is refused.
+   A call made inside a running call of the same function, with the same
+   types, is traced with the running one: a parameter or a captured value there
+   may be what any of these calls brought. So a recursion is traced once,
+   however many rounds it takes, also when each round makes a new record, list
+   or function. That trace does not know which values came together in one
+   round. If it refuses, each call is traced apart, and the run starts if that
+   proof holds ([limits](#limits)). A few programs stay refused
+   ([known limits](#known-limits)).
+   A function that is handed on, as in `[f, g] | map (x => count 2 x)`, is also
+   traced where it is kept, with an `x` that is not known there. What that code
+   calls is traced apart from the calls of the run, so it does not refuse them.
 5. **Commit.** Natives are selected and the plan is installed. Only now does the
    run begin and is the input's VM fuel charged.
 
@@ -1089,6 +1100,14 @@ the gate before the read and a fresh one for the gate after it.
 `CheckedMachine::withdraw` takes none: it validates its ticket in
 constant work and then does the ordinary `Machine::withdraw` work.
 
+A proof traces the run with the calls of a recursion joined. If that trace
+refuses, for any reason, each call is traced apart, and the run starts if that
+proof holds. `RunLimits` hold for each of the two traces, so a refused start
+does up to twice the work. The charges are those of the trace that counts, as if
+the other had not been made. What a start charges after a joined trace is not
+tried again, so give more than the exact charge of a run. The refusal is that of
+the second trace if it names a missing offer, else that of the first.
+
 | `RunLimits` field | Default | Counts |
 | --- | --- | --- |
 | `nodes` | 1,000,000 | graph and copy nodes |
@@ -1133,32 +1152,125 @@ Sources: [`RunLimits`](../base/src/meter.rs),
 [`CheckedSession::line`](../driver/admit/src/admit/producer.rs),
 [`lookup`](../driver/admit/src/admit/runtime.rs).
 
-## Known limits in 0.2.2
+## Known limits
 
-Admission cannot prove these shapes within the default `RunLimits`, so
-every checked route refuses them: `fipe run`, the REPL, the debug adapter
-and checked scripts and `CheckedSession`s in an embedding.
+A proof refuses the programs below on every checked route: `fipe run`, the
+REPL, the debug adapter, and checked scripts and `CheckedSession`s in an
+embedding. The refusal comes before any effect: no host call runs, so nothing
+is written. The ordinary `Machine` runs them, and an embedding can run them on
+a machine set to [`at_call()`](#when-host-calls-are-checked), which starts a
+run without the proof and gives up what that section lists.
 
-- A call to `json.parse` or `json.stringify` from `std.codec.json`, and so
-  to `decode` or `encode`, which call them.
-- A recursive function that returns composed callables, such as
-  `chain: Integer -> (Integer -> Integer) = k => if k == 0 { c0 } else { compose c0 (chain (k - 1)) }`.
-- A fold over a stored collection of callables when one of them returns a
-  fresh closure over its argument, such as
-  `relay2 = callback => (n => callback n)`.
+**The trace does not end within the default limits**, and the refusal is
+`LimitExceeded { bound: Nodes }`. In each program every pass finds one more
+function or list, made at the same place from those of the pass before.
 
-The cause is the re-expansion of call contexts while admission traces
-where each operand comes from (`source_work`): the codec's call graph, and
-each pass over the higher-order shapes, add contexts until the node limit
-is reached. The refusal is `LimitExceeded { bound: Nodes }`, except that a
-checked script with the fold is refused earlier with `ValueProof`. Either
-way it comes before any effect: no host call runs, so nothing is written.
-The ordinary `Machine` runs the same programs. As in 0.2.2, the JSON codec
-runs only on the ordinary `Machine` in this release. The checked qualification
-transform from stdin to stdout uses `std.path` only. A fix is tracked for
-a later release.
-[tests/admission_known_limits.rs](../tests/admission_known_limits.rs) pins
-each shape.
+- `json.parse` and `json.stringify` from `std.codec.json`, and so `decode` and
+  `encode`, which call them:
+
+  ```fipe
+  use std.codec.json
+  limits = json.ParseLimits 4096 32 1024 1000000
+  json.parse limits "[1]" | { Ok _ => 1, Err _ => 0 }
+  ```
+
+- A recursion that gives back a function composed with its own result:
+
+  ```fipe
+  compose = f g => { x => f (g x) }
+  c0: Integer -> Integer = n => n + 1
+  chain: Integer -> (Integer -> Integer) = k => if k == 0 { c0 } else { compose c0 (chain (k - 1)) }
+  chain 2 5
+  ```
+
+- A `fold` whose result is a function made from the one before:
+
+  ```fipe
+  compose = f g => { x => f (g x) }
+  all: Integer -> Integer = [(x => x + 1), (x => x * 2)] | fold (x => x) (acc f => compose f acc)
+  all 5
+  ```
+
+- A recursion that gives back what `map` makes of its own result:
+
+  ```fipe
+  up: Integer -> Vec<Integer> = n => if n < 1 { [1] } else { (up (n - 1)) | map (x => x + 1) }
+  up 3 | sum
+  ```
+
+**The trace does not follow a call**, and the refusal is `Incomplete`.
+
+- A list of functions made with `++`:
+
+  ```fipe
+  more: Vec<Integer -> Integer> -> Vec<Integer -> Integer> = l => l ++ [(x => x + 1)]
+  more [] | map (f => f 1) | sum
+  ```
+
+- A recursion that makes its next record from the fields of the last one, when
+  one of them is a function. A helper or a method that makes the record does not
+  change this. It runs when a pattern takes the fields out, as in
+  `h | { H { f, v } => b (n - 1) (H f (v + 1)) }`:
+
+  ```fipe
+  type H { f: Integer -> Integer, v: Integer }
+  b: Integer -> H -> Integer = n h => if n < 1 { h.f h.v } else { b (n - 1) (H h.f (h.v + 1)) }
+  b 3 (H (x => x) 0)
+  ```
+
+- Steps that hand a value to the function that makes the next step, one inside
+  the other, such as those of a parser. One such step runs, and so do several in
+  the REPL when earlier lines made the steps:
+
+  ```fipe
+  type S { run: Integer -> Integer }
+  bind: S -> (Integer -> S) -> S = m f => S (s => (f (m.run s)).run s)
+  get: S = S (s => s)
+  put: Integer -> S = v => S (s => v)
+  (bind get (n => bind get (m => put (m + n)))).run 1
+  ```
+
+- A function without a written type that calls a member of a field. With
+  `more: P -> Vec<Integer>` it runs:
+
+  ```fipe
+  type P { xs: Vec<Integer> }
+  more = p => p.xs | map (n => n + 1)
+  more (P [1, 2, 3]) | sum
+  ```
+
+**The proof cannot type a kept value**, and the refusal is `ValueProof`. This is
+so in a script that folds over a kept list of functions without written types:
+
+```fipe
+relay = callback => callback
+choices = [relay, relay]
+all: Integer -> Integer = choices | fold (x => x) (acc f => f acc)
+all 5
+```
+
+**The run is asked for an offer it does not use**, and the refusal is
+`MissingMember`. Here `call` only ever gets `id`, and `net.a` only goes to
+`skip`, which does not call it. The trace with the rounds of `b` joined also
+reads `call net.a`, and the trace of each round apart does not end, as each
+round makes a function. With `h k f g` in the last line of `b` the run starts
+without the offer:
+
+```fipe
+use net
+call: (Integer -> Integer) -> Integer = g => g 1
+skip: (Integer -> Integer) -> Integer = g => 0
+id: Integer -> Integer = n => n
+b: Integer -> ((Integer -> Integer) -> Integer) -> (Integer -> Integer) -> ((Integer -> Integer) -> Integer) -> (Integer -> Integer) -> Integer =
+  n f g h k => if n == 0 { f g } else { b (n - 1) h (x => k x) f (x => g x) }
+b 2 call id skip net.a
+```
+
+A fix for the JSON codec is tracked for a later release; until then it runs on
+the ordinary `Machine` or at the call. The checked qualification transform from
+stdin to stdout uses `std.path` only.
+[tests/admission_known_limits.rs](../tests/admission_known_limits.rs) pins the
+JSON calls, the chain and a fold.
 
 ## Errors
 

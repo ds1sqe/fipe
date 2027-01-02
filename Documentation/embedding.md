@@ -547,7 +547,7 @@ filesystem, Standard, network or C FFI dependency.
 Run the codec on the ordinary `Machine`. As in 0.2.2, a checked script or
 `CheckedSession` refuses any call to `json.parse` or `json.stringify` before
 its first effect. The fix is tracked for a later release
-([known limits](runtime-admission.md#known-limits-in-022)).
+([known limits](runtime-admission.md#known-limits)).
 
 ```fipe
 use std.codec.json

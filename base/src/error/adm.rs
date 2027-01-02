@@ -174,7 +174,9 @@ catalogue! {
         "Make the target explicit where the implementation is known. For \
          example, put the rendering logic in showB, use it in the Show \
          implementation of B, and call showB (B 1) directly at that site. \
-         If no equivalent rewrite is clear, report the example.";
+         Known limits in Documentation/runtime-admission.md names other \
+         refused forms. If no equivalent rewrite is clear, report the \
+         example.";
 
     INVALID_OFFER: "ADM020", "admission.invalid-profile", Usage,
         "An offer does not identify the expected host declaration.",
@@ -246,9 +248,9 @@ catalogue! {
         "Admission counts nodes, edges, members and work when proving a \
          run, checking offers or transferring state. These limits are \
          independent of VM fuel.",
-        "In a script, reduce repeated expansion, for example by writing \
-         out a fixed sequence of calls instead of building it recursively. \
-         Within budget, embedders can raise the reported bound in RunLimits \
+        "In a script, compare it with the programs under Known limits in \
+         Documentation/runtime-admission.md, which also names forms that \
+         run. Within budget, embedders can raise the reported bound in RunLimits \
          for admission, OfferLimits for offers or TransferLimits.run \
          for export or import.";
 

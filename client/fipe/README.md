@@ -104,7 +104,7 @@ printf 'use std.env\n\nenv.args ()\n\n' | fipe repl --host-profile standard --no
 alone. Under `standard`, as in `run`, a program that calls `json.parse`
 or `json.stringify` from `std.codec.json` is refused before any effect,
 as in 0.2.2. The fix is tracked for a later release
-([known limits](../../Documentation/runtime-admission.md#known-limits-in-022)).
+([known limits](../../Documentation/runtime-admission.md#known-limits)).
 
 `build` compiles the script with `fipe-codegen-x64-elf`
 ([`backend/codegen-x64-elf/README.md`](../../backend/codegen-x64-elf/README.md)) into an x86-64
