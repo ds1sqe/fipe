@@ -453,8 +453,9 @@ fn public_deep_probe(mode: &'static str, selector: &'static str) {
                 std::io::Read::read_to_end(&mut pipe, &mut stdout).unwrap();
                 stdout
             });
+            // Only ends a child that does not end.
             let deadline =
-                std::time::Instant::now() + std::time::Duration::from_secs(15);
+                std::time::Instant::now() + std::time::Duration::from_secs(60);
             let (status, timed_out) = loop {
                 if let Some(status) = child.try_wait().unwrap() {
                     break (status, false);

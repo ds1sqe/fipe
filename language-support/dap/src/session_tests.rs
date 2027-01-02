@@ -70,31 +70,47 @@ fn terminate_while_parked_drains_the_live_host() {
 /// started again.
 #[test]
 fn going_back_over_a_live_sleep_starts_no_second_timer() {
-    let text =
-        "time_effects.sleep (time_types.Duration 1_000_000_000)\n1 + 1\n";
+    let ask = |session: &mut Session, command: &str| {
+        let request =
+            json!({ "seq": 4, "type": "request", "command": command });
+        session.handle(&request);
+        session.advance(10_000);
+        let sent = session.out.take();
+        assert_eq!(sent[0]["success"], true, "{command}: {sent:?}");
+        sent
+    };
     for each in [1, 7, usize::MAX] {
-        let (mut session, _) = parked_in("back", text, each);
-        let ask = |session: &mut Session, command: &str| {
-            let request =
-                json!({ "seq": 4, "type": "request", "command": command });
-            session.handle(&request);
-            session.advance(10_000);
-            let sent = session.out.take();
-            assert_eq!(sent[0]["success"], true, "{command}: {sent:?}");
-            sent
+        // The way back and forth shows something only while the sleep is
+        // live. A loaded machine can take longer than the sleep to go it:
+        // that attempt is dropped, and the next sleeps twice as long.
+        let mut nanos = 1_000_000_000_u64;
+        let (mut session, mut sent) = loop {
+            let text = format!(
+                "time_effects.sleep (time_types.Duration {nanos})\n1 + 1\n"
+            );
+            let (mut session, started) = parked_in("back", &text, each);
+            ask(&mut session, "pause");
+            ask(&mut session, "reverseContinue");
+            let back = (physical(&mut session), session.park_timeout());
+            // The run waits for the same timer again.
+            let sent = ask(&mut session, "next");
+            let waits = (session.running(), session.park_timeout().is_some());
+            let timers = physical(&mut session);
+            if started.elapsed() < Duration::from_nanos(nanos) {
+                assert_eq!(back, (1, None), "the timer goes on");
+                assert_eq!(waits, (true, true), "{sent:?}");
+                assert_eq!(timers, 1);
+                break (session, sent);
+            }
+            session.handle(
+                &json!({ "seq": 4, "type": "request", "command": "terminate" }),
+            );
+            nanos *= 2;
+            assert!(nanos <= 64_000_000_000, "never went back in time");
         };
-        ask(&mut session, "pause");
-        ask(&mut session, "reverseContinue");
-        assert_eq!(physical(&mut session), 1, "the timer goes on");
-        assert_eq!(session.park_timeout(), None);
-        // The run waits for the same timer again.
-        let mut sent = ask(&mut session, "next");
-        assert!(session.running(), "{sent:?}");
-        assert!(session.park_timeout().is_some());
-        assert_eq!(physical(&mut session), 1);
         session.settle();
         sent.extend(session.out.take());
-        let line = "call time_effects.sleep (1000000000) -> Ok ()\n";
+        let line = format!("call time_effects.sleep ({nanos}) -> Ok ()\n");
         let slept = |sent: &[Value]| {
             sent.iter().filter(|m| m["body"]["output"] == line).count()
         };

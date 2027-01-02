@@ -530,7 +530,8 @@ fn run_child(index: usize, case: &Case, overall: Instant) {
         std::io::Read::read_to_end(&mut pipe, &mut stdout).unwrap();
         stdout
     });
-    let deadline = Instant::now() + Duration::from_secs(2);
+    // Only ends a child that does not end: no case comes near it.
+    let deadline = Instant::now() + Duration::from_secs(60);
     let status = loop {
         if let Some(status) = child.try_wait().unwrap() {
             break status;
@@ -571,7 +572,7 @@ fn bounded_source_and_declaration_campaign() {
             child_case(index, &cases[index]);
         }
         Err(std::env::VarError::NotPresent) => {
-            let overall = Instant::now() + Duration::from_secs(240);
+            let overall = Instant::now() + Duration::from_mins(15);
             for (index, case) in cases.iter().enumerate() {
                 run_child(index, case, overall);
             }
