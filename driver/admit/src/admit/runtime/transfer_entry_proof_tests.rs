@@ -57,6 +57,7 @@ fn prove(
             RetainedProof {
                 coverage,
                 target: prepared.target_catalog(),
+                joining: true,
             },
             &meter,
         )
@@ -225,7 +226,9 @@ fn actual_root_input_proof_supports_generics_and_checks_later_coverage() {
     let mut meter =
         crate::admit::transfer::new(TransferLimits::default()).unwrap();
     let run = super::super::transfer::source::Owner::new(
-        machine.transfer_export(&root, code, &mut meter).unwrap(),
+        machine
+            .transfer_export(&root, code, false, &mut meter)
+            .unwrap(),
     );
     assert!(
         matches!(

@@ -167,6 +167,7 @@ fn pending_initializer_runs_once_before_root_and_never_source_main() {
             .transfer_export(
                 &root.value,
                 root.origin.as_ref().unwrap(),
+                true,
                 &mut meter,
             )
             .unwrap(),
@@ -328,6 +329,7 @@ fn complete_checked_source_and_captured_alias_roundtrip() {
             .transfer_export(
                 &root.value,
                 root.origin.as_ref().unwrap(),
+                true,
                 &mut meter,
             )
             .unwrap(),
@@ -408,6 +410,7 @@ fn owned_graph_preserves_pack_associations_and_witness_array_classes() {
             .transfer_export(
                 &root.value,
                 root.origin.as_ref().unwrap(),
+                true,
                 &mut meter,
             )
             .unwrap(),
@@ -589,6 +592,7 @@ fn retargeted_writer_exports_bodies_without_delivery_input() {
             .transfer_export(
                 &root.value,
                 root.origin.as_ref().unwrap(),
+                true,
                 &mut meter,
             )
             .unwrap(),

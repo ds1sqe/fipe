@@ -6,9 +6,10 @@ use super::machine::{
     SharedProgram,
 };
 use super::{
-    external::external_sites, proof::RetainedProof, Catalog, CheckedMachine,
-    Deferred, Executable, ExternalSite, Installed, RetainedEntry, RunError,
-    RunMeter, Value,
+    external::external_sites,
+    proof::{joined_or_apart, Proved, RetainedProof},
+    Catalog, CheckedMachine, Deferred, Executable, ExternalSite, Installed,
+    RetainedEntry, RunError, RunMeter, Value,
 };
 use crate::{
     admit::{AcquireError, InputDescriptor},
@@ -29,6 +30,10 @@ pub(super) struct Entered {
     ordinary: bool,
     coverage: Option<Rc<super::super::transfer::source::Coverage>>,
 }
+
+/// What the gate proved for a retained root: its shape if it is applied, the
+/// modules it may start, its calls and the program.
+type EnteredRoot = (Option<InvocationShape>, Vec<bool>, Proved, ReadyProgram);
 
 /// An entry proved for a fresh machine, kept to install in many.
 pub(super) struct SharedEntry {
@@ -168,64 +173,26 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
         limits: super::RunLimits,
     ) -> Result<(), RunError> {
         let mut input = input.map(RetainedEntry);
-        let meter = Rc::new(RunMeter::new(limits));
-        meter.work(1)?;
-        if !Rc::ptr_eq(owner, &self.identity) {
-            return Err(RunError::InvalidCall);
-        }
-
-        let source = root_needs_source(root, &meter)?;
-        if !source {
-            return self.enter_data_root(root, input.is_some(), &meter);
-        }
-        let origin = origin.ok_or(RunError::InvalidCall)?;
+        let entered = joined_or_apart(|joining| {
+            self.prove_root(
+                owner,
+                root,
+                origin,
+                input.as_ref(),
+                limits,
+                joining,
+            )
+        })?;
+        let Some((shape, modules, proved, ready)) = entered else {
+            self.enter_data_root(root);
+            return Ok(());
+        };
+        let (hosts, natives, deferred) = proved;
         let installed = self.installed.as_ref().ok_or(RunError::InvalidCall)?;
-
-        let (latest, shape) = self.retained_application(
-            installed,
-            origin,
-            root,
-            input.is_some(),
-            &meter,
-        )?;
-        let modules = retained_modules(installed, shape.is_some(), &meter)?;
-        let prepared = prepare_root(
-            &self.machine,
-            &installed.code,
-            &installed.bodies,
-            &installed.catalog,
-            &modules,
-            &meter,
-        )?
-        .starting(&self.machine);
-
-        let roots = retained_roots(
-            root,
-            input.as_ref(),
-            shape.as_ref(),
-            &prepared,
-            &meter,
-        )?;
-        let (hosts, natives, deferred) = self.prove_retained(
-            &self.offers,
-            &prepared,
-            roots,
-            shape
-                .as_ref()
-                .map(|_| (root, input.as_ref().map(|input| &input.0))),
-            RetainedProof {
-                coverage: installed.coverage.as_deref(),
-                target: &latest,
-            },
-            &meter,
-        )?;
         let catalog = Rc::clone(&installed.catalog);
         let coverage = installed.coverage.as_ref().map(Rc::clone);
         let epoch = installed.epoch
             + u64::from(!Rc::ptr_eq(&installed.offers, &self.offers));
-        meter.edges(6 + usize::from(input.is_some()))?;
-        let ready = prepared.finish(&natives, &meter)?;
-        self.spent(&meter);
         let (_program, bodies, code) = ready.install(&mut self.machine);
         if let Some(installed) = &mut self.installed {
             installed.clear_values();
@@ -265,18 +232,75 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
         Ok(())
     }
 
-    fn enter_data_root(
-        &mut self,
+    /// The part of `enter_root` that proves, up to its last charge: `None`
+    /// for data, which needs no proof. Nothing of the Machine changes.
+    fn prove_root(
+        &self,
+        owner: &Rc<()>,
         root: &Value,
-        has_input: bool,
-        meter: &Rc<RunMeter>,
-    ) -> Result<(), RunError> {
-        if has_input {
-            return Err(RunError::InputArity { spots: 0 });
+        origin: Option<&Executable>,
+        input: Option<&RetainedEntry>,
+        limits: super::RunLimits,
+        joining: bool,
+    ) -> Result<Option<EnteredRoot>, RunError> {
+        let meter = Rc::new(RunMeter::new(limits));
+        meter.work(1)?;
+        if !Rc::ptr_eq(owner, &self.identity) {
+            return Err(RunError::InvalidCall);
         }
-        meter.nodes(1)?;
-        meter.edges(1)?;
-        self.spent(meter);
+
+        let source = root_needs_source(root, &meter)?;
+        if !source {
+            if input.is_some() {
+                return Err(RunError::InputArity { spots: 0 });
+            }
+            meter.nodes(1)?;
+            meter.edges(1)?;
+            self.spent(&meter);
+            return Ok(None);
+        }
+        let origin = origin.ok_or(RunError::InvalidCall)?;
+        let installed = self.installed.as_ref().ok_or(RunError::InvalidCall)?;
+
+        let (latest, shape) = self.retained_application(
+            installed,
+            origin,
+            root,
+            input.is_some(),
+            &meter,
+        )?;
+        let modules = retained_modules(installed, shape.is_some(), &meter)?;
+        let prepared = prepare_root(
+            &self.machine,
+            &installed.code,
+            &installed.bodies,
+            &installed.catalog,
+            &modules,
+            &meter,
+        )?
+        .starting(&self.machine);
+
+        let roots =
+            retained_roots(root, input, shape.as_ref(), &prepared, &meter)?;
+        let proved = self.prove_retained(
+            &self.offers,
+            &prepared,
+            roots,
+            shape.as_ref().map(|_| (root, input.map(|input| &input.0))),
+            RetainedProof {
+                coverage: installed.coverage.as_deref(),
+                target: &latest,
+                joining,
+            },
+            &meter,
+        )?;
+        meter.edges(6 + usize::from(input.is_some()))?;
+        let ready = prepared.finish(&proved.1, &meter)?;
+        self.spent(&meter);
+        Ok(Some((shape, modules, proved, ready)))
+    }
+
+    fn enter_data_root(&mut self, root: &Value) {
         if let Some(installed) = &mut self.installed {
             installed.clear_values();
         }
@@ -285,7 +309,6 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
         self.owed = None;
         self.data_entry = true;
         queue_retained_data(&mut self.machine, root.clone());
-        Ok(())
     }
 
     fn retained_application(
@@ -386,6 +409,19 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
         limits: super::RunLimits,
         external_run: bool,
     ) -> Result<Entered, RunError> {
+        joined_or_apart(|joining| {
+            self.prove_entry_using(code, input, limits, external_run, joining)
+        })
+    }
+
+    fn prove_entry_using(
+        &self,
+        code: &Executable,
+        input: Option<&crate::value::Value>,
+        limits: super::RunLimits,
+        external_run: bool,
+        joining: bool,
+    ) -> Result<Entered, RunError> {
         // C9: each execution-entry attempt pays a fresh, independent meter.
         let meter = Rc::new(RunMeter::new(limits));
         let prepared = self.prepare_code(code, &meter)?;
@@ -416,8 +452,8 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
             &self.offers,
             &prepared,
             roots,
-            input,
-            Some(&facts),
+            (input, Some(&facts)),
+            joining,
             &meter,
         )?;
         let external = if external_run {
@@ -548,6 +584,15 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
         code: &Executable,
         limits: super::RunLimits,
     ) -> Result<Option<InputDescriptor>, RunError> {
+        joined_or_apart(|joining| self.input_gate_using(code, limits, joining))
+    }
+
+    fn input_gate_using(
+        &self,
+        code: &Executable,
+        limits: super::RunLimits,
+        joining: bool,
+    ) -> Result<Option<InputDescriptor>, RunError> {
         let meter = Rc::new(RunMeter::new(limits));
         let prepared = self.prepare_code(code, &meter)?;
         let descriptor = super::machine::input_spot(
@@ -583,8 +628,8 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
             &self.offers,
             &prepared,
             roots,
-            placeholder.as_ref(),
-            Some(&facts),
+            (placeholder.as_ref(), Some(&facts)),
+            joining,
             &meter,
         )?;
         self.spent(&meter);

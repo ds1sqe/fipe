@@ -2,7 +2,10 @@
 
 //! Replacing offers and withdrawing installed code.
 
-use super::{CheckedMachine, Offers, RunError, RunMeter};
+use super::{
+    proof::{joined_or_apart, Proved},
+    CheckedMachine, Installed, Offers, RunError, RunMeter,
+};
 use crate::admit::{producer::Space, CheckedWithdrawal};
 use alloc::{rc::Rc, vec::Vec};
 
@@ -42,6 +45,31 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
             self.offers = offers;
             return Ok(());
         };
+        // The installed table of intrinsic natives stays in place.
+        // Only host offers and their transports change.
+        let (hosts, _, deferred) = joined_or_apart(|joining| {
+            self.prove_offers(installed, &offers, limits, joining)
+        })?;
+        let installed = self.installed.as_mut().ok_or(RunError::InvalidCall)?;
+        // Later calls use the new offers. An owed call keeps the original
+        // handler and the frozen shape its reply must satisfy.
+        self.machine.ordinary_resources = false;
+        installed.hosts = hosts;
+        installed.deferred = deferred;
+        installed.offers = Rc::clone(&offers);
+        installed.epoch += 1;
+        self.offers = offers;
+        Ok(())
+    }
+
+    /// The part of `replace_offers` that proves, up to its last charge.
+    fn prove_offers(
+        &self,
+        installed: &Installed<'handler, H, R>,
+        offers: &Offers<'handler, H, R>,
+        limits: super::RunLimits,
+        joining: bool,
+    ) -> Result<Proved, RunError> {
         let meter = Rc::new(RunMeter::new(limits));
         let prepared = self.prepare_installed(installed, &meter)?;
         let mut roots = super::graph::InputRoots {
@@ -92,29 +120,18 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
             .map_err(super::drive::reply_error)?;
             roots.callables.extend(found.callables);
         }
-        // The installed table of intrinsic natives stays in place.
-        // Only host offers and their transports change.
-        let (hosts, _, deferred) = self
+        let proved = self
             .prove(
-                &offers,
+                offers,
                 &prepared,
                 roots,
-                installed.input.as_ref(),
-                installed.facts.as_ref(),
+                (installed.input.as_ref(), installed.facts.as_ref()),
+                joining,
                 &meter,
             )
             .map_err(super::drive::reply_error)?;
         self.spent(&meter);
-        let installed = self.installed.as_mut().ok_or(RunError::InvalidCall)?;
-        // Later calls use the new offers. An owed call keeps the original
-        // handler and the frozen shape its reply must satisfy.
-        self.machine.ordinary_resources = false;
-        installed.hosts = hosts;
-        installed.deferred = deferred;
-        installed.offers = Rc::clone(&offers);
-        installed.epoch += 1;
-        self.offers = offers;
-        Ok(())
+        Ok(proved)
     }
 
     /// Apply a checked source withdrawal to this machine, as the ordinary

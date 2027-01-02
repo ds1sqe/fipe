@@ -6,9 +6,8 @@ use super::machine::{
     transfer_value_generations, PreparedProgram, ReferenceOrigins,
 };
 use super::{
-    proof::{joined_or_apart, RetainedProof},
-    Catalog, CheckedMachine, Executable, Installed, Offers, RunError,
-    RunLimits, RunMeter, Value,
+    proof::RetainedProof, Catalog, CheckedMachine, Executable, Installed,
+    Offers, RunError, RunLimits, RunMeter, Value,
 };
 use crate::meter::{transfer::TransferMeter, Locator};
 use alloc::{rc::Rc, vec::Vec};
@@ -47,15 +46,19 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
         &self,
         root: &Value,
         origin: &Executable,
+        joining: bool,
         meter: &mut TransferMeter,
     ) -> Result<super::super::transfer::source::Run, super::TransferError> {
-        meter.observe(|meter| self.transfer_export_using(root, origin, meter))
+        meter.observe(|meter| {
+            self.transfer_export_using(root, origin, joining, meter)
+        })
     }
 
     fn transfer_export_using(
         &self,
         root: &Value,
         origin: &Executable,
+        joining: bool,
         meter: &mut TransferMeter,
     ) -> Result<super::super::transfer::source::Run, super::TransferError> {
         let installed = self.installed.as_ref().ok_or(RunError::InvalidCall)?;
@@ -116,6 +119,7 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
                 &prepared,
                 &roots,
                 &mut selection,
+                joining,
                 meter,
             )?;
             let (coverage, expanded) = self.expand_export(
@@ -185,6 +189,7 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
         prepared: &'a PreparedProgram,
         roots: &super::graph::InputRoots<'a>,
         selection: &mut ExportSelection<'_>,
+        joining: bool,
         meter: &mut TransferMeter,
     ) -> Result<bool, super::TransferError> {
         for root in &roots.callables {
@@ -200,28 +205,25 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
             selection.latest,
             selection.run_meter,
         )?;
-        let run_meter = selection.run_meter;
-        let trace = joined_or_apart(run_meter, |joining| {
-            let trace = roots.calls_root(
-                prepared,
-                &references,
-                &self.machine,
-                None,
-                joining,
-                run_meter,
-            )?;
-            // A joined trace that stops short may miss code that the other
-            // one reaches, and the import may need. The check reads again what
-            // the trace has paid for, so an export is charged as before.
-            if joining {
-                let program = prepared.program();
-                let check = RunMeter::new(RunLimits::default());
-                if let Some(at) = trace.first_incomplete(program, &check)? {
-                    return Err(RunError::Incomplete { at });
-                }
+        let trace = roots.calls_root(
+            prepared,
+            &references,
+            &self.machine,
+            None,
+            joining,
+            selection.run_meter,
+        )?;
+        // A joined trace that stops short may miss code that the other one
+        // reaches, and the import may need. So a host learns at the export
+        // what the other machine would refuse at the start. The check reads
+        // again what the trace has paid for, so it has a meter of its own.
+        if joining {
+            let check = RunMeter::new(RunLimits::default());
+            let at = trace.first_incomplete(prepared.program(), &check)?;
+            if let Some(at) = at {
+                return Err(RunError::Incomplete { at }.into());
             }
-            Ok(trace)
-        })?;
+        }
         let mut expanded = false;
         for context in &trace.contexts {
             expanded |= add_body(&mut selection.bodies, context.body, meter)?;
@@ -289,10 +291,11 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
         run: &super::super::transfer::source::Run,
         offers: Rc<Offers<'handler, H, R>>,
         fuel: Option<u64>,
+        joining: bool,
         meter: &mut TransferMeter,
     ) -> Result<Self, super::TransferError> {
         meter.observe(|meter| {
-            Self::transfer_import_using(run, offers, fuel, meter)
+            Self::transfer_import_using(run, offers, fuel, joining, meter)
         })
     }
 
@@ -300,6 +303,7 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
         run: &super::super::transfer::source::Run,
         offers: Rc<Offers<'handler, H, R>>,
         fuel: Option<u64>,
+        joining: bool,
         meter: &mut TransferMeter,
     ) -> Result<Self, super::TransferError> {
         use super::super::transfer::source::Coverage;
@@ -364,6 +368,7 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
             RetainedProof {
                 coverage: Some(&coverage),
                 target: &run.catalog,
+                joining,
             },
             &run_meter,
         )?;
@@ -427,6 +432,7 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
         code: &Executable,
         offers: Rc<Offers<'handler, H, R>>,
         fuel: Option<u64>,
+        joining: bool,
         meter: &mut TransferMeter,
     ) -> Result<Self, super::TransferError> {
         use super::super::transfer::source::Global;
@@ -512,6 +518,7 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
             RetainedProof {
                 coverage: None,
                 target: &latest,
+                joining,
             },
             &run_meter,
         )?;

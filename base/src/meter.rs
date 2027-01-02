@@ -79,8 +79,8 @@ impl TransferAllocations {
 
 /// Logical quotas; these do not impose allocator or wall-clock limits.
 ///
-/// A proof that refuses is tried once more in another way, with the same
-/// limits again. So a refused start does up to twice the work they allow.
+/// An operation that proves a run and refuses is tried once more in another
+/// way, with the same limits again. So it does up to twice the work they allow.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RunLimits {
     pub nodes: usize,
@@ -111,8 +111,8 @@ pub enum RunBound {
     Work,
 }
 
-/// What an operation charged. An attempt that was refused and made again in
-/// another way ([`RunMeter::attempt`]) is not in it.
+/// What an operation charged. A try that was refused and made again in
+/// another way is not in it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Charges {
     pub nodes: usize,
@@ -290,39 +290,6 @@ impl RunMeter {
         let bound = self.exhausted.get().unwrap_or(bound);
         self.exhausted.set(Some(bound));
         bound
-    }
-    /// Runs `attempt`. If it refuses, puts the meter back to where it stood,
-    /// so that another attempt is charged as if this one had not been made.
-    ///
-    /// ```
-    /// use fipe_base::meter::{RunBound, RunLimits, RunMeter};
-    ///
-    /// let meter = RunMeter::new(RunLimits::default());
-    /// meter.nodes(3).unwrap();
-    /// let refused = meter.attempt(|| meter.nodes(usize::MAX));
-    /// assert_eq!(refused, Err(RunBound::Nodes));
-    /// assert_eq!((meter.charges().nodes, meter.exhausted()), (3, None));
-    /// ```
-    ///
-    /// # Errors
-    /// What `attempt` refuses with.
-    pub fn attempt<T, E>(
-        &self,
-        attempt: impl FnOnce() -> Result<T, E>,
-    ) -> Result<T, E> {
-        let charges = self.charges.get();
-        let exhausted = self.exhausted.get();
-        let shared = self.transfer_allocations.as_ref();
-        let shared = shared
-            .map(|ledger| (ledger, ledger.used.get(), ledger.exhausted.get()));
-        attempt().inspect_err(|_| {
-            self.charges.set(charges);
-            self.exhausted.set(exhausted);
-            if let Some((ledger, used, exhausted)) = shared {
-                ledger.used.set(used);
-                ledger.exhausted.set(exhausted);
-            }
-        })
     }
     /// Reserves logical work units.
     pub fn work(&self, work: u64) -> Result<(), RunBound> {

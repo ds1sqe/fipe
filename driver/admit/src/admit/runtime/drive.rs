@@ -5,8 +5,8 @@
 //! and abandoning it.
 
 use super::{
-    CallId, CheckedMachine, Deferred, Executable, Installed, OwedCall,
-    RunError, RunMeter, TransportPlace, Value,
+    proof::joined_or_apart, CallId, CheckedMachine, Deferred, Executable,
+    Installed, OwedCall, RunError, RunMeter, TransportPlace, Value,
 };
 use crate::{
     admit::{
@@ -461,6 +461,7 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
         &self,
         call: &CallId,
         reply: &Reply,
+        joining: bool,
         meter: &Rc<RunMeter>,
     ) -> Result<Option<ReplyPlan>, RunError> {
         if !self.current(call)?.dispatched {
@@ -505,8 +506,8 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
                 &installed.offers,
                 &prepared,
                 roots,
-                installed.input.as_ref(),
-                installed.facts.as_ref(),
+                (installed.input.as_ref(), installed.facts.as_ref()),
+                joining,
                 meter,
             )
             .map_err(reply_error)?;
@@ -593,12 +594,15 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
         reply: Reply,
         limits: super::RunLimits,
     ) -> Result<(), RunError> {
-        let meter = Rc::new(RunMeter::new(limits));
-        let plan = match self.preflight(call, &reply, &meter) {
+        let plan = match joined_or_apart(|joining| {
+            let meter = Rc::new(RunMeter::new(limits));
+            let plan = self.preflight(call, &reply, joining, &meter)?;
+            self.spent(&meter);
+            Ok(plan)
+        }) {
             Ok(plan) => plan,
             Err(error) => return Err(refused(reply, error)),
         };
-        self.spent(&meter);
         self.commit(reply, plan);
         Ok(())
     }
@@ -615,7 +619,9 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
         reply: Reply,
         limits: super::RunLimits,
     ) -> Result<Outcome<Result<Value, crate::vm::Fault>>, RunError> {
-        let plan = match self.preflight_step(call, &reply, limits) {
+        let plan = match joined_or_apart(|joining| {
+            self.preflight_step(call, &reply, limits, joining)
+        }) {
             Ok(plan) => plan,
             Err(error) => return Err(refused(reply, error)),
         };
@@ -629,9 +635,10 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
         call: &CallId,
         reply: &Reply,
         limits: super::RunLimits,
+        joining: bool,
     ) -> Result<Option<ReplyPlan>, RunError> {
         let meter = Rc::new(RunMeter::new(limits));
-        let plan = self.preflight(call, reply, &meter)?;
+        let plan = self.preflight(call, reply, joining, &meter)?;
         self.spent(&meter);
         // The next step pays for handler lookup on a fresh meter (C9).
         // Checking the reply need not cover that cost. Reserve it now so a

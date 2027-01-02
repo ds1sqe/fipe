@@ -1,5 +1,8 @@
 //! Private owned snapshots; source pointers are never packet contents.
-use super::{CheckedMachine, Locator, Offers, RunError, RunLimits};
+use super::{
+    runtime::joined_or_apart, CheckedMachine, Locator, Offers, RunError,
+    RunLimits,
+};
 use crate::hir::owned::Meaning;
 use crate::meter::transfer::{
     invalid, TransferBound, TransferCharges, TransferError, TransferLimits,
@@ -318,6 +321,15 @@ impl<'p, H, R> CheckedMachine<'p, H, R> {
         if !crate::admit::machine::transfer_idle(&self.machine) {
             return Err(RunError::RunPaused.into());
         }
+        joined_or_apart(|joining| self.export_using(root, limits, joining))
+    }
+
+    fn export_using(
+        &self,
+        root: &TransferRoot,
+        limits: TransferLimits,
+        joining: bool,
+    ) -> Result<TransferPacket, TransferError> {
         let mut meter = new(limits)?;
         let mut source = false;
         meter.observe(|meter| {
@@ -343,6 +355,7 @@ impl<'p, H, R> CheckedMachine<'p, H, R> {
         let run = source::Owner::new(self.transfer_export(
             &root.value,
             origin,
+            joining,
             &mut meter,
         )?);
         let source = source::Snapshot::freeze(run.get(), &mut meter)?;
@@ -371,7 +384,7 @@ impl<'p, H, R> CheckedMachine<'p, H, R> {
         limits: TransferLimits,
     ) -> Result<(Self, TransferRoot), ImportFailure> {
         if matches!(packet.contents, Contents::Source(_)) {
-            let staged = (|| {
+            let staged = joined_or_apart(|joining| {
                 if packet.schema != SCHEMA
                     || packet.build != core::any::TypeId::of::<TransferBuild>()
                 {
@@ -386,7 +399,14 @@ impl<'p, H, R> CheckedMachine<'p, H, R> {
                     return Err(invalid());
                 }
                 let machine = meter.inspect(|meter| {
-                    Self::transfer_import(run.get(), offers, fuel, meter)
+                    let offers = Rc::clone(&offers);
+                    Self::transfer_import(
+                        run.get(),
+                        offers,
+                        fuel,
+                        joining,
+                        meter,
+                    )
                 })?;
                 meter.edges(3)?;
                 let root = TransferRoot {
@@ -400,7 +420,7 @@ impl<'p, H, R> CheckedMachine<'p, H, R> {
                     )),
                 };
                 Ok((machine, root))
-            })();
+            });
             return staged.map_err(|error| ImportFailure { packet, error });
         }
         let staged = (|| {
@@ -474,7 +494,7 @@ impl<'p, H, R> CheckedMachine<'p, H, R> {
     pub(crate) fn restore(
         capture: &mut Capture,
         code: &super::Executable,
-        offers: Rc<Offers<'p, H, R>>,
+        offers: &Rc<Offers<'p, H, R>>,
         fuel: Option<u64>,
         limits: TransferLimits,
     ) -> Result<Self, TransferError> {
@@ -484,11 +504,21 @@ impl<'p, H, R> CheckedMachine<'p, H, R> {
             }
             .into());
         }
-        let mut meter = new(limits)?;
-        let run = source::Owner::new(capture.snapshot.thaw(&mut meter)?);
-        meter.inspect(|meter| {
-            meter.observe(|meter| {
-                Self::restore_using(run.get(), code, offers, fuel, meter)
+        joined_or_apart(|joining| {
+            let mut meter = new(limits)?;
+            let run = source::Owner::new(capture.snapshot.thaw(&mut meter)?);
+            let offers = Rc::clone(offers);
+            meter.inspect(|meter| {
+                meter.observe(|meter| {
+                    Self::restore_using(
+                        run.get(),
+                        code,
+                        offers,
+                        fuel,
+                        joining,
+                        meter,
+                    )
+                })
             })
         })
     }

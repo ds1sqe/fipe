@@ -1,5 +1,6 @@
-//! A proof joins the calls of a recursion, and when that refuses, traces each
-//! call apart. The second trace is the one of a proof that never joins.
+//! An operation that proves joins the calls of a recursion, and when it
+//! refuses, is made again with each call traced apart. The second try is the
+//! operation of a gate that never joins.
 use super::{
     test_host::{
         checked, declarations, drive_checked, offers, session, Host, CB, GEN,
@@ -48,6 +49,26 @@ run: Integer -> Integer = n => total (build n)
 const ROUNDS: &str = "use net
 b: Integer -> (Integer -> Integer) -> Integer = n k => if n < 1 { k 0 } else { b (n - 1) (r => k (r + n)) }
 run: Integer -> Integer = n => b n net.tcp
+";
+/// In these two the joined trace holds, and costs more than the other one: of
+/// `EACH` in a start, of `WALKS` where the function goes to another machine.
+const EACH: &str = "use net
+each: Integer -> ((Integer -> Integer) -> Integer) -> (Integer -> Integer) -> Integer = n c f => if n < 1 { c f } else { [1] | map (z => each (n - 1) c f) | sum }
+run: Integer -> Integer = n => (each n (g => g 3) net.tcp) + (each n (g => g 3) (y => y + 1)) + (each n (g => g 3) (y => y + 2))
+";
+const WALKS: &str = "use net
+type T { v: Integer, kids: Vec<T> }
+total: T -> (Integer -> Integer) -> Integer = t f => (f t.v) + (t.kids | map (k => total k f) | sum)
+run: Integer -> Integer = n => (total (T n [T 2 []]) net.tcp) + (total (T n [T 2 []]) (y => y * 2)) + (total (T n [T 2 []]) (y => y + 3))
+";
+/// The joined trace of it ends at a limit, the other one at a place.
+const NESTED: &str = "use net
+plus: Integer -> Integer = n => n + 1
+addf: (Integer -> Integer) -> Integer -> Integer -> Integer = f a b => (f a) + b
+pick: Integer -> (Integer -> Integer) -> (Integer -> Integer) -> (Integer -> Integer) = n f g => if n < 1 { f } else { g }
+h1: (Vec<Integer -> Integer> -> Integer) -> Vec<Integer -> Integer> -> Integer = body e => body (e | drop 1)
+h5: (Vec<Integer -> Integer> -> Integer) -> Vec<Integer -> Integer> -> Integer = body e => body (e | map (g => (x => g x)))
+run = n => (h1 (a23 => (h1 (a24 => (h1 (a25 => (a25 | map (g => g 1) | sum)) [(pick 0 (z18 => (h5 (a19 => (h5 (a20 => ((a20 | map (g => g 1) | sum) + (a19 | map (g => g 1) | sum))) a19)) [(addf plus 3)]) + z18) (z18 => (h5 (a19 => (h5 (a20 => ((a20 | map (g => g 1) | sum) + (a19 | map (g => g 1) | sum))) a19)) [(addf plus 3)]) + z18))])) a23)) [(pick 3 (z18 => (h5 (a19 => (h5 (a20 => ((a20 | map (g => g 1) | sum) + (a19 | map (g => g 1) | sum))) a19)) [(addf plus 3)]) + z18) (z18 => (h5 (a19 => (h5 (a20 => ((a20 | map (g => g 1) | sum) + (a19 | map (g => g 1) | sum))) a19)) [(addf plus 3)]) + z18))]) + (net.tcp n)
 ";
 const PLAIN: &str = "use net
 run: Integer -> Integer = n => [n, 2] | map net.tcp | sum
@@ -335,4 +356,379 @@ fn an_export_suffices_for_the_import_by_either_trace() {
             );
         }
     }
+}
+
+/// `text` on the machine that made its function, and the function.
+fn made(offers: &Rows, text: &str) -> (Owner, TransferRoot) {
+    let mut owner = machine(offers);
+    owner.begin(&script(text, "run"), limits()).unwrap();
+    drive_checked(&mut owner, &mut Host::default()).0.unwrap();
+    let root = owner.retain_result().unwrap();
+    (owner, root)
+}
+
+/// The joined trace fits the limit and what the start charges after it does
+/// not. The start is then the one of a gate that never joins.
+#[test]
+fn a_start_refused_after_its_joined_trace_is_tried_again() {
+    let offers = offers(ALL, &["tcp"], None);
+    let joined = begin(&offers, EACH, limits()).unwrap();
+    let apart = only(Some(false), || begin(&offers, EACH, limits())).unwrap();
+    for short in [
+        RunLimits {
+            nodes: joined.nodes - 1,
+            ..limits()
+        },
+        RunLimits {
+            edges: joined.edges - 1,
+            ..limits()
+        },
+        RunLimits {
+            work: joined.work - 1,
+            ..limits()
+        },
+    ] {
+        let refused = only(Some(true), || begin(&offers, EACH, short));
+        assert!(
+            matches!(refused, Err(RunError::LimitExceeded { .. })),
+            "{refused:?}"
+        );
+        assert_eq!(begin(&offers, EACH, short), Ok(apart));
+    }
+    let exact = RunLimits {
+        nodes: apart.nodes,
+        edges: apart.edges,
+        members: apart.members,
+        work: apart.work,
+    };
+    assert_eq!(begin(&offers, EACH, exact), Ok(apart));
+}
+
+/// The same for a function that is started, and for new offers in its run.
+#[test]
+fn a_root_and_new_offers_are_tried_again() {
+    let offers = offers(ALL, &["tcp"], None);
+    for replaced in [false, true] {
+        let step = |trace, short| {
+            let (mut owner, root) = made(&offers, EACH);
+            let input = Some(Value::Int(2));
+            if replaced {
+                owner.begin_root(&root, input, limits()).unwrap();
+                owner.peak.set(Charges::default());
+                let same = Rc::clone(&offers);
+                only(trace, || owner.replace_offers(same, short))?;
+            } else {
+                owner.peak.set(Charges::default());
+                only(trace, || owner.begin_root(&root, input, short))?;
+            }
+            Ok::<_, RunError>(owner.peak.get())
+        };
+        let joined = step(None, limits()).unwrap();
+        let apart = step(Some(false), limits()).unwrap();
+        let short = RunLimits {
+            nodes: joined.nodes - 1,
+            ..limits()
+        };
+        let refused = step(Some(true), short);
+        assert!(
+            matches!(refused, Err(RunError::LimitExceeded { .. })),
+            "{refused:?}"
+        );
+        assert_eq!(step(None, short), Ok(apart), "{replaced}");
+    }
+}
+
+/// An export is tried again as a whole, its packet included: each of its
+/// counts is then that of a gate that never joins.
+#[test]
+fn an_export_refused_after_its_joined_trace_is_tried_again() {
+    let (owner, root) = made(&offers(ALL, &["tcp"], None), WALKS);
+    let wide = TransferLimits {
+        allocations: 1 << 30,
+        ..TransferLimits::default()
+    };
+    let export = |trace, limits| {
+        only(trace, || owner.export(&root, limits))
+            .map(|packet| packet.charges())
+    };
+    let joined = export(None, wide).unwrap();
+    let apart = export(Some(false), wide).unwrap();
+    for short in [
+        TransferLimits {
+            allocations: joined.allocations - 1,
+            ..wide
+        },
+        TransferLimits {
+            run: RunLimits {
+                nodes: joined.run.nodes - 1,
+                ..wide.run
+            },
+            ..wide
+        },
+    ] {
+        let refused = export(Some(true), short);
+        assert!(
+            matches!(
+                refused,
+                Err(TransferError::LimitExceeded { .. }
+                    | TransferError::Run(RunError::LimitExceeded { .. }))
+            ),
+            "{refused:?}"
+        );
+        assert_eq!(export(None, short), Ok(apart));
+    }
+    let exact = TransferLimits {
+        run: RunLimits {
+            nodes: apart.run.nodes,
+            edges: apart.run.edges,
+            members: apart.run.members,
+            work: apart.run.work,
+        },
+        bytes: apart.bytes,
+        payload: apart.payload,
+        allocations: apart.allocations,
+        depth: apart.depth,
+        roots: apart.roots,
+    };
+    assert_eq!(export(None, exact), Ok(apart));
+}
+
+/// A joined trace that stops short does not choose what an export takes.
+#[test]
+fn an_export_by_a_joined_trace_is_whole() {
+    let offers = offers(ALL, &["tcp"], None);
+    let (owner, root) = made(&offers, BOXES);
+    let export = |trace| {
+        only(trace, || owner.export(&root, TransferLimits::default()))
+            .map(|packet| packet.charges())
+    };
+    let joined = export(Some(true));
+    assert!(
+        matches!(joined, Err(TransferError::Run(RunError::Incomplete { .. }))),
+        "{joined:?}"
+    );
+    assert_eq!(export(None), export(Some(false)));
+}
+
+/// An import charges three edges after its proof. With a limit that leaves
+/// two, the packet is read and proved again, and runs.
+#[test]
+fn an_import_refused_after_its_joined_trace_is_tried_again() {
+    let offers = offers(ALL, &["tcp"], None);
+    let (owner, root) = made(&offers, WALKS);
+    let sent = || owner.export(&root, TransferLimits::default()).unwrap();
+    let mut packet = Some(sent());
+    let mut import = |trace, edges| {
+        let limits = TransferLimits {
+            allocations: 1 << 30,
+            run: RunLimits {
+                edges,
+                ..RunLimits::default()
+            },
+            ..TransferLimits::default()
+        };
+        let next = packet.take().unwrap_or_else(sent);
+        only(trace, || {
+            CheckedMachine::import(next, Rc::clone(&offers), None, limits)
+                .map_err(|failure| {
+                    // A refusal gives the packet back.
+                    let (given, error) = failure.into_parts();
+                    packet = Some(given);
+                    error
+                })
+        })
+    };
+    let mut least = |trace| {
+        let (mut refused, mut enough) = (0, RunLimits::default().edges);
+        while refused + 1 < enough {
+            let edges = refused.midpoint(enough);
+            if import(trace, edges).is_ok() {
+                enough = edges;
+            } else {
+                refused = edges;
+            }
+        }
+        enough
+    };
+    let (joined, apart) = (least(Some(true)), least(Some(false)));
+    assert!(apart < joined, "{apart} {joined}");
+    assert!(import(None, apart - 1).is_err());
+    import(None, apart).unwrap();
+    let (mut there, root) = import(None, joined - 1).unwrap();
+    there
+        .begin_root(&root, Some(Value::Int(2)), limits())
+        .unwrap();
+    let (value, _) = drive_checked(&mut there, &mut Host::default());
+    assert!(matches!(value, Ok(Value::Int(_))), "{value:?}");
+}
+
+/// The gate before an input is read traces what the run does up to there.
+#[test]
+fn an_input_is_read_if_the_second_try_admits_the_run() {
+    let offers = offers(ALL, &["tcp"], None);
+    for text in [BOXES, SORTS] {
+        let code = script(text, "before = run 2\nrun");
+        let read = |trace| {
+            let mut read = false;
+            let end = only(trace, || {
+                machine(&offers).begin_with_input_from(&code, limits(), |_| {
+                    read = true;
+                    Err::<Value, ()>(())
+                })
+            });
+            assert!(end.is_err());
+            read
+        };
+        assert!(!read(Some(true)));
+        assert!(read(None));
+    }
+}
+
+/// `reply` tries the proof of a function again, as `answer` does.
+#[test]
+fn a_function_in_a_reply_is_taken_by_the_second_try() {
+    let offers = offers(ALL, &["tcp", "give"], None);
+    for text in [BOXES, SORTS] {
+        let text = text.replace("use net", "use net\nuse cb");
+        let reply = |trace| {
+            let mut source = session(ALL);
+            let mut owner = machine(&offers);
+            let code = checked(&mut source, &alloc::format!("{text}run"));
+            owner.begin(&code, limits()).unwrap();
+            let mut host = Host::default();
+            host.callback = drive_checked(&mut owner, &mut host).0.ok();
+            let code =
+                checked(&mut source, "use cb\ncb.give () | ((f, n) => f n)");
+            owner.begin(&code, limits()).unwrap();
+            super::test_host::request(&mut owner);
+            let given = owner.dispatch(&mut host, limits()).unwrap();
+            let (call, value) = given.into_parts();
+            only(trace, || owner.reply(&call, value, limits())).map(|_| ())
+        };
+        assert!(reply(Some(true)).is_err());
+        reply(None).unwrap();
+    }
+}
+
+/// A restored session at a limit that only the second try keeps.
+#[test]
+fn a_restore_refused_after_its_joined_trace_is_tried_again() {
+    let offers = offers(ALL, &["tcp"], None);
+    let mut source = session(ALL);
+    let code = checked(&mut source, &alloc::format!("{EACH}g = run"));
+    let mut owner = machine(&offers);
+    owner.begin(&code, limits()).unwrap();
+    drive_checked(&mut owner, &mut Host::default()).0.unwrap();
+    let wide = TransferLimits {
+        allocations: 1 << 30,
+        ..TransferLimits::default()
+    };
+    let mut capture = owner.capture(wide).unwrap();
+    let mut restored = |trace, work| {
+        let mut short = wide;
+        short.run.work = work;
+        only(trace, || {
+            CheckedMachine::restore(&mut capture, &code, &offers, None, short)
+        })
+        .is_ok()
+    };
+    let (mut refused, mut enough) = (0, wide.run.work);
+    while refused + 1 < enough {
+        let work = refused.midpoint(enough);
+        if restored(Some(false), work) {
+            enough = work;
+        } else {
+            refused = work;
+        }
+    }
+    assert!(!restored(Some(true), enough));
+    assert!(restored(None, enough));
+}
+
+/// Of two refusals the second is shown, unless it ends at a limit and the
+/// first does not.
+#[test]
+fn the_refusal_shown_names_a_place_where_one_try_does() {
+    let offers = offers(ALL, &["tcp"], None);
+    let both = |text, limits| {
+        let run = |trace| only(trace, || begin(&offers, text, limits));
+        (run(Some(true)), run(Some(false)), run(None))
+    };
+    let limit = |refused: &Result<Charges, RunError>| match refused {
+        Err(RunError::LimitExceeded { bound, .. }) => Some(*bound),
+        _ => None,
+    };
+
+    let (first, second, shown) = both(NESTED, RunLimits::default());
+    assert_eq!(limit(&first), Some(RunBound::Nodes), "{first:?}");
+    assert!(
+        matches!(second, Err(RunError::Incomplete { .. })),
+        "{second:?}"
+    );
+    assert_eq!(shown, second);
+
+    // The joined trace does not follow the boxes, and the other one does not
+    // end in the rounds.
+    let text = alloc::format!(
+        "{}{}",
+        BOXES.replace("run: ", "boxes: "),
+        "rounds: Integer -> (Integer -> Integer) -> Integer = n k => if n < 1 { k 0 } else { rounds (n - 1) (r => k (r + n)) }
+run: Integer -> Integer = n => (boxes n) + (rounds n net.tcp)
+"
+    );
+    let (first, second, shown) = both(&text, limits());
+    assert!(
+        matches!(first, Err(RunError::Incomplete { .. })),
+        "{first:?}"
+    );
+    assert_eq!(limit(&second), Some(RunBound::Nodes), "{second:?}");
+    assert_eq!(shown, first);
+
+    let short = RunLimits {
+        nodes: 7_000,
+        edges: 8_000,
+        work: 60_000,
+        ..limits()
+    };
+    let (first, second, shown) = both(SORTS, short);
+    assert_eq!(limit(&first), Some(RunBound::Edges), "{first:?}");
+    assert_eq!(limit(&second), Some(RunBound::Nodes), "{second:?}");
+    assert_eq!(shown, second);
+}
+
+/// The same for a transfer, which has limits of its own beside those of a run.
+#[test]
+fn a_transfer_refused_twice_at_limits_shows_the_second() {
+    let (owner, root) = made(&offers(ALL, &["tcp"], None), WALKS);
+    let wide = TransferLimits {
+        allocations: 1 << 30,
+        ..TransferLimits::default()
+    };
+    let export = |trace, limits| {
+        only(trace, || owner.export(&root, limits))
+            .map(|packet| packet.charges())
+    };
+    let apart = export(Some(false), wide).unwrap();
+    let short = TransferLimits {
+        allocations: apart.allocations / 100 * 99,
+        run: RunLimits {
+            nodes: apart.run.nodes / 10 * 9,
+            ..wide.run
+        },
+        ..wide
+    };
+    let first = export(Some(true), short);
+    assert!(
+        matches!(first, Err(TransferError::LimitExceeded { .. })),
+        "{first:?}"
+    );
+    let second = export(Some(false), short);
+    assert!(
+        matches!(
+            second,
+            Err(TransferError::Run(RunError::LimitExceeded { .. }))
+        ),
+        "{second:?}"
+    );
+    assert_eq!(export(None, short), second);
 }

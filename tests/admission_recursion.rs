@@ -545,6 +545,37 @@ fn helpers_nested_in_themselves_run() {
     }
 }
 
+/// Each round hands on a function with one of its two arguments given. What
+/// the code kept with it gets for the other one is not known, and is no
+/// argument of the round that runs.
+#[test]
+fn a_round_handed_on_with_one_argument_runs() {
+    let same = "same: a -> a = x => x\nb: Integer -> (Integer -> Integer) -> Integer = n f => if n < 1 { f 1 } else { [(x => f x)] | map ((same b) (n - 1)) | sum }\n";
+    let field = "type R { go: R -> Integer -> (Integer -> Integer) -> Integer }\nb: R -> Integer -> (Integer -> Integer) -> Integer = r n f => if n < 1 { f 1 } else { [(x => f x)] | map (r.go r (n - 1)) | sum }\n";
+    for (definitions, last) in
+        [(same, "b 2 host.ask"), (field, "b (R b) 2 host.ask")]
+    {
+        let last = format!("(host.first 0) + ({last})");
+        assert_runs(definitions, &last, "1", &["first", "ask"]);
+    }
+}
+
+/// `over` is called twice in one line of `h`. The second call gets what the
+/// first gave, so the two are not taken for one.
+#[test]
+fn two_calls_of_a_function_in_a_recursion_stay_two() {
+    let definitions = "type Op where self.run: Integer -> Integer
+type Own: Op { f: Integer -> Integer }
+impl Own: Op { run = x self => self.f x }
+op: (Integer -> Integer) -> Op = f => Own f
+over: Op -> Op = e => op (x => e.run x)
+h: (Op -> Integer) -> Op -> Integer = body e => body (over (over e))
+";
+    let inner = "h (c => h (d => d.run 1) (op host.ask)) (op (x => x + 1))";
+    let last = format!("(host.first 0) + ([1] | map (z => h (a => h (b => (b.run 1) + (a.run 1)) (op (y => {inner}))) (op (x => x))) | sum)");
+    assert_runs(definitions, &last, "2", &["first", "ask"]);
+}
+
 /// A walk inside a function hands on what the function was given.
 #[test]
 fn a_walk_inside_a_function_runs() {

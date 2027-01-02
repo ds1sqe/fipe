@@ -199,7 +199,7 @@ fn restored_machine_runs_later_lines_without_host_calls() {
     let mut machine = Machine::restore(
         &mut capture,
         &code,
-        offers(),
+        &offers(),
         Some(FUEL),
         TransferLimits::default(),
     )
@@ -255,7 +255,7 @@ fn restored_machine_runs_later_lines_without_host_calls() {
     let mut again = Machine::restore(
         &mut capture,
         &code,
-        offers(),
+        &offers(),
         Some(FUEL),
         TransferLimits::default(),
     )
@@ -280,7 +280,7 @@ fn a_restored_machine_can_be_captured_again() {
     let restored = Machine::restore(
         &mut capture,
         &code,
-        offers(),
+        &offers(),
         Some(FUEL),
         TransferLimits::default(),
     )
@@ -290,7 +290,7 @@ fn a_restored_machine_can_be_captured_again() {
     let mut machine = Machine::restore(
         &mut second,
         &code,
-        offers(),
+        &offers(),
         Some(FUEL),
         TransferLimits::default(),
     )
@@ -426,7 +426,7 @@ fn withdrawn_or_regenerated_definitions_refuse_capture_and_restore() {
         Machine::restore(
             capture,
             &code,
-            offers(),
+            &offers(),
             Some(FUEL),
             TransferLimits::default(),
         )
@@ -460,7 +460,7 @@ fn another_producers_code_refuses_restore() {
     let refused = Machine::restore(
         &mut capture,
         &foreign,
-        offers(),
+        &offers(),
         Some(FUEL),
         TransferLimits::default(),
     );
@@ -469,7 +469,7 @@ fn another_producers_code_refuses_restore() {
     let mut machine = Machine::restore(
         &mut capture,
         &code,
-        offers(),
+        &offers(),
         Some(FUEL),
         TransferLimits::default(),
     )

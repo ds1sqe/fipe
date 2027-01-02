@@ -1100,13 +1100,22 @@ the gate before the read and a fresh one for the gate after it.
 `CheckedMachine::withdraw` takes none: it validates its ticket in
 constant work and then does the ordinary `Machine::withdraw` work.
 
-A proof traces the run with the calls of a recursion joined. If that trace
-refuses, for any reason, each call is traced apart, and the run starts if that
-proof holds. `RunLimits` hold for each of the two traces, so a refused start
-does up to twice the work. The charges are those of the trace that counts, as if
-the other had not been made. What a start charges after a joined trace is not
-tried again, so give more than the exact charge of a run. The refusal is that of
-the second trace if it names a missing offer, else that of the first.
+A start, a reply that holds a function, new offers for a paused run, an export
+and an import are each proved with the calls of a recursion joined. If that
+refuses, for any reason, the whole operation is made once more with each call
+traced apart, and it succeeds if this does. The limits hold for each of the two,
+so a refused operation does up to twice the work. The charges are those of the
+one that counts, as if the other had not been made. The refusal shown is that of
+the second, unless it ends at a limit and the first does not; then it is that of
+the first.
+
+A run that started can still be refused at a reply that holds a function, as only
+such a reply is proved again.
+
+A run that started by the joined trace may keep more members than the calls
+traced apart reach, and each later step and reply pays a little work for each. A
+host whose limits are the exact charge of 0.2.7 therefore gives a little more,
+or a reply can be refused.
 
 | `RunLimits` field | Default | Counts |
 | --- | --- | --- |

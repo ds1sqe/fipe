@@ -207,6 +207,7 @@ fn whole_source_packet_and_staged_owner_drop_on_a_small_stack() {
                         .transfer_export(
                             &root.value,
                             root.origin.as_ref().unwrap(),
+                            true,
                             &mut meter,
                         )
                         .unwrap(),
@@ -358,6 +359,7 @@ fn callable_import_quotas_accept_exact_and_refuse_one_less() {
                 run.get(),
                 Rc::clone(&offers),
                 None,
+                true,
                 meter,
             )
         })

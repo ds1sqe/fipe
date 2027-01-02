@@ -26,6 +26,7 @@ mod drive;
 mod enter;
 mod external;
 mod proof;
+pub(super) use proof::joined_or_apart;
 mod replace;
 mod transfer;
 
