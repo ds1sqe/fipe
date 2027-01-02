@@ -367,6 +367,8 @@ struct Pass<'a> {
     purity_cycles: core::cell::Cell<usize>,
     /// The bindings of each module this pass looked into, by address.
     bindings: core::cell::RefCell<BTreeMap<usize, Rc<Bindings>>>,
+    /// The type names of the modules without resolved targets.
+    declared_names: crate::resolve::DeclaredNames,
     /// Each reachable type declaration's entry, found when first read.
     declarations_by_name: core::cell::OnceCell<BTreeMap<TypeName, usize>>,
     contexts: BTreeMap<usize, (Phase, Frequency, Option<String>)>,
@@ -416,6 +418,7 @@ impl<'a> Pass<'a> {
             purity: core::cell::RefCell::new(BTreeMap::new()),
             purity_cycles: core::cell::Cell::new(0),
             bindings: core::cell::RefCell::new(BTreeMap::new()),
+            declared_names: crate::resolve::DeclaredNames::default(),
             declarations_by_name: core::cell::OnceCell::new(),
             contexts: contexts(inputs.module),
             checks_seen: BTreeSet::new(),

@@ -170,3 +170,95 @@ fn a_parameter_named_like_a_type_is_the_parameter() {
         "use n\nx: n.B<Integer> = 5",
     );
 }
+
+/// A name in a base is the type that its module's `use` lines make it, also
+/// where the module has a type of that name.
+#[test]
+fn a_limit_of_another_modules_type_holds() {
+    let v = |limit| format!("pub type V: Integer where self < {limit}");
+    for (uses, base) in [
+        ("use m", "m.V"),
+        ("use m.V as W", "W"),
+        ("use m as k", "k.V"),
+    ] {
+        let over = |limit| {
+            format!(
+                "{uses}\n{}\npub type B: {base} & Integer where 0 < self",
+                v(limit)
+            )
+        };
+        let lines = "use n\nx: n.B = 5";
+        refused(
+            &[("m", &v(3)), ("n", &over(100))],
+            lines,
+            "against V: exact 5",
+        );
+        accepted(&[("m", &v(100)), ("n", &over(3))], lines);
+    }
+    // A name of the Prelude, and one that only a `use` line brings.
+    let small = "pub type U8: Integer where self < 3";
+    for (uses, base) in [("use m", "m.U8"), ("use m.U8", "U8")] {
+        let over = format!("{uses}\npub type B: {base} where 0 < self");
+        refused(
+            &[("m", small), ("n", &over)],
+            "use n\nx: n.B = 5",
+            "against U8: exact 5",
+        );
+    }
+}
+
+/// Types of one name in two modules, each over the other module's.
+#[test]
+fn a_type_over_another_modules_type_of_its_name_ends() {
+    let a = "pub type A: Integer where self < 100";
+    for base in ["m.A | m.A", "m.A & !Integer | m.A"] {
+        let over = format!("use m\npub type A: {base} where self < 80");
+        accepted(
+            &[("m", a), ("n", &over)],
+            "use n\ntype C: n.A | Integer where self < 70\nx: C = 5\nx",
+        );
+    }
+    accepted(
+        &[
+            ("m", "pub type V: Integer where self < 100"),
+            ("n", "use m\npub type B: m.V & Integer where self < 100\npub type V: Vec<A> where 0 < self.len\npub type A: m.V | Integer where self < 100"),
+        ],
+        "use n\nx: n.B = 5\nx",
+    );
+}
+
+/// The limits of a parameter are not those of a type of its name: `5` was
+/// known as a `V` after it went in at `P<Integer>`.
+#[test]
+fn a_parameter_has_no_limits_of_a_type_of_its_name() {
+    let types =
+        "pub type V: Integer where self < 3\npub type P<V>: V where True";
+    refused(
+        &[("m", types)],
+        "use m\nx: m.P<Integer> = 5\ny: m.V = x",
+        "against V: exact 5",
+    );
+    accepted(
+        &[("m", "pub type P<Compile>: Compile where True")],
+        "use m\nf: m.P<Integer> -> Integer = a => a\nf 2",
+    );
+}
+
+/// A type of a module after `P<V>` is not that parameter.
+#[test]
+fn a_type_after_a_parameter_of_its_name_is_the_type() {
+    let types = "pub type P<V>: V where True\npub type V: Integer where self < 3\npub type B: V where 0 < self";
+    accepted(&[("m1", types)], "use m1\nx: m1.B = 2");
+}
+
+/// A type that a used file writes by its own name keeps its limits.
+#[test]
+fn a_limit_of_a_used_files_own_type_holds() {
+    let types =
+        "pub type V: Integer where self < 3\npub type B: V where 0 < self";
+    refused(
+        &[("m1", types)],
+        "use m1\nx: m1.B = 5",
+        "against V: exact 5",
+    );
+}

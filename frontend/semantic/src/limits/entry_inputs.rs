@@ -259,70 +259,51 @@ impl Pass<'_> {
         origin: &Origin,
         id: TypeId,
     ) -> Option<TypeName> {
-        if core::ptr::eq(module, self.module) {
-            if let Some(Target::Type { origin, name }) = self.resolved.ty(id) {
-                return Some(TypeName {
-                    origin: origin.clone(),
-                    name: name.clone(),
-                });
-            }
-        }
-        if let Origin::File(stem) = origin {
-            if let Some(Target::Type {
-                origin: target_origin,
-                name,
-            }) = self
-                .cache
-                .files
-                .borrow()
-                .get(stem)
-                .and_then(|c| c.resolved.ty(id))
-            {
-                return Some(TypeName {
-                    origin: if *target_origin == Origin::This {
-                        origin.clone()
-                    } else {
-                        target_origin.clone()
-                    },
-                    name: name.clone(),
-                });
-            }
-        }
-        if let Origin::Line(index) = origin {
-            if let Some(Target::Type {
-                origin: target_origin,
-                name,
-            }) = self
-                .frame
-                .and_then(|f| f.lines().get(*index))
-                .and_then(|l| l.resolved.ty(id))
-            {
-                return Some(TypeName {
-                    origin: if *target_origin == Origin::This {
-                        origin.clone()
-                    } else {
-                        target_origin.clone()
-                    },
-                    name: name.clone(),
-                });
-            }
-        }
         let TypeKind::Named { name, .. } = &module.types[id.0].kind else {
             return None;
         };
-        let name = name.segments.last()?.clone();
-        let local = self.declarations_by_name().contains_key(&TypeName {
-            origin: origin.clone(),
-            name: name.clone(),
+        let resolved = if core::ptr::eq(module, self.module) {
+            self.resolved.ty(id).cloned()
+        } else {
+            match origin {
+                Origin::File(stem) => self
+                    .cache
+                    .files
+                    .borrow()
+                    .get(stem)
+                    .and_then(|c| c.resolved.ty(id))
+                    .cloned(),
+                Origin::Line(index) => self
+                    .frame
+                    .and_then(|f| f.lines().get(*index))
+                    .and_then(|l| l.resolved.ty(id))
+                    .cloned(),
+                _ => None,
+            }
+        };
+        let target = resolved.or_else(|| {
+            self.declared_names.target(
+                module,
+                origin,
+                name,
+                self.declarations,
+                self.cache.sources(self.files),
+            )
         });
-        Some(TypeName {
-            origin: if local {
-                origin.clone()
-            } else {
-                Origin::Prelude
-            },
-            name,
-        })
+        match target {
+            Some(Target::Type {
+                origin: target,
+                name,
+            }) => Some(TypeName {
+                origin: if target == Origin::This {
+                    origin.clone()
+                } else {
+                    target
+                },
+                name,
+            }),
+            _ => None,
+        }
     }
     pub(super) fn negated_gate(&self, ty: &Type, gates: &[TypeName]) -> bool {
         match ty {
