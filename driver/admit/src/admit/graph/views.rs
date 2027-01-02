@@ -352,7 +352,7 @@ impl<'a> Trace<'a> {
                     let origin = (!inner.captures.is_empty()
                         || !inner.guards.is_empty())
                     .then_some(ValueSource::Value(root.value));
-                    self.insert(
+                    self.insert_kept(
                         inner.body, meanings, origin, arguments, meter,
                     )?;
                 }

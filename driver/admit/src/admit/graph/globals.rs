@@ -32,8 +32,7 @@ impl Trace<'_> {
             meter.work(1)?;
             if context.body == program.main
                 && context.entered_by == Some(EnteredBy::Run)
-                && context.origin.is_none()
-                && context.arguments.is_empty()
+                && context.entries.bare()
             {
                 main = Some(index);
                 break;

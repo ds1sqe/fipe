@@ -31,7 +31,7 @@ impl<'a> InputRoots<'a> {
         meter: &Rc<RunMeter>,
     ) -> Result<Trace<'a>, RunError> {
         self.calls_using(
-            program, shapes, references, machine, None, None, meter,
+            program, shapes, references, machine, None, None, true, meter,
         )
     }
     #[cfg(test)]
@@ -47,8 +47,8 @@ impl<'a> InputRoots<'a> {
             prepared,
             references,
             machine,
-            None,
-            Some(&facts),
+            (None, Some(&facts)),
+            true,
             meter,
         )
     }
@@ -59,8 +59,8 @@ impl<'a> InputRoots<'a> {
         prepared: &'a machine::PreparedProgram,
         references: &[(usize, usize)],
         machine: &'a crate::vm::Machine,
-        input: Option<&'a Value>,
-        facts: Option<&Rc<EntryFacts>>,
+        (input, facts): (Option<&'a Value>, Option<&Rc<EntryFacts>>),
+        joining: bool,
         meter: &Rc<RunMeter>,
     ) -> Result<Trace<'a>, RunError> {
         self.calls_using(
@@ -70,6 +70,7 @@ impl<'a> InputRoots<'a> {
             machine,
             Some((prepared, input, facts.cloned())),
             None,
+            joining,
             meter,
         )
     }
@@ -82,6 +83,7 @@ impl<'a> InputRoots<'a> {
         references: &[(usize, usize)],
         machine: &'a crate::vm::Machine,
         entry: Option<(&'a Value, Option<&'a Value>)>,
+        joining: bool,
         meter: &Rc<RunMeter>,
     ) -> Result<Trace<'a>, RunError> {
         self.calls_using(
@@ -91,6 +93,7 @@ impl<'a> InputRoots<'a> {
             machine,
             Some((prepared, None, None)),
             entry,
+            joining,
             meter,
         )
     }
@@ -107,6 +110,7 @@ impl<'a> InputRoots<'a> {
         // The prepared run, and the input main's result is applied to.
         run: Option<PreparedEntry<'a>>,
         entry: Option<(&'a Value, Option<&'a Value>)>,
+        joining: bool,
         meter: &Rc<RunMeter>,
     ) -> Result<Trace<'a>, RunError> {
         let (prepared, input, facts) = run
@@ -151,6 +155,10 @@ impl<'a> InputRoots<'a> {
             packed: Vec::new(),
             preflight_values: Vec::new(),
             stored_roots: Vec::new(),
+            visiting: None,
+            block: None,
+            joined: 0,
+            joining,
         };
         if let Some(prepared) = prepared {
             prepared.visit_entries(machine, meter, |body, meanings| {
@@ -179,8 +187,9 @@ impl<'a> InputRoots<'a> {
 /// What a pass compares to see the trace grow: the length of each table and
 /// the facts its mapped outputs and default parts hold.
 #[derive(PartialEq)]
-struct TraceSize {
+pub(super) struct TraceSize {
     contexts: usize,
+    joined: usize,
     calls: usize,
     views: usize,
     guard_entries: usize,
@@ -193,7 +202,10 @@ struct TraceSize {
 }
 
 impl<'a> Trace<'a> {
-    fn size(&self, meter: &Rc<RunMeter>) -> Result<TraceSize, RunError> {
+    pub(super) fn size(
+        &self,
+        meter: &Rc<RunMeter>,
+    ) -> Result<TraceSize, RunError> {
         let mapped_facts = self.mapped_facts(meter)?;
         let (
             default_parts,
@@ -203,6 +215,7 @@ impl<'a> Trace<'a> {
         ) = self.default_facts(meter)?;
         Ok(TraceSize {
             contexts: self.contexts.len(),
+            joined: self.joined,
             calls: self.calls.len(),
             views: self.views.len(),
             guard_entries: self.guard_entries.len(),
@@ -229,6 +242,7 @@ impl<'a> Trace<'a> {
             progress = false;
             let mut cursor = 0;
             while cursor < self.contexts.len() {
+                self.visiting = Some(cursor);
                 progress |= self.visit_context(
                     program,
                     self.shapes,
@@ -307,9 +321,11 @@ impl<'a> Trace<'a> {
                 continue;
             }
             present = true;
+            self.block = Some(block);
             progress |= self.visit_block(
                 program, references, cursor, block, &meanings, meter,
             )?;
+            self.block = None;
         }
         if self.prepared.is_some() {
             let complete = self.retain_returned_functions(
@@ -337,53 +353,52 @@ impl<'a> Trace<'a> {
         Ok(progress)
     }
 
-    /// The guard test contexts of a context whose origin is a closure value;
-    /// a test entered directly gets the argument at its guard's spot.
-    fn insert_guard_contexts(
+    /// The guard test contexts of each closure value a context is entered
+    /// with; a test entered directly gets that entry's argument at its
+    /// guard's spot.
+    pub(super) fn insert_guard_contexts(
         &mut self,
         program: &'a crate::mir::Program,
         shapes: &'a [Option<Rc<crate::mir::shape::BodyShape>>],
         cursor: usize,
         meter: &Rc<RunMeter>,
     ) -> Result<(), RunError> {
-        let Some(ValueSource::Value(Value::Function(closure))) =
-            self.contexts[cursor].origin
-        else {
-            return Ok(());
-        };
-        for guard in &closure.guards {
-            meter.work(1)?;
-            meter.nodes(1)?;
-            let mut entries = Vec::new();
-            machine::guard_test_contexts(
-                program,
-                shapes,
-                guard,
-                machine::TestReach::References,
-                meter,
-                |body, meanings, direct| {
-                    let mut arguments = Vec::new();
-                    if direct {
-                        if let Some(source) = self.contexts[cursor]
-                            .arguments
-                            .get(guard.spot)
-                            .and_then(Option::as_ref)
-                        {
+        let mut tests = Vec::new();
+        for entry in self.contexts[cursor].entries.all() {
+            let Some(ValueSource::Value(Value::Function(closure))) =
+                entry.origin
+            else {
+                continue;
+            };
+            for guard in &closure.guards {
+                meter.work(1)?;
+                meter.nodes(1)?;
+                machine::guard_test_contexts(
+                    program,
+                    shapes,
+                    guard,
+                    machine::TestReach::References,
+                    meter,
+                    |body, meanings, direct| {
+                        let mut arguments = Vec::new();
+                        let given =
+                            entry.argument(guard.spot).filter(|_| direct);
+                        if let Some(source) = given {
                             let source = source.copied(meter)?;
                             meter.nodes(1)?;
                             meter.edges(1)?;
                             arguments.push(Some(source));
                         }
-                    }
-                    meter.nodes(1)?;
-                    meter.edges(1)?;
-                    entries.push((body, Rc::new(meanings), arguments));
-                    Ok(())
-                },
-            )?;
-            for (body, meanings, arguments) in entries {
-                self.insert(body, meanings, None, arguments, meter)?;
+                        meter.nodes(1)?;
+                        meter.edges(1)?;
+                        tests.push((body, Rc::new(meanings), arguments));
+                        Ok(())
+                    },
+                )?;
             }
+        }
+        for (body, meanings, arguments) in tests {
+            self.insert_kept(body, meanings, None, arguments, meter)?;
         }
         Ok(())
     }

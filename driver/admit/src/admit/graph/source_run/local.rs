@@ -1,4 +1,6 @@
-use super::super::{AggregateKind, ArgumentSource, Context, Predecessors};
+use super::super::{
+    AggregateKind, ArgumentSource, Context, Entry, Predecessors,
+};
 use super::invalid;
 use super::{
     Demand, OperandUse, RunError, RunMeter, SourceResult, SourceWork, Trace,
@@ -95,12 +97,14 @@ impl<'a> Trace<'a> {
                 switch_inputs,
             )?;
             if item.block == 0 && local > 0 {
-                self.read_local_parameter(
-                    (&item, local, goal),
-                    context,
-                    (program, meter),
-                    (pending, results),
-                )?;
+                for entry in context.entries.all() {
+                    self.read_local_parameter(
+                        (&item, local, goal),
+                        (context, entry),
+                        (program, meter),
+                        (pending, results),
+                    )?;
+                }
             }
         }
         Ok(())
@@ -767,11 +771,11 @@ impl<'a> Trace<'a> {
     fn read_local_parameter(
         &self,
         (item, local, goal): (&OperandUse, usize, usize),
-        context: &Context<'a>,
+        (context, entry): (&Context<'a>, &Entry<'a>),
         (program, meter): (&'a mir::Program, &Rc<RunMeter>),
         (pending, results): (&mut Vec<SourceWork<'a>>, &mut [SourceResult<'a>]),
     ) -> Result<(), RunError> {
-        match context.arguments.get(local - 1).and_then(Option::as_ref) {
+        match entry.argument(local - 1) {
             Some(ArgumentSource::Operand(source)) => {
                 SourceWork::read(
                     pending,

@@ -251,6 +251,7 @@ fn admit_projection(guarded_supported: bool) {
         .unwrap();
     let source = |index| {
         let Some(ArgumentSource::Sources(sources)) = trace.contexts[context]
+            .only()
             .arguments
             .get(index)
             .and_then(Option::as_ref)

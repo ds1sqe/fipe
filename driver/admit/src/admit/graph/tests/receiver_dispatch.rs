@@ -137,7 +137,7 @@ fn packed_receiver_choices_keep_each_selected_row_and_payload_correlated() {
             unreachable!()
         };
         let Some(Some(ArgumentSource::Sources(sources))) =
-            context.arguments.first()
+            context.only().arguments.first()
         else {
             panic!("entered receiver source");
         };
@@ -385,7 +385,7 @@ fn dynamic_adapter_full_call(packed: bool, stored: bool) {
         else {
             unreachable!()
         };
-        assert!(call.targets.iter().any(|target|matches!(trace.contexts[*target].arguments.first(),Some(Some(ArgumentSource::Sources(sources))) if sources.iter().any(|source|matches!(source,ValueSource::Value(value) if core::ptr::eq(*value,original.value()))))),"entered adapter receiver is the original opened payload");
+        assert!(call.targets.iter().any(|target|matches!(trace.contexts[*target].only().arguments.first(),Some(Some(ArgumentSource::Sources(sources))) if sources.iter().any(|source|matches!(source,ValueSource::Value(value) if core::ptr::eq(*value,original.value()))))),"entered adapter receiver is the original opened payload");
     }
     assert_eq!(machine.charged(), fuel);
 }
@@ -476,7 +476,7 @@ fn comparison_correlation_keeps_packed_payload_pairs() {
             assert_eq!(opened_records(entered[0], 0).len(), 1);
             assert_eq!(opened_records(entered[0], 1).len(), 1);
             let identity = traced.trace.contexts.iter().any(|context| context.entered_by.is_some()
-                && context.origin.is_some() && traced.program.bodies[context.body].arity == 1
+                && context.only().origin.is_some() && traced.program.bodies[context.body].arity == 1
                 && !traced.program.receiver_adapters.iter().any(|adapter| adapter.body == context.body));
             assert!(identity, "the payload's callback is entered from the written row");
         });

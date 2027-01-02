@@ -309,7 +309,11 @@ fn higher_order_guard_carrier(terminal_mapping: bool) {
                 .iter()
                 .flatten()
                 .any(|body| *body == context.body)
-                && context.arguments.first().is_some_and(Option::is_some)
+                && context
+                    .only()
+                    .arguments
+                    .first()
+                    .is_some_and(Option::is_some)
         })
         .expect(
             "actual higher-order Test context retains its supplied self source",

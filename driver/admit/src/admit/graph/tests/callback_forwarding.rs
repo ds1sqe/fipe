@@ -153,7 +153,7 @@ fn callback_result_growth(stored_collection: bool) {
         complete && sources.len() == 2,
         "later result must not freeze the earlier known callback subset"
     );
-    assert!(trace.contexts.iter().any(|context|context.body==invoke&&matches!(context.arguments.first(),Some(Some(ArgumentSource::Sources(sources))) if sources.len()==2)),"a later canonical invoke context retains both callbacks");
+    assert!(trace.contexts.iter().any(|context|context.body==invoke&&matches!(context.only().arguments.first(),Some(Some(ArgumentSource::Sources(sources))) if sources.len()==2)),"a later canonical invoke context retains both callbacks");
     for label in ["echo", "other"] {
         assert!(trace.calls.iter().any(|call|matches!(program.bodies[call.site.0].blocks[call.site.1].terminator,crate::mir::Terminator::Call {callee:crate::mir::Callee::Host(index),..} if program.tables.borrow().declarations[index].label==label)));
     }
@@ -210,8 +210,13 @@ fn projected_primitive_parameters_do_not_certify_missing_opaque_or_callable_sour
             ),
             body: probe.body,
             meanings: Rc::new(meanings),
-            origin: None,
-            arguments: Vec::new(),
+            entries: Entries::new(Entry {
+                origin: None,
+                arguments: Vec::new(),
+            }),
+            makers: Vec::new(),
+            site: None,
+            idle: false,
         }],
         calls: Vec::new(),
         views: Vec::new(),
@@ -239,12 +244,17 @@ fn projected_primitive_parameters_do_not_certify_missing_opaque_or_callable_sour
         packed: Vec::new(),
         preflight_values: Vec::new(),
         stored_roots: Vec::new(),
+        visiting: None,
+        block: None,
+        joined: 0,
+        joining: true,
     };
     for empty in [false, true] {
-        trace.contexts[0].arguments.clear();
+        trace.contexts[0].only_mut().arguments.clear();
         if empty {
             for _ in 0..4 {
                 trace.contexts[0]
+                    .only_mut()
                     .arguments
                     .push(Some(ArgumentSource::Sources(Vec::new())));
             }
@@ -488,7 +498,7 @@ fn mixed_borrowed_and_constructed_containers_keep_both_callback_routes() {
     let trace = roots
         .calls(program, &shapes, &references, &machine, &meter)
         .unwrap();
-    assert!(trace.contexts.iter().any(|context|context.arguments.iter().any(|argument|matches!(argument,Some(ArgumentSource::Sources(sources)) if sources.iter().any(|source|matches!(source,ValueSource::Aggregate { kind: AggregateKind::Record,..}))&&sources.iter().any(|source|matches!(source,ValueSource::Value(Value::Record(_))))))),"canonical container sources retain both the original borrowed value and created branch");
+    assert!(trace.contexts.iter().any(|context|context.only().arguments.iter().any(|argument|matches!(argument,Some(ArgumentSource::Sources(sources)) if sources.iter().any(|source|matches!(source,ValueSource::Aggregate { kind: AggregateKind::Record,..}))&&sources.iter().any(|source|matches!(source,ValueSource::Value(Value::Record(_))))))),"canonical container sources retain both the original borrowed value and created branch");
     let labels = trace
         .calls
         .iter()
@@ -598,6 +608,7 @@ fn all_neutral_branched_callees_forward_the_original_function_argument() {
         .position(|context| context.body == body)
         .unwrap();
     let Some(ArgumentSource::Sources(argument)) = trace.contexts[context]
+        .only()
         .arguments
         .get(2)
         .and_then(Option::as_ref)

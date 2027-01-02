@@ -463,7 +463,8 @@ fn repeated_function_guards_preserve_actual_bound_aliases_and_order() {
         ));
     }
     let binding = program.bodies[body].binding.as_ref().unwrap();
-    let ValueSource::View(entered) = trace.contexts[context].origin.unwrap()
+    let ValueSource::View(entered) =
+        trace.contexts[context].only().origin.unwrap()
     else {
         panic!("actual rebuilt parent view");
     };
@@ -760,7 +761,7 @@ fn emitted_guard_mapping(known_receiver: bool) {
             .results
             .iter()
             .any(|result| matches!(result, CallResult::Body(_))));
-        assert!(full_call.targets.iter().any(|target|trace.contexts[*target].arguments.iter().any(|argument|matches!(argument,Some(ArgumentSource::Sources(sources)) if sources.iter().any(|source|matches!(source,ValueSource::View(index) if !trace.views[*index].guards.is_empty()))))),"entered receiver retains the actual transformed callback source");
+        assert!(full_call.targets.iter().any(|target|trace.contexts[*target].only().arguments.iter().any(|argument|matches!(argument,Some(ArgumentSource::Sources(sources)) if sources.iter().any(|source|matches!(source,ValueSource::View(index) if !trace.views[*index].guards.is_empty()))))),"entered receiver retains the actual transformed callback source");
     }
     let tables = program.tables.borrow();
     let mut selected = None;

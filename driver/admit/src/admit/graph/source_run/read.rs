@@ -40,22 +40,22 @@ impl<'a> SourceRun<'a, '_> {
                 meter,
             )?,
             Operand::Capture(index) => {
-                if let Some(origin) = context.origin {
-                    if !trace.read_capture(
-                        &mut self.pending,
-                        origin,
-                        index,
-                        Demand {
-                            fields: &item.fields,
-                            goal,
-                        },
-                        program,
-                        meter,
-                    )? {
-                        self.results[goal].complete = false;
-                    }
-                } else {
-                    self.results[goal].complete = false;
+                for entry in context.entries.all() {
+                    let known = match entry.origin {
+                        Some(origin) => trace.read_capture(
+                            &mut self.pending,
+                            origin,
+                            index,
+                            Demand {
+                                fields: &item.fields,
+                                goal,
+                            },
+                            program,
+                            meter,
+                        )?,
+                        None => false,
+                    };
+                    self.results[goal].complete &= known;
                 }
             }
             Operand::Global(index) => {

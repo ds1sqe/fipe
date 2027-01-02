@@ -26,6 +26,42 @@ pub(super) struct RetainedProof<'a> {
     pub(super) target: &'a Catalog,
 }
 
+/// Trace and check with the calls of a recursion joined; if that refuses,
+/// once more without joining, charged as if the first had not been made.
+///
+/// Joining ends the trace of a recursion, but it no longer tells which values
+/// came together in one round. It can so refuse a run that a trace of each
+/// call apart admits. Each of the two is a whole proof, and nothing of the
+/// first is used by the second.
+///
+/// # Errors
+/// The second refusal if it names a member nobody offers, else the first.
+pub(super) fn joined_or_apart<T>(
+    meter: &RunMeter,
+    mut proof: impl FnMut(bool) -> Result<T, RunError>,
+) -> Result<T, RunError> {
+    #[cfg(test)]
+    if let Some(joining) = super::test_host::ONLY.with(core::cell::Cell::get) {
+        return proof(joining);
+    }
+    meter.attempt(|| proof(true)).or_else(|first| {
+        // A limit that only the second one reached is not the refusal shown,
+        // so it must not stay on the meter: a transfer reports that first.
+        let apart = if matches!(first, RunError::LimitExceeded { .. }) {
+            proof(false)
+        } else {
+            meter.attempt(|| proof(false))
+        };
+        apart.map_err(|second| {
+            if matches!(second, RunError::MissingMember { .. }) {
+                second
+            } else {
+                first
+            }
+        })
+    })
+}
+
 impl<'handler, H, R> CheckedMachine<'handler, H, R> {
     /// Same-producer joins cannot widen a frozen imported environment.
     fn check_join_coverage(
@@ -185,13 +221,13 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
         if self.at_call {
             return Self::unproved(prepared, meter);
         }
-        (|| {
+        joined_or_apart(meter, |joining| {
             let trace = roots.calls_applied(
                 prepared,
                 &references,
                 &self.machine,
-                input,
-                facts,
+                (input, facts),
+                joining,
                 meter,
             )?;
             self.check_join_coverage(prepared, &trace, meter)?;
@@ -210,7 +246,7 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
                 proved_calls,
                 meter,
             )
-        })()
+        })
         .map_err(internal_value)
     }
 
@@ -239,45 +275,50 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
         if self.at_call {
             return Self::unproved(prepared, meter);
         }
-        let trace = roots.calls_root(
-            prepared,
-            &references,
-            &self.machine,
-            entry,
-            meter,
-        )?;
-        for context in &trace.contexts {
-            meter.edges(1)?;
-            bodies.push(context.body);
-        }
-        let references = program_generation_references(
-            program,
-            prepared.shapes(),
-            &bodies,
-            ReferenceOrigins::Bodies(prepared.owners()),
-            proof.target,
-            meter,
-        )?;
-        if let Some(coverage) = proof.coverage {
-            transfer_check_coverage(program, &references, coverage, meter)?;
-        }
-        let proved_calls = Self::prove_calls(offers, prepared, &trace, meter)?;
-        let incomplete = if entry.is_some() {
-            trace.first_incomplete(program, meter)?
-        } else {
-            trace.first_incomplete_staged(program, meter)?
-        };
-        if let Some(at) = incomplete {
-            return Err(RunError::Incomplete { at });
-        }
-        Self::prove_rows(
-            offers,
-            prepared,
-            &trace,
-            &self.machine,
-            proved_calls,
-            meter,
-        )
+        joined_or_apart(meter, |joining| {
+            let mut bodies = bodies.clone();
+            let trace = roots.calls_root(
+                prepared,
+                &references,
+                &self.machine,
+                entry,
+                joining,
+                meter,
+            )?;
+            for context in &trace.contexts {
+                meter.edges(1)?;
+                bodies.push(context.body);
+            }
+            let references = program_generation_references(
+                program,
+                prepared.shapes(),
+                &bodies,
+                ReferenceOrigins::Bodies(prepared.owners()),
+                proof.target,
+                meter,
+            )?;
+            if let Some(coverage) = proof.coverage {
+                transfer_check_coverage(program, &references, coverage, meter)?;
+            }
+            let proved_calls =
+                Self::prove_calls(offers, prepared, &trace, meter)?;
+            let incomplete = if entry.is_some() {
+                trace.first_incomplete(program, meter)?
+            } else {
+                trace.first_incomplete_staged(program, meter)?
+            };
+            if let Some(at) = incomplete {
+                return Err(RunError::Incomplete { at });
+            }
+            Self::prove_rows(
+                offers,
+                prepared,
+                &trace,
+                &self.machine,
+                proved_calls,
+                meter,
+            )
+        })
     }
 }
 

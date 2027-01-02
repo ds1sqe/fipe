@@ -460,7 +460,7 @@ fn sort_written_key_comparison_enters_the_actual_cmp_row() {
             for entered in entered {
                 assert_eq!(trace.contexts[entered].entered_by, Some(EnteredBy::Call(native)));
                 for index in 0..2 {
-                    let Some(Some(ArgumentSource::Sources(sources))) = trace.contexts[entered].arguments.get(index) else {
+                    let Some(Some(ArgumentSource::Sources(sources))) = trace.contexts[entered].only().arguments.get(index) else {
                         panic!("both keys reach the row");
                     };
                     assert!(sources.iter().all(|source| matches!(source,
@@ -556,7 +556,7 @@ fn sort_nested_field_written_cmp_enters_the_field_row() {
                 );
                 for index in 0..2 {
                     let Some(Some(ArgumentSource::Sources(sources))) =
-                        trace.contexts[entered].arguments.get(index)
+                        trace.contexts[entered].only().arguments.get(index)
                     else {
                         panic!("both inner keys reach the row");
                     };

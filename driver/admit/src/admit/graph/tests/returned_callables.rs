@@ -746,7 +746,8 @@ fn excess_application_result(filled: bool) {
             .find_map(|target| {
                 let context = &trace.contexts[*target];
                 if context.body == first {
-                    if let Some(ValueSource::View(view)) = context.origin {
+                    if let Some(ValueSource::View(view)) = context.only().origin
+                    {
                         Some(&trace.views[view])
                     } else {
                         None
@@ -767,7 +768,9 @@ fn excess_application_result(filled: bool) {
                 let context = &trace.contexts[*target];
                 if context.body == first {
                     None
-                } else if let Some(ValueSource::View(view)) = context.origin {
+                } else if let Some(ValueSource::View(view)) =
+                    context.only().origin
+                {
                     Some(&trace.views[view])
                 } else {
                     None

@@ -112,6 +112,29 @@ impl Trace<'_> {
             && self.projected_data_only(program, &ty, fields, meter)?)
     }
 
+    /// Whether parameter `local` of `body` in the `meanings` context needs no
+    /// source where a call joins: it is data-only and its type contains no
+    /// type without constructors outside the prelude. A value of such a type
+    /// made only of limits is packed and may hold a function. The type of a
+    /// Host's own values looks the same here and keeps its source too.
+    pub(super) fn built_local(
+        &self,
+        program: &crate::mir::Program,
+        place: (usize, usize),
+        meanings: &[hir::Type],
+        meter: &Rc<RunMeter>,
+    ) -> Result<bool, RunError> {
+        let ty = machine::parameter_type(
+            program,
+            self.shapes,
+            place.0,
+            place.1,
+            meanings,
+            meter,
+        )?;
+        ty.map_or(Ok(false), |ty| self.data(program, &ty, false, meter))
+    }
+
     /// Whether every value of type `ty` projected through `fields` is
     /// [`Self::data_only`], on each constructor that has the field.
     pub(super) fn projected_data_only(
@@ -200,6 +223,19 @@ impl Trace<'_> {
         ty: &hir::Type,
         meter: &Rc<RunMeter>,
     ) -> Result<bool, RunError> {
+        self.data(program, ty, true, meter)
+    }
+
+    /// [`Self::data_only`]; without `unbuilt` also no type without
+    /// constructors outside the prelude stands in `ty`, not even as an
+    /// argument no field has.
+    fn data(
+        &self,
+        program: &crate::mir::Program,
+        ty: &hir::Type,
+        unbuilt: bool,
+        meter: &Rc<RunMeter>,
+    ) -> Result<bool, RunError> {
         // ponytail: the same visit cap as `walk_modeled` stands in for a
         // finite-shape proof of non-uniform recursive types.
         const VISITS: usize = 64;
@@ -247,16 +283,20 @@ impl Trace<'_> {
                     if meaning.resource {
                         return Ok(false);
                     }
-                    if Some(*index) == self.prelude.vec
-                        || Some(*index) == self.prelude.deque
+                    let list = [self.prelude.vec, self.prelude.deque]
+                        .contains(&Some(*index));
+                    if meaning.constructors.is_empty()
+                        && !list
+                        && (!unbuilt
+                            || Some(meaning.namespace)
+                                == tables.prelude_namespace)
                     {
+                        return Ok(false);
+                    }
+                    if list || !unbuilt {
                         for argument in arguments {
                             push(argument, &[], &[])?;
                         }
-                    } else if meaning.constructors.is_empty()
-                        && Some(meaning.namespace) == tables.prelude_namespace
-                    {
-                        return Ok(false);
                     }
                     for constructor in &meaning.constructors {
                         for field in &constructor.fields {

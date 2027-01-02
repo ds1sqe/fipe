@@ -9,6 +9,7 @@ mod callback_forwarding;
 mod filter_sources;
 mod function_guards;
 mod guard_carriers;
+mod joined_entries;
 mod map_sources;
 mod native_callbacks;
 mod native_results;

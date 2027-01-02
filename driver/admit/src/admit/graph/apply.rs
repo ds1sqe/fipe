@@ -503,7 +503,7 @@ impl<'a> Trace<'a> {
         let projection = Rc::clone(&view.meanings);
         let index = self.insert_view(view, meter)?;
         // Preserve retained code reach without calling the raw body.
-        self.insert(
+        self.insert_kept(
             supplied.body,
             projection,
             Some(ValueSource::View(index)),

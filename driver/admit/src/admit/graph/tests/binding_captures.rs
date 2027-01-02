@@ -240,7 +240,7 @@ fn constructed_callback_receiver(known: bool) {
             .unwrap();
         assert!(found.is_empty()&&!complete,"shared projection owner cannot certify a missing field source as complete-empty");
         assert!(!missing_trace.preflight_source(ValueSource::Aggregate { kind: AggregateKind::Record,context,block,statement},&missing,&missing_references,&Rc::new(RunMeter::new(RunLimits::default()))).unwrap(),"impossible projected field has no source, not a primitive empty proof");
-        assert!(trace.calls.iter().any(|call|call.targets.iter().any(|target|trace.contexts[*target].arguments.iter().any(|argument|matches!(argument,Some(ArgumentSource::Sources(sources)) if sources.iter().any(|source|matches!(source,ValueSource::Aggregate { kind: AggregateKind::Record,..})))))));
+        assert!(trace.calls.iter().any(|call|call.targets.iter().any(|target|trace.contexts[*target].only().arguments.iter().any(|argument|matches!(argument,Some(ArgumentSource::Sources(sources)) if sources.iter().any(|source|matches!(source,ValueSource::Aggregate { kind: AggregateKind::Record,..})))))));
     }
     check_graph_quotas(
         &roots,
@@ -284,10 +284,14 @@ fn constructed_callback_receiver(known: bool) {
                 &Rc::new(RunMeter::new(RunLimits::default()))
             )
             .unwrap());
-        trace.contexts[context].arguments.resize_with(1, || None);
-        trace.contexts[context].arguments[0] = Some(ArgumentSource::Sources(
-            alloc::vec![ValueSource::Value(&values[1])],
-        ));
+        trace.contexts[context]
+            .only_mut()
+            .arguments
+            .resize_with(1, || None);
+        trace.contexts[context].only_mut().arguments[0] =
+            Some(ArgumentSource::Sources(alloc::vec![ValueSource::Value(
+                &values[1]
+            )]));
         assert!(
             trace
                 .preflight_source(
@@ -551,9 +555,9 @@ fn nonprefix_binding_chain(depth: usize, full_quotas: bool) {
         setup.work(u64::try_from(extent).unwrap()).unwrap();
         for context in &trace.contexts {
             setup.nodes(1).unwrap();
-            setup.edges(context.arguments.len()).unwrap();
+            setup.edges(context.only().arguments.len()).unwrap();
             setup
-                .work(u64::try_from(context.arguments.len()).unwrap())
+                .work(u64::try_from(context.only().arguments.len()).unwrap())
                 .unwrap();
         }
         setup.nodes(trace.outputs.len()).unwrap();
@@ -576,18 +580,24 @@ fn nonprefix_binding_chain(depth: usize, full_quotas: bool) {
                     feasible: Rc::clone(&context.feasible),
                     body: context.body,
                     meanings: Rc::clone(&context.meanings),
-                    origin: context.origin,
-                    arguments: context
-                        .arguments
-                        .iter()
-                        .map(|source| {
-                            source
-                                .as_ref()
-                                .map(|source| source.copied(&setup))
-                                .transpose()
-                                .unwrap()
-                        })
-                        .collect(),
+                    entries: Entries::new(Entry {
+                        origin: context.only().origin,
+                        arguments: context
+                            .only()
+                            .arguments
+                            .iter()
+                            .map(|source| {
+                                source
+                                    .as_ref()
+                                    .map(|source| source.copied(&setup))
+                                    .transpose()
+                                    .unwrap()
+                            })
+                            .collect(),
+                    }),
+                    makers: context.makers.clone(),
+                    site: context.site,
+                    idle: context.idle,
                 })
                 .collect(),
             calls: trace
@@ -628,6 +638,10 @@ fn nonprefix_binding_chain(depth: usize, full_quotas: bool) {
             packed: trace.packed.clone(),
             preflight_values: Vec::new(),
             stored_roots: Vec::new(),
+            visiting: trace.visiting,
+            block: trace.block,
+            joined: trace.joined,
+            joining: trace.joining,
         }
     };
     let globals = machine

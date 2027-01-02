@@ -6,8 +6,9 @@ use super::machine::{
     transfer_value_generations, PreparedProgram, ReferenceOrigins,
 };
 use super::{
-    proof::RetainedProof, Catalog, CheckedMachine, Executable, Installed,
-    Offers, RunError, RunMeter, Value,
+    proof::{joined_or_apart, RetainedProof},
+    Catalog, CheckedMachine, Executable, Installed, Offers, RunError,
+    RunLimits, RunMeter, Value,
 };
 use crate::meter::{transfer::TransferMeter, Locator};
 use alloc::{rc::Rc, vec::Vec};
@@ -199,13 +200,28 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
             selection.latest,
             selection.run_meter,
         )?;
-        let trace = roots.calls_root(
-            prepared,
-            &references,
-            &self.machine,
-            None,
-            selection.run_meter,
-        )?;
+        let run_meter = selection.run_meter;
+        let trace = joined_or_apart(run_meter, |joining| {
+            let trace = roots.calls_root(
+                prepared,
+                &references,
+                &self.machine,
+                None,
+                joining,
+                run_meter,
+            )?;
+            // A joined trace that stops short may miss code that the other
+            // one reaches, and the import may need. The check reads again what
+            // the trace has paid for, so an export is charged as before.
+            if joining {
+                let program = prepared.program();
+                let check = RunMeter::new(RunLimits::default());
+                if let Some(at) = trace.first_incomplete(program, &check)? {
+                    return Err(RunError::Incomplete { at });
+                }
+            }
+            Ok(trace)
+        })?;
         let mut expanded = false;
         for context in &trace.contexts {
             expanded |= add_body(&mut selection.bodies, context.body, meter)?;

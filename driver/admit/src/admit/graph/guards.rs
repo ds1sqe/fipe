@@ -410,7 +410,7 @@ impl<'a> Trace<'a> {
         };
         let index = self.insert_view(inner, meter)?;
         if let Some((body, meanings, arguments)) = prototype {
-            self.insert(
+            self.insert_kept(
                 body,
                 meanings,
                 Some(ValueSource::View(index)),

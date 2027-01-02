@@ -35,6 +35,7 @@ use crate::{
 use alloc::{rc::Rc, vec::Vec};
 #[cfg(test)]
 use callables::CallableParts;
+use contexts::{Entries, Entry};
 use core::cell::OnceCell;
 use defaults::{DefaultPart, DefaultSource};
 pub(super) use flow::EntryFacts;
@@ -373,6 +374,14 @@ pub(super) struct Trace<'a> {
     /// borrowed with this proof's program, including each packed view's types.
     preflight_values: Vec<&'a Value>,
     stored_roots: Vec<StoredRoots<'a>>,
+    /// The context a pass visits: the maker of the contexts it inserts.
+    visiting: Option<usize>,
+    /// The block of it that the pass visits.
+    block: Option<usize>,
+    /// How many entries were joined to a context ([`Self::join`]).
+    joined: usize,
+    /// Whether a call of running code joins the running one.
+    joining: bool,
 }
 
 /// Successful value/type validation and retention under this proof's owners.
@@ -397,8 +406,27 @@ pub(super) struct Context<'a> {
     outcome_copies: core::cell::RefCell<Vec<(usize, usize, Rc<Forest>)>>,
     pub(super) body: usize,
     pub(super) meanings: Rc<Forest>,
-    origin: Option<ValueSource<'a>>,
-    arguments: Vec<Option<ArgumentSource<'a>>>,
+    entries: Entries<'a>,
+    /// The contexts whose visits made this one and joined entries to it;
+    /// `None` is the run itself.
+    makers: Vec<Option<usize>>,
+    /// The block whose visit made it.
+    site: Option<usize>,
+    /// Whether it was made for code that nothing runs where it stands: the
+    /// code a value keeps, and all that such code calls or tests.
+    ///
+    /// In `[f, g] | map (x => count 2 x)` the function given to `map` is
+    /// traced as kept code, with an `x` nobody knows, and again as `map`
+    /// calls it, with `f` and `g`. The first only tells what the function
+    /// holds. If both shared a context of `count`, a recursion in it would
+    /// hand the unknown `x` to the calls that do run, and refuse them.
+    ///
+    /// The mark is set when the context is made and never changes. From a
+    /// context to its makers it goes from idle to not at most once.
+    /// So the joining that ends a recursion ends it on both sides, and a way
+    /// of makers is at most about twice as long. The number of contexts has
+    /// no such factor, as an entry names the contexts its values come from.
+    idle: bool,
 }
 /// The error a trace step returns when the trace or the program it reads is
 /// not as the step expects.
@@ -445,8 +473,13 @@ fn borrowed_values<'a>(
             )?),
             body: body_index,
             meanings: Rc::new(Forest::default()),
-            origin: origin.map(ValueSource::Value),
-            arguments
+            entries: Entries::new(Entry {
+                origin: origin.map(ValueSource::Value),
+                arguments,
+            }),
+            makers: Vec::new(),
+            site: None,
+            idle: false,
         }],
         calls: Vec::new(),
         views: Vec::new(),
@@ -470,6 +503,10 @@ fn borrowed_values<'a>(
         packed: Vec::new(),
         preflight_values: Vec::new(),
         stored_roots: Vec::new(),
+        visiting: None,
+        block: None,
+        joined: 0,
+        joining: true,
     };
     let (sources, _complete) =
         trace.sources(program, references, query, meter)?;

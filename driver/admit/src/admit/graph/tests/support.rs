@@ -296,7 +296,7 @@ impl<'a> ReceiverTrace<'a> {
                             && tables.dispatch[adapter.member].label == member
                     })
             })
-            .map(|context| context.arguments.as_slice())
+            .map(|context| context.only().arguments.as_slice())
             .collect()
     }
     pub(super) fn entered(&self, body: usize) -> bool {

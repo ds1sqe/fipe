@@ -253,9 +253,11 @@ fn replaced_offers_are_compared_again() {
         assert_eq!(run(&code, good()).1, Ok(()));
         for _ in 0..10 {
             // Only `read` is compared: the Prelude is as it was. A refusal
-            // is not kept, so it is found again by comparing.
-            assert_eq!(run(&code, other()), (1, refused.clone()));
-            assert_eq!(run(&code, other()), (1, refused.clone()));
+            // is not kept, so it is found again by comparing, once in each
+            // of the two traces of a proof.
+            let times = if at_call { 1 } else { 2 };
+            assert_eq!(run(&code, other()), (times, refused.clone()));
+            assert_eq!(run(&code, other()), (times, refused.clone()));
             assert_eq!(run(&code, good()), (1, Ok(())));
         }
         // The catalog alone still holds the list it compared last, so no

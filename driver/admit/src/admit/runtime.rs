@@ -426,6 +426,8 @@ mod dispatch_tests;
 #[cfg(test)]
 mod external_tests;
 #[cfg(test)]
+mod joined_or_apart_tests;
+#[cfg(test)]
 mod kept_comparisons_tests;
 #[cfg(test)]
 mod offer_lookup_tests;

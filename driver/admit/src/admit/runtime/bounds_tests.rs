@@ -310,6 +310,24 @@ fn required(used: Charges, bound: RunBound) -> u64 {
     }
 }
 
+/// The least `bound` that `row` accepts. A trace of each call apart may need
+/// less than the one that joins calls, which `used` is from.
+fn least(fx: &Fixture, row: &Row, used: Charges, bound: RunBound) -> u64 {
+    let mut need = required(used, bound);
+    while need > 0 {
+        let mut case = (row.setup)(fx);
+        case.owner.peak.set(Charges::default());
+        let limits = cap(GENEROUS, bound, need - 1);
+        if (row.attempt)(fx, &mut case, limits).is_err() {
+            break;
+        }
+        let less = required(case.owner.peak.get(), bound);
+        assert!(less < need, "{}: charged past {bound:?}", row.entry);
+        need = less;
+    }
+    need
+}
+
 #[test]
 fn each_run_cap_zero_exact_one_less_with_others_generous() {
     extern crate std;
@@ -336,7 +354,7 @@ fn each_run_cap_zero_exact_one_less_with_others_generous() {
             RunBound::Members,
             RunBound::Work,
         ] {
-            let need = required(used, bound);
+            let need = least(&fx, &row, used, bound);
             let mut tried = Vec::new();
             for value in [0, need, need.saturating_sub(1)] {
                 if tried.contains(&value) {

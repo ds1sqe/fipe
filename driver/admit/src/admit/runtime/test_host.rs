@@ -24,6 +24,10 @@ std::thread_local! {
     /// How many times `prove` began on this thread.
     pub(super) static PROOFS: core::cell::Cell<usize> =
         const { core::cell::Cell::new(0) };
+    /// The only trace that a proof on this thread may make: the joined one,
+    /// or the one of each call apart.
+    pub(super) static ONLY: core::cell::Cell<Option<bool>> =
+        const { core::cell::Cell::new(None) };
 }
 
 /// Source header shared by the producer and every set of test offers.

@@ -672,14 +672,15 @@ fn borrowed_full_calls_keep_filled_and_new_callback_sources_distinct() {
         .iter()
         .position(|context| {
             context.body == partial.body
-                && context.arguments.get(1).is_some_and(Option::is_some)
+                && context.only().arguments.get(1).is_some_and(Option::is_some)
         })
         .expect("actual full invocation has the new callback source");
     assert!(
-        matches!(&trace.contexts[context].arguments[0],Some(ArgumentSource::Sources(sources)) if matches!(sources.as_slice(),[ValueSource::Value(value)] if core::ptr::eq(*value,filled)))
+        matches!(&trace.contexts[context].only().arguments[0],Some(ArgumentSource::Sources(sources)) if matches!(sources.as_slice(),[ValueSource::Value(value)] if core::ptr::eq(*value,filled)))
     );
     assert!(
         trace.contexts[context]
+            .only()
             .arguments
             .get(1)
             .is_some_and(Option::is_some),
@@ -689,7 +690,7 @@ fn borrowed_full_calls_keep_filled_and_new_callback_sources_distinct() {
         assert!(trace.calls.iter().any(|call|matches!(program.bodies[call.site.0].blocks[call.site.1].terminator,crate::mir::Terminator::Call {callee:crate::mir::Callee::Host(index),..} if program.tables.borrow().declarations[index].label==label)),"{label}");
     }
     // An absent/replaced source may not fall back to the old filled alias.
-    trace.contexts[context].arguments[0] = None;
+    trace.contexts[context].only_mut().arguments[0] = None;
     let (sources, complete) = trace
         .sources(
             program,

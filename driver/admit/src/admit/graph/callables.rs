@@ -630,7 +630,7 @@ impl<'a> Trace<'a> {
         meter.edges(1)?;
         let meanings = Rc::clone(&view.meanings);
         let view = self.insert_view(view, meter)?;
-        self.insert(
+        self.insert_kept(
             body,
             meanings,
             Some(ValueSource::View(view)),
