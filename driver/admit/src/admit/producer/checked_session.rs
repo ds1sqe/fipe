@@ -712,10 +712,11 @@ impl CheckedSession {
     /// tell.
     ///
     /// While each of the two has a line that the other has not, as when a new
-    /// line waits for its run, the machine refuses an earlier one with
-    /// `StaleContext`: tell the machine, or run the new line first. Once a
-    /// later line has run, the machine can no longer be told
-    /// (`InvalidWithdrawal`).
+    /// line waits for its run, the machine refuses with `StaleContext` a
+    /// line that was checked before the last one it ran: tell it, or run a
+    /// line checked after that one. Once it has run any line after the
+    /// `withdraw`, also an earlier one again, the machine can no longer be
+    /// told (`InvalidWithdrawal`).
     ///
     /// The code of the withdrawn line is refused with `StaleContext`.
     ///

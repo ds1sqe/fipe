@@ -176,7 +176,9 @@ impl Executable {
     }
 
     /// This code compiled anew in `target`, after checking that it has all
-    /// the code names.
+    /// the code names. The checks always pass, as `target` holds the code's
+    /// own catalog; they stay so that an earlier line that runs again costs
+    /// what it did.
     fn compiled_in(
         &self,
         target: &Rc<Catalog>,
